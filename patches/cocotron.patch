@@ -1,0 +1,57 @@
+Firox changes to src/external/cocotron
+Upstream: https://github.com/darlinghq/darling-cocotron.git @ c8d38d16a9f613d300157bebbab2b9501bc0c274
+Apply inside src/external/cocotron (tools/firox-patches apply does it for every patch).
+
+diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
+index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8f4c24cb0c3cbb7861126bade0f5cef73a32a5ca 100644
+--- a/AppKit/X11.backend/X11Display.m
++++ b/AppKit/X11.backend/X11Display.m
+@@ -112,8 +112,20 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+         _cfSocket = CFSocketCreateWithNative(
+                 kCFAllocatorDefault, _fileDescriptor, kCFSocketReadCallBack,
+                 socketCallback, &context);
++        if (_cfSocket == NULL) {
++            [self release];
++            return nil;
++        }
++        // XCloseDisplay owns the connection descriptor.
++        CFSocketSetSocketFlags(_cfSocket,
++                CFSocketGetSocketFlags(_cfSocket) & ~kCFSocketCloseOnInvalidate);
++
+         _source =
+                 CFSocketCreateRunLoopSource(kCFAllocatorDefault, _cfSocket, 0);
++        if (_source == NULL) {
++            [self release];
++            return nil;
++        }
+         CFRunLoopAddSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
+ 
+         CGLRegisterNativeDisplay(_display);
+@@ -148,17 +160,20 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+     [_blankCursor release];
+     [_defaultCursor release];
+ 
+-    XCloseIM(_xim);
+-
+-    if (_display)
+-        XCloseDisplay(_display);
+ #ifdef DARLING
+-    CFRunLoopRemoveSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
+-    if (_source != NULL)
++    if (_source != NULL) {
++        CFRunLoopRemoveSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
+         CFRelease(_source);
+-    if (_cfSocket != NULL)
++    }
++    if (_cfSocket != NULL) {
++        CFSocketInvalidate(_cfSocket);
+         CFRelease(_cfSocket);
++    }
+ #endif
++    if (_xim)
++        XCloseIM(_xim);
++    if (_display)
++        XCloseDisplay(_display);
+ 
+     [_windowsByID release];
+     [super dealloc];
