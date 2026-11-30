@@ -20,8 +20,19 @@
 #import <OpenDirectory/ODSession.h>
 
 #import <Foundation/Foundation.h>
+#import <dispatch/dispatch.h>
 
 @implementation ODSession
+
++ (ODSession *)defaultSession
+{
+    static ODSession *session;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        session = [[ODSession alloc] init];
+    });
+    return session;
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {

@@ -2,6 +2,294 @@ Firox changes to src/external/cocotron
 Upstream: https://github.com/darlinghq/darling-cocotron.git @ c8d38d16a9f613d300157bebbab2b9501bc0c274
 Apply inside src/external/cocotron (tools/firox-patches apply does it for every patch).
 
+diff --git a/AppKit/NSMenu.subproj/NSMenu.m b/AppKit/NSMenu.subproj/NSMenu.m
+index e80e49d56d60879943888f79117e8f0d2ecb2c7d..7c57181f6ade41c020e141f37cf3505d865576ae 100644
+--- a/AppKit/NSMenu.subproj/NSMenu.m
++++ b/AppKit/NSMenu.subproj/NSMenu.m
+@@ -42,6 +42,14 @@ NSString *const _NSWindowsMenuName = @"Window";
+ @synthesize showsStateColumn = _showsStateColumn;
+ @synthesize identifier = _identifier;
+ 
++- (BOOL)allowsContextMenuPlugIns {
++    return !_disallowsContextMenuPlugIns;
++}
++
++- (void)setAllowsContextMenuPlugIns:(BOOL)allowed {
++    _disallowsContextMenuPlugIns = !allowed;
++}
++
+ + (void) popUpContextMenu: (NSMenu *) menu
+                 withEvent: (NSEvent *) event
+                   forView: (NSView *) view
+diff --git a/AppKit/NSMenu.subproj/NSMenuView.m b/AppKit/NSMenu.subproj/NSMenuView.m
+index d2dedd1feb34c293c8ba5bcb336816188e7c7e64..c24c2232c3cbc69b3a9aaf8dc44beea4020b5c8b 100644
+--- a/AppKit/NSMenu.subproj/NSMenuView.m
++++ b/AppKit/NSMenu.subproj/NSMenuView.m
+@@ -166,7 +166,6 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
+ 
+     BOOL cancelled = NO;
+     NSTimer* delaySubmenu = nil;
+-    NSRect lastRect = NSMakeRect(0,0,0,0);
+ 
+     MENUDEBUG(@"entering outer loop");
+ 
+@@ -208,13 +207,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
+ 
+                     MENUDEBUG(@"found a menu: %@", checkView);
+ 
+-                    // Performance optimization - break if we're still in the same menu item rect as last time
+-                    if (NSMouseInRect(checkPoint, lastRect, [self isFlipped]))
+-                        break;
+-
+                     // Which item is the cursor on top of?
+                     NSUInteger itemIndex =
+-                            [checkView itemIndexAtPoint: checkPoint rect: &lastRect];
++                            [checkView itemIndexAtPoint: checkPoint];
+ 
+                     MENUDEBUG(@"found an item index: %u", itemIndex);
+ 
+@@ -268,8 +263,6 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
+                         delaySubmenu = nil;
+                     }
+ 
+-                    lastRect = NSMakeRect(0,0,0,0);
+-                    
+                     // We've wandered off the menu so don't show anything
+                     // selected if it's the deepest visible view
+                     if (checkView == [viewStack lastObject]) {
+diff --git a/AppKit/NSParagraphStyle.m b/AppKit/NSParagraphStyle.m
+index 09d92da67379c4b549d5ba689a71ceeeb0fa2afa..2e9a9f6b7dea567f717bf114533ecbedbfc5b5c8 100644
+--- a/AppKit/NSParagraphStyle.m
++++ b/AppKit/NSParagraphStyle.m
+@@ -99,7 +99,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+         _lineHeightMultiple = [coder decodeFloatForKey: @"LineHeightMultiple"];
+         _lineSpacing = [coder decodeFloatForKey: @"LineSpacing"];
+         _defaultTabInterval = [coder decodeFloatForKey: @"DefaultTabInterval"];
+-        _tabStops = [[coder decodeObjectForKey: @"Tabs"] retain];
++        _tabStops = [[NSMutableArray alloc] initWithArray:
++                [coder decodeObjectForKey: @"Tabs"] ?: @[]];
+         _hyphenationFactor = [coder decodeFloatForKey: @"HyphenationFactor"];
+         _tighteningFactorForTruncation =
+                 [coder decodeFloatForKey: @"TighteningFactor"];
+@@ -134,7 +135,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     _lineHeightMultiple = other->_lineHeightMultiple;
+     _lineSpacing = other->_lineSpacing;
+     _defaultTabInterval = other->_defaultTabInterval;
+-    _tabStops = [other->_tabStops copy];
++    _tabStops = [other->_tabStops mutableCopy];
+     _hyphenationFactor = other->_hyphenationFactor;
+     _tighteningFactorForTruncation = other->_tighteningFactorForTruncation;
+     return self;
+diff --git a/AppKit/NSTextInput.m b/AppKit/NSTextInput.m
+index 9177a986fa6d583127c47eefd0289c153f5b6ccd..90246b2dfd753b0c597c043a9377333b07674ba3 100644
+--- a/AppKit/NSTextInput.m
++++ b/AppKit/NSTextInput.m
+@@ -1,5 +1,10 @@
+ #include <AppKit/NSTextInput.h>
+ #include <AppKit/NSTextInput_Internal.h>
++#import <AppKit/NSEvent.h>
++#import <AppKit/NSKeyboardBinding.h>
++#import <AppKit/NSKeyboardBindingManager.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSString.h>
+ 
+ NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NSTextInputContextKeyboardSelectionDidChangeNotification";
+ 
+@@ -7,4 +12,46 @@ NSString *const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacem
+ 
+ @implementation NSTextInputContext
+ 
++- (instancetype)initWithClient:(id<NSTextInputClient>)client {
++    self = [super init];
++    if (self)
++        _client = client;
++    return self;
++}
++
++- (id<NSTextInputClient>)client {
++    return _client;
++}
++
++- (void)_detachClient {
++    _client = nil;
++}
++
++- (BOOL)handleEvent:(NSEvent *)event {
++    if ([event type] != NSKeyDown)
++        return NO;
++
++    NSEventModifierFlags flags = [event modifierFlags];
++    NSKeyboardBinding *binding = [[NSKeyboardBindingManager defaultKeyBindingManager]
++        keyBindingWithString:[event charactersIgnoringModifiers] modifierFlags:flags];
++    NSArray *selectors = [binding selectorNames];
++    if ([selectors count] && [_client respondsToSelector:@selector(doCommandBySelector:)]) {
++        for (NSString *selector in selectors)
++            [_client doCommandBySelector:NSSelectorFromString(selector)];
++        return YES;
++    }
++
++    NSString *characters = [event characters];
++    if ((flags & (NSCommandKeyMask | NSControlKeyMask)) || ![characters length] ||
++        ![_client respondsToSelector:@selector(insertText:replacementRange:)])
++        return NO;
++    unichar first = [characters characterAtIndex:0];
++    if (first < ' ' || first == 0x7f ||
++        (first >= NSUpArrowFunctionKey && first <= NSModeSwitchFunctionKey))
++        return NO;
++
++    [_client insertText:characters replacementRange:NSMakeRange(NSNotFound, 0)];
++    return YES;
++}
++
+ @end
+diff --git a/AppKit/NSView.m b/AppKit/NSView.m
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..6fb674ac1d32e88698b1f6ab6ec8390d5b14c7e3 100644
+--- a/AppKit/NSView.m
++++ b/AppKit/NSView.m
+@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSTrackingArea.h>
+ #import <AppKit/NSView.h>
+ #import <AppKit/NSViewBackingLayer.h>
++#import <AppKit/NSTextInput_Internal.h>
+ #import <AppKit/NSWindow-Private.h>
+ #import <CoreGraphics/CGWindow.h>
+ #import <Foundation/NSKeyedArchiver.h>
+@@ -458,6 +459,9 @@ typedef struct __VFlags {
+ 
+     [_layerContext invalidate];
+     [_layerContext release];
++    CGContextRelease(_layerBackingContext);
++    [_inputContext _detachClient];
++    [_inputContext release];
+ 
+     [_identifier release];
+ 
+@@ -1511,8 +1515,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+ }
+ 
+ - (NSTextInputContext *) inputContext {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (!_inputContext && [self respondsToSelector:@selector(insertText:replacementRange:)])
++        _inputContext = [[NSTextInputContext alloc] initWithClient:(id<NSTextInputClient>)self];
++    return _inputContext;
+ }
+ 
+ - (void) registerForDraggedTypes: (NSArray *) types {
+@@ -1848,6 +1853,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+         if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
+             [_layer release];
+             _layer = nil;
++            CGContextRelease(_layerBackingContext);
++            _layerBackingContext = NULL;
+         }
+ 
+         [_subviews makeObjectsPerformSelector: _cmd];
+@@ -1901,6 +1908,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+             [self _removeLayerFromSuperlayer];
+             [_layer release];
+             _layer = nil;
++            CGContextRelease(_layerBackingContext);
++            _layerBackingContext = NULL;
+         } else {
+             [[_superview layer] replaceSublayer: _layer with: value];
+             [_layer release];
+@@ -2134,17 +2143,20 @@ static NSView *viewBeingPrinted = nil;
+         if (viewBeingPrinted != nil) {
+             context = [[NSPrintOperation currentOperation] context];
+         } else if (_layer != nil) {
+-            CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+-            CGFloat width = _frame.size.width;
+-            CGFloat height = _frame.size.height;
+-            CGContextRef graphicsPort = CGBitmapContextCreate(
+-                    NULL, width, height, 8, 0, colorSpace,
+-                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+-            context = [NSGraphicsContext
+-                    graphicsContextWithGraphicsPort: graphicsPort
+-                                            flipped: NO];
+-            CGColorSpaceRelease(colorSpace);
+-            CGContextRelease(graphicsPort); // we'll re-fetch it below
++            size_t width = ceil(_frame.size.width);
++            size_t height = ceil(_frame.size.height);
++            if (!_layerBackingContext || CGBitmapContextGetWidth(_layerBackingContext) != width ||
++                CGBitmapContextGetHeight(_layerBackingContext) != height) {
++                CGContextRelease(_layerBackingContext);
++                CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
++                _layerBackingContext = CGBitmapContextCreate(
++                        NULL, width, height, 8, 0, colorSpace,
++                        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
++                CGColorSpaceRelease(colorSpace);
++            }
++            context = _layerBackingContext
++                    ? [NSGraphicsContext graphicsContextWithGraphicsPort: _layerBackingContext flipped: NO]
++                    : windowContext;
+         } else {
+             context = windowContext;
+         }
+@@ -2202,7 +2214,7 @@ static NSView *viewBeingPrinted = nil;
+     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
+     CGContextRef context = [graphicsContext graphicsPort];
+ 
+-    if (viewBeingPrinted == nil && _layer != nil) {
++    if (_layer && context && context == _layerBackingContext) {
+         CGImageRef image = CGBitmapContextCreateImage(context);
+         [_layer setContents:(id)image];
+         CGImageRelease(image);
+@@ -2486,8 +2498,6 @@ static NSView *viewBeingPrinted = nil;
+     }
+ 
+     if (shouldFlush) {
+-        [_layerContext flush];
+-
+         // We do the flushWindow here. If any of the display* methods are being
+         // used, you want it to update on screen immediately. If the view
+         // hierarchy is being displayed as needed at the end of an event,
+diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
+index d545120a4bcb18cf1bd72343564745f1d4563088..da0b148826b03d6fd430b23790669dd4805b0d55 100644
+--- a/AppKit/NSWindow.m
++++ b/AppKit/NSWindow.m
+@@ -42,6 +42,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSView.h>
+ #import <AppKit/NSWindow-Private.h>
+ #import <AppKit/NSWindow.h>
++#import <AppKit/NSColorSpace.h>
+ #import <AppKit/NSWindowAnimationContext.h>
+ #import <ApplicationServices/ApplicationServices.h>
+ #import <CoreGraphics/CGWindow.h>
+@@ -410,6 +411,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+     [_menuView release];
+     [_contentView release];
+     [_backgroundColor release];
++    [_colorSpace release];
+     [_sharedFieldEditor release];
+     [_draggedTypes release];
+     [_trackingAreas release];
+@@ -1464,12 +1466,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+ }
+ 
+ - (NSColorSpace *) colorSpace {
+-    NSUnimplementedMethod();
+-    return nil;
++    return _colorSpace ? _colorSpace : [NSColorSpace deviceRGBColorSpace];
+ }
+ 
+ - (void) setColorSpace: (NSColorSpace *) newColorSpace {
+-    NSUnimplementedMethod();
++    [newColorSpace retain];
++    [_colorSpace release];
++    _colorSpace = newColorSpace;
+ }
+ 
+ - (BOOL) isOnActiveSpace {
+@@ -3459,7 +3462,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+ }
+ 
+ - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
+-    return [_platformWindow createSubWindowWithFrame: frame];
++    return [[self platformWindow] createSubWindowWithFrame: frame];
+ }
+ 
+ + (BOOL) allowsAutomaticWindowTabbing {
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
 index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8f4c24cb0c3cbb7861126bade0f5cef73a32a5ca 100644
 --- a/AppKit/X11.backend/X11Display.m
@@ -55,3 +343,987 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8f4c24cb0c3cbb7861126bade0f5cef7
  
      [_windowsByID release];
      [super dealloc];
+diff --git a/AppKit/include/AppKit/NSMenu.h b/AppKit/include/AppKit/NSMenu.h
+index aa776e1a43e6286d47bebb3b06020481c8a7b3c1..26c3ab20a2e0be25e7b176459f33d7ba3d77b309 100644
+--- a/AppKit/include/AppKit/NSMenu.h
++++ b/AppKit/include/AppKit/NSMenu.h
+@@ -38,10 +38,12 @@ APPKIT_EXPORT const NSNotificationName NSMenuDidEndTrackingNotification;
+     BOOL _autoenablesItems;
+     id<NSMenuDelegate> _delegate;
+     BOOL _showsStateColumn;
++    BOOL _disallowsContextMenuPlugIns;
+     NSUserInterfaceItemIdentifier _identifier;
+ }
+ 
+ @property BOOL showsStateColumn;
++@property BOOL allowsContextMenuPlugIns;
+ 
+ + (void) popUpContextMenu: (NSMenu *) menu
+                 withEvent: (NSEvent *) event
+diff --git a/AppKit/include/AppKit/NSTextInput.h b/AppKit/include/AppKit/NSTextInput.h
+index c9dfd7c78763ea5f737aefde280217e806b99bdd..52c7ab9008886bcd0421838f939c38c8e3a37668 100644
+--- a/AppKit/include/AppKit/NSTextInput.h
++++ b/AppKit/include/AppKit/NSTextInput.h
+@@ -20,11 +20,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <Foundation/NSRange.h>
+ #import <Foundation/NSObject.h>
+ #import <AppKit/AppKitExport.h>
++#import <AppKit/NSTextInputClient.h>
+ 
+-APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification;
++@class NSEvent;
+ 
+-@interface NSTextInputContext : NSObject
++APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification;
+ 
++@interface NSTextInputContext : NSObject {
++@private
++    id<NSTextInputClient> _client;
++}
++- (instancetype)initWithClient:(id<NSTextInputClient>)client;
++- (id<NSTextInputClient>)client;
++- (BOOL)handleEvent:(NSEvent *)event;
+ @end
+ 
+ @protocol NSTextInput
+diff --git a/AppKit/include/AppKit/NSTextInputClient.h b/AppKit/include/AppKit/NSTextInputClient.h
+index 42e6239b932e268436643f076c6448f9082990de..598feb8c9c28d08d0a65855757a5f2e9a7b9da85 100644
+--- a/AppKit/include/AppKit/NSTextInputClient.h
++++ b/AppKit/include/AppKit/NSTextInputClient.h
+@@ -1,5 +1,8 @@
+-@protocol NSTextInputClient
+-
+-// TODO
++#import <Foundation/NSObject.h>
++#import <Foundation/NSRange.h>
+ 
++@protocol NSTextInputClient <NSObject>
++@optional
++- (void)insertText:(id)string replacementRange:(NSRange)replacementRange;
++- (void)doCommandBySelector:(SEL)selector;
+ @end
+diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
+index edb456272c4baf4148106aadd5dc949fb037ce1b..e22305504127cc2f13ffd35af8c2a350ef86cb70 100644
+--- a/AppKit/include/AppKit/NSView.h
++++ b/AppKit/include/AppKit/NSView.h
+@@ -131,6 +131,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+     NSDictionary *_animations;
+ 
+     CALayerContext *_layerContext;
++    CGContextRef _layerBackingContext;
++    NSTextInputContext *_inputContext;
+     id __remove;
+     NSUserInterfaceItemIdentifier _identifier;
+     NSLayoutPriority _horizontalContentHuggingPriority;
+diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
+index a83c4d75cf68018a59635f03a1e6b28c82d591c5..851403d664475a14691a0c1e0a1028aa27314ae2 100644
+--- a/AppKit/include/AppKit/NSWindow.h
++++ b/AppKit/include/AppKit/NSWindow.h
+@@ -171,6 +171,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+     NSView *_menuView;
+     NSView *_contentView;
+     NSColor *_backgroundColor;
++    NSColorSpace *_colorSpace;
+ 
+     id<NSWindowDelegate> _delegate;
+     NSResponder *_firstResponder;
+diff --git a/AppKit/private-include/AppKit/NSTextInput_Internal.h b/AppKit/private-include/AppKit/NSTextInput_Internal.h
+index c4839cae6a7ad2f1613a9769367cb1eec3150513..2f451b8deed01ab55ff2235ee23448f6c287cf33 100644
+--- a/AppKit/private-include/AppKit/NSTextInput_Internal.h
++++ b/AppKit/private-include/AppKit/NSTextInput_Internal.h
+@@ -19,5 +19,10 @@
+ 
+ #import <Foundation/Foundation.h>
+ #import <AppKit/AppKitExport.h>
++#import <AppKit/NSTextInput.h>
+ 
+ APPKIT_EXPORT NSString *const NSTextInputReplacementRangeAttributeName;
++
++@interface NSTextInputContext (Darling)
++- (void)_detachClient;
++@end
+diff --git a/CoreGraphics/CGAffineTransform.m b/CoreGraphics/CGAffineTransform.m
+index aaeca76249aa6277cb7c6a5750e54c1d5d00b98e..e5df21619f6702972d5bba9ce4955448d80adfa1 100644
+--- a/CoreGraphics/CGAffineTransform.m
++++ b/CoreGraphics/CGAffineTransform.m
+@@ -100,6 +100,26 @@ CGAffineTransform CGAffineTransformTranslate(CGAffineTransform xform,
+ }
+ 
+ CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) {
+-    printf("CGRectApplyAffineTransform STUB\n");
+-    return rect;
++    if (CGRectIsNull(rect) || CGRectIsInfinite(rect))
++        return rect;
++
++    CGFloat x = rect.origin.x;
++    CGFloat y = rect.origin.y;
++    CGFloat right = x + rect.size.width;
++    CGFloat top = y + rect.size.height;
++    CGPoint corners[] = {
++        CGPointApplyAffineTransform(CGPointMake(x, y), t),
++        CGPointApplyAffineTransform(CGPointMake(right, y), t),
++        CGPointApplyAffineTransform(CGPointMake(x, top), t),
++        CGPointApplyAffineTransform(CGPointMake(right, top), t),
++    };
++    CGFloat minX = corners[0].x, maxX = corners[0].x;
++    CGFloat minY = corners[0].y, maxY = corners[0].y;
++    for (int i = 1; i < 4; ++i) {
++        minX = MIN(minX, corners[i].x);
++        maxX = MAX(maxX, corners[i].x);
++        minY = MIN(minY, corners[i].y);
++        maxY = MAX(maxY, corners[i].y);
++    }
++    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
+ }
+diff --git a/CoreGraphics/CGEvent.m b/CoreGraphics/CGEvent.m
+index a09c912c80cf3c2d2020dc7ade3def9e8c4ad586..12af7857f79a04c49f77146ae04ebd25370d60a4 100644
+--- a/CoreGraphics/CGEvent.m
++++ b/CoreGraphics/CGEvent.m
+@@ -85,6 +85,16 @@ void CGEventSetType(CGEventRef event, CGEventType type)
+ 	e.type = type;
+ }
+ 
++CGEventFlags CGEventGetFlags(CGEventRef event)
++{
++	return [(CGEvent *)event flags];
++}
++
++void CGEventSetFlags(CGEventRef event, CGEventFlags flags)
++{
++	[(CGEvent *)event setFlags:flags];
++}
++
+ CGEventTimestamp CGEventGetTimestamp(CGEventRef event)
+ {
+ 	CGEvent* e = (CGEvent*) event;
+diff --git a/CoreText/CTFont.m b/CoreText/CTFont.m
+index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..5483a4c9267748781fe2ec7f5d31834de68565e4 100644
+--- a/CoreText/CTFont.m
++++ b/CoreText/CTFont.m
+@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <CoreText/CTFont.h>
+ #import <CoreText/CoreText.h>
+ #import <CoreText/KTFont.h>
++#import <Onyx2D/O2Font_freetype.h>
+ 
+ const CFStringRef kCTFontCopyrightNameKey = CFSTR("CTFontCopyrightName");
+ const CFStringRef kCTFontFamilyNameKey = CFSTR("CTFontFamilyName");
+@@ -60,8 +61,15 @@ const CFStringRef kCTFontFeatureTooltipTextKey = CFSTR("CTFeatureTooltipText");
+ 
+ CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size, const CGAffineTransform *matrix)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!name)
++        return nil;
++    CGFontRef graphicsFont = CGFontCreateWithFontName(name);
++    if (!graphicsFont)
++        return nil;
++    CTFontRef font = (CTFontRef)[[KTFont alloc] initWithFont:graphicsFont
++        size:size > 0 ? size : 12 matrix:matrix ? *matrix : CGAffineTransformIdentity];
++    CGFontRelease(graphicsFont);
++    return font;
+ }
+ 
+ CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
+@@ -99,8 +107,34 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
+                                          const CGAffineTransform *matrix,
+                                          CTFontDescriptorRef attributes)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!font)
++        return nil;
++
++    if (size == 0) {
++        CFTypeRef value = CTFontDescriptorCopyAttribute(attributes, kCTFontSizeAttribute);
++        if (value && CFGetTypeID(value) == CFNumberGetTypeID()) {
++            double pointSize;
++            if (CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, &pointSize))
++                size = pointSize;
++        }
++        if (value)
++            CFRelease(value);
++        if (size == 0)
++            size = CTFontGetSize(font);
++    }
++
++    CGAffineTransform transform = matrix ? *matrix : CTFontGetMatrix(font);
++    CFTypeRef name = CTFontDescriptorCopyAttribute(attributes, kCTFontNameAttribute);
++    if (name) {
++        CTFontRef copy = CFGetTypeID(name) == CFStringGetTypeID()
++            ? CTFontCreateWithName((CFStringRef)name, size, &transform) : nil;
++        CFRelease(name);
++        if (copy)
++            return copy;
++    }
++
++    return (CTFontRef)[[KTFont alloc] initWithFont:[(KTFont *)font graphicsFont]
++        size:size matrix:transform];
+ }
+ 
+ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
+@@ -108,7 +142,30 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
+                                              CTFontSymbolicTraits symTraitValue, 
+                                              CTFontSymbolicTraits symTraitMask)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (!font)
++        return nil;
++
++    CTFontSymbolicTraits current = CTFontGetSymbolicTraits(font);
++    CTFontSymbolicTraits requested = (current & ~symTraitMask) | (symTraitValue & symTraitMask);
++    if (requested == current)
++        return CTFontCreateCopyWithAttributes(font, size, matrix, NULL);
++
++#ifdef FREETYPE_PRESENT
++    O2Font_freetype *graphicsFont = (O2Font_freetype *)[(KTFont *)font graphicsFont];
++    if ([graphicsFont isKindOfClass:[O2Font_freetype class]]) {
++        O2Font_freetype *matched = [graphicsFont copyWithBold:(requested & kCTFontTraitBold) != 0
++            italic:(requested & kCTFontTraitItalic) != 0];
++        if (matched) {
++            CTFontRef copy = (CTFontRef)[[KTFont alloc] initWithFont:(CGFontRef)matched
++                size:size == 0 ? CTFontGetSize(font) : size
++                matrix:matrix ? *matrix : CTFontGetMatrix(font)];
++            [matched release];
++            if ((CTFontGetSymbolicTraits(copy) & symTraitMask) == (requested & symTraitMask))
++                return copy;
++            CFRelease(copy);
++        }
++    }
++#endif
+     return nil;
+ }
+ 
+@@ -150,14 +207,39 @@ CGFloat CTFontGetSize(CTFontRef self) {
+ 
+ CGAffineTransform CTFontGetMatrix(CTFontRef font)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return CGAffineTransformIdentity;
++    return font ? [(KTFont *)font matrix] : CGAffineTransformIdentity;
+ }
+ 
+ CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return kCTFontTraitItalic;
++    if (!font)
++        return 0;
++
++    CGFontRef graphicsFont = [(KTFont *)font graphicsFont];
++    CTFontSymbolicTraits traits = 0;
++    CFDataRef head = CGFontCopyTableForTag(graphicsFont, 0x68656164); // head
++    if (head) {
++        // macStyle is a big-endian uint16 at offset 44.
++        if (CFDataGetLength(head) >= 46) {
++            UInt8 style = CFDataGetBytePtr(head)[45];
++            if (style & 1)
++                traits |= kCTFontTraitBold;
++            if (style & 2)
++                traits |= kCTFontTraitItalic;
++        }
++        CFRelease(head);
++    }
++
++    CFDataRef post = CGFontCopyTableForTag(graphicsFont, 0x706f7374); // post
++    if (post) {
++        if (CFDataGetLength(post) >= 16) {
++            const UInt8 *isFixedPitch = CFDataGetBytePtr(post) + 12;
++            if (isFixedPitch[0] || isFixedPitch[1] || isFixedPitch[2] || isFixedPitch[3])
++                traits |= kCTFontTraitMonoSpace;
++        }
++        CFRelease(post);
++    }
++    return traits;
+ }
+ 
+ CFDictionaryRef CTFontCopyTraits(CTFontRef font)
+@@ -287,8 +369,31 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
+                                        const CGGlyph *glyphs, CGRect *boundingRects,
+                                        CFIndex count)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return CGRectMake(0, 0, 0, 0);
++    CGRect bounds = CGRectNull;
++#ifdef FREETYPE_PRESENT
++    O2Font_freetype *graphicsFont = (O2Font_freetype *)[(KTFont *)font graphicsFont];
++    FT_Face face = [graphicsFont isKindOfClass:[O2Font_freetype class]] ? [graphicsFont face] : NULL;
++    CGFloat scale = face && face->units_per_EM ? CTFontGetSize(font) / face->units_per_EM : 0;
++    CGAffineTransform matrix = CTFontGetMatrix(font);
++#endif
++    for (CFIndex i = 0; i < count; ++i) {
++        CGRect glyphBounds = CGRectZero;
++#ifdef FREETYPE_PRESENT
++        if (scale && !FT_Load_Glyph(face, glyphs[i], FT_LOAD_NO_SCALE)) {
++            FT_Glyph_Metrics metric = face->glyph->metrics;
++            BOOL vertical = orientation == kCTFontOrientationVertical;
++            FT_Pos x = vertical ? metric.vertBearingX : metric.horiBearingX;
++            FT_Pos y = vertical ? metric.vertBearingY : metric.horiBearingY;
++            glyphBounds = CGRectApplyAffineTransform(
++                CGRectMake(x * scale, (y - metric.height) * scale,
++                           metric.width * scale, metric.height * scale), matrix);
++        }
++#endif
++        if (boundingRects)
++            boundingRects[i] = glyphBounds;
++        bounds = CGRectUnion(bounds, glyphBounds);
++    }
++    return CGRectIsNull(bounds) ? CGRectZero : bounds;
+ }
+ 
+ double CTFontGetAdvancesForGlyphs(CTFontRef font, CTFontOrientation orientation,
+@@ -297,7 +402,7 @@ double CTFontGetAdvancesForGlyphs(CTFontRef font, CTFontOrientation orientation,
+ {
+     [font getAdvancements: advances forGlyphs: glyphs count: count];
+ 
+-    double sum;
++    double sum = 0;
+ 
+     for (int i = 0; i < count; i++) {
+         sum += advances[i].width;
+@@ -355,7 +460,21 @@ bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
+ void CTFontDrawGlyphs(CTFontRef font, const CGGlyph *glyphs, const CGPoint *positions,
+                       size_t count, CGContextRef context)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (!font || !context || !count)
++        return;
++
++    CGAffineTransform savedTextMatrix = CGContextGetTextMatrix(context);
++    CGAffineTransform fontMatrix = CTFontGetMatrix(font);
++    CGContextSaveGState(context);
++    CGContextSetFont(context, [(KTFont *)font graphicsFont]);
++    CGContextSetFontSize(context, CTFontGetSize(font));
++    CGContextSetTextMatrix(context, fontMatrix);
++    for (size_t index = 0; index < count; ++index) {
++        CGContextShowGlyphsAtPoint(context, positions[index].x + fontMatrix.tx,
++                                   positions[index].y + fontMatrix.ty, &glyphs[index], 1);
++    }
++    CGContextRestoreGState(context);
++    CGContextSetTextMatrix(context, savedTextMatrix);
+ }
+ 
+ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *positions,
+diff --git a/CoreText/CTFontDescriptor.m b/CoreText/CTFontDescriptor.m
+index 8866ce59b7f316ddc7a9a191384c5315e3a9433d..59363ea8b1ebc64c04a6ed3d7c8e2e45ee7d4e35 100644
+--- a/CoreText/CTFontDescriptor.m
++++ b/CoreText/CTFontDescriptor.m
+@@ -1,7 +1,5 @@
+ #import <CoreText/CTFontDescriptor.h>
+ 
+-#include <stdio.h>
+-
+ const CFStringRef kCTFontURLAttribute = CFSTR("NSCTFontFileURLAttribute");
+ const CFStringRef kCTFontNameAttribute = CFSTR("NSFontNameAttribute");
+ const CFStringRef kCTFontDisplayNameAttribute = CFSTR("NSFontVisibleNameAttribute");
+@@ -27,6 +25,8 @@ const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
+ 
+ CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!descriptor || !attribute)
++        return NULL;
++    CFTypeRef value = CFDictionaryGetValue((CFDictionaryRef)descriptor, attribute);
++    return value ? CFRetain(value) : NULL;
+ }
+diff --git a/CoreText/CTLine.m b/CoreText/CTLine.m
+index 25873ff7a68875a7456bba42fda6ae95113876f5..983406f2c5ccab10c2e6ae5c8c0c830983066a4f 100644
+--- a/CoreText/CTLine.m
++++ b/CoreText/CTLine.m
+@@ -1,5 +1,22 @@
++#import "CTRunInternal.h"
+ #import <CoreText/CTLine.h>
+ 
++@interface DarlingCTLine : NSObject {
++@public
++    NSArray *runs;
++    CFIndex length;
++    CGFloat width;
++}
++@end
++
++@implementation DarlingCTLine
++- (void)dealloc
++{
++    [runs release];
++    [super dealloc];
++}
++@end
++
+ CFTypeID CTLineGetTypeID(void)
+ {
+     printf("STUB %s\n", __PRETTY_FUNCTION__);
+@@ -8,8 +25,23 @@ CFTypeID CTLineGetTypeID(void)
+ 
+ CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attrString)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!attrString)
++        return NULL;
++    DarlingCTLine *line = [[DarlingCTLine alloc] init];
++    NSMutableArray *runs = [[NSMutableArray alloc] init];
++    CFStringRef string = CFAttributedStringGetString(attrString);
++    line->length = CFAttributedStringGetLength(attrString);
++    for (CFIndex index = 0; index < line->length;) {
++        CFRange range;
++        CFDictionaryRef attributes = CFAttributedStringGetAttributes(attrString, index, &range);
++        DarlingCTRun *run = [[DarlingCTRun alloc] initWithString:string range:range
++            attributes:attributes origin:&line->width];
++        [runs addObject:run];
++        [run release];
++        index = range.location + range.length;
++    }
++    line->runs = runs;
++    return (CTLineRef)line;
+ }
+ 
+ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
+@@ -28,20 +60,17 @@ CTLineRef CTLineCreateJustifiedLine(CTLineRef line, CGFloat justificationFactor,
+ 
+ CFIndex CTLineGetGlyphCount(CTLineRef line)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return -1;
++    return line ? ((DarlingCTLine *)line)->length : 0;
+ }
+ 
+ CFArrayRef CTLineGetGlyphRuns(CTLineRef line)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    return line ? (CFArrayRef)((DarlingCTLine *)line)->runs : NULL;
+ }
+ 
+ CFRange CTLineGetStringRange(CTLineRef line)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return CFRangeMake(0, 0);
++    return CFRangeMake(0, line ? ((DarlingCTLine *)line)->length : 0);
+ }
+ 
+ double CTLineGetPenOffsetForFlush(CTLineRef line, CGFloat flushFactor, double flushWidth)
+diff --git a/CoreText/CTRun.m b/CoreText/CTRun.m
+index 51b812e0ec0fd5dee34aa8745c2d714f03bec670..5ce601c8a02e028e4a89e979a854a4c4cc2ead83 100644
+--- a/CoreText/CTRun.m
++++ b/CoreText/CTRun.m
+@@ -1,4 +1,76 @@
++#import "CTRunInternal.h"
+ #import <CoreText/CTRun.h>
++#import <CoreText/CTStringAttributes.h>
++#include <string.h>
++
++@implementation DarlingCTRun
++
++- (instancetype)initWithString:(CFStringRef)string
++                         range:(CFRange)range
++                    attributes:(CFDictionaryRef)sourceAttributes
++                        origin:(CGFloat *)origin
++{
++    self = [super init];
++    if (!self)
++        return nil;
++
++    stringRange = range;
++    NSMutableDictionary *runAttributes = [(NSDictionary *)sourceAttributes mutableCopy];
++    CTFontRef font = (CTFontRef)[runAttributes objectForKey:(NSString *)kCTFontAttributeName];
++    if (!font) {
++        font = CTFontCreateWithName(CFSTR("Helvetica"), 12, NULL);
++        if (font) {
++            [runAttributes setObject:(id)font forKey:(NSString *)kCTFontAttributeName];
++            CFRelease(font);
++        }
++    }
++    attributes = runAttributes;
++
++    glyphs = [[NSMutableData alloc] initWithLength:range.length * sizeof(CGGlyph)];
++    advances = [[NSMutableData alloc] initWithLength:range.length * sizeof(CGSize)];
++    positions = [[NSMutableData alloc] initWithLength:range.length * sizeof(CGPoint)];
++    indices = [[NSMutableData alloc] initWithLength:range.length * sizeof(CFIndex)];
++    if (font) {
++        NSMutableData *characters = [NSMutableData dataWithLength:range.length * sizeof(UniChar)];
++        CFStringGetCharacters(string, range, [characters mutableBytes]);
++        CTFontGetGlyphsForCharacters(font, [characters bytes], [glyphs mutableBytes], range.length);
++        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal,
++                                  [glyphs bytes], [advances mutableBytes], range.length);
++    }
++
++    CGPoint *glyphPositions = [positions mutableBytes];
++    CFIndex *stringIndices = [indices mutableBytes];
++    const CGSize *glyphAdvances = [advances bytes];
++    for (CFIndex i = 0; i < range.length; ++i) {
++        glyphPositions[i] = CGPointMake(*origin, 0);
++        stringIndices[i] = range.location + i;
++        *origin += glyphAdvances[i].width;
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    [attributes release];
++    [glyphs release];
++    [advances release];
++    [positions release];
++    [indices release];
++    [super dealloc];
++}
++
++@end
++
++static void copyRunElements(NSData *data, size_t elementSize, CFRange range, void *buffer)
++{
++    CFIndex count = [data length] / elementSize;
++    if (range.location < 0 || range.location >= count || range.length < 0 ||
++        range.length > count - range.location)
++        return;
++    CFIndex length = range.length ? range.length : count - range.location;
++    memcpy(buffer, (const char *)[data bytes] + range.location * elementSize,
++           length * elementSize);
++}
+ 
+ CFTypeID CTRunGetTypeID(void)
+ {
+@@ -8,70 +80,66 @@ CFTypeID CTRunGetTypeID(void)
+ 
+ CFIndex CTRunGetGlyphCount(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return -1;
++    return run ? ((DarlingCTRun *)run)->stringRange.length : 0;
+ }
+ 
+ CFDictionaryRef CTRunGetAttributes(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    return run ? (CFDictionaryRef)((DarlingCTRun *)run)->attributes : NULL;
+ }
+ 
+ CTRunStatus CTRunGetStatus(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return 0;
++    return kCTRunStatusNoStatus;
+ }
+ 
+ const CGGlyph * CTRunGetGlyphsPtr(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    return run ? [((DarlingCTRun *)run)->glyphs bytes] : NULL;
+ }
+ 
+ void CTRunGetGlyphs(CTRunRef run, CFRange range, CGGlyph *buffer)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (run && buffer)
++        copyRunElements(((DarlingCTRun *)run)->glyphs, sizeof(CGGlyph), range, buffer);
+ }
+ 
+ const CGPoint * CTRunGetPositionsPtr(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    return run ? [((DarlingCTRun *)run)->positions bytes] : NULL;
+ }
+ 
+ void CTRunGetPositions(CTRunRef run, CFRange range, CGPoint *buffer)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (run && buffer)
++        copyRunElements(((DarlingCTRun *)run)->positions, sizeof(CGPoint), range, buffer);
+ }
+ 
+ const CGSize * CTRunGetAdvancesPtr(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    return run ? [((DarlingCTRun *)run)->advances bytes] : NULL;
+ }
+ 
+ void CTRunGetAdvances(CTRunRef run, CFRange range, CGSize *buffer)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (run && buffer)
++        copyRunElements(((DarlingCTRun *)run)->advances, sizeof(CGSize), range, buffer);
+ }
+ 
+ const CFIndex * CTRunGetStringIndicesPtr(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    return run ? [((DarlingCTRun *)run)->indices bytes] : NULL;
+ }
+ 
+ void CTRunGetStringIndices(CTRunRef run, CFRange range, CFIndex *buffer)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (run && buffer)
++        copyRunElements(((DarlingCTRun *)run)->indices, sizeof(CFIndex), range, buffer);
+ }
+ 
+ CFRange CTRunGetStringRange(CTRunRef run)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return CFRangeMake(0, 0);
++    return run ? ((DarlingCTRun *)run)->stringRange : CFRangeMake(0, 0);
+ }
+ 
+ double CTRunGetTypographicBounds(CTRunRef run, CFRange range, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+diff --git a/CoreText/CTRunInternal.h b/CoreText/CTRunInternal.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..811dd1d619b72341ff54c4a3fe3465875f7eeea2
+--- /dev/null
++++ b/CoreText/CTRunInternal.h
+@@ -0,0 +1,17 @@
++#import <Foundation/Foundation.h>
++#import <CoreText/CoreText.h>
++
++@interface DarlingCTRun : NSObject {
++@public
++    NSDictionary *attributes;
++    CFRange stringRange;
++    NSMutableData *glyphs;
++    NSMutableData *advances;
++    NSMutableData *positions;
++    NSMutableData *indices;
++}
++- (instancetype)initWithString:(CFStringRef)string
++                         range:(CFRange)range
++                    attributes:(CFDictionaryRef)sourceAttributes
++                        origin:(CGFloat *)origin;
++@end
+diff --git a/CoreText/KTFont.m b/CoreText/KTFont.m
+index bcf324609a3b4b12d23e68887344ef145355755f..944856c1169e6370d8d125d62f219e64f59bd38a 100644
+--- a/CoreText/KTFont.m
++++ b/CoreText/KTFont.m
+@@ -23,12 +23,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ @implementation KTFont
+ 
+ - initWithFont: (CGFontRef) font size: (CGFloat) size {
++    return [self initWithFont:font size:size matrix:CGAffineTransformIdentity];
++}
++
++- initWithFont: (CGFontRef) font size: (CGFloat) size matrix: (CGAffineTransform) matrix {
+     _font = CGFontRetain(font);
+     _unitsPerEm = CGFontGetUnitsPerEm(_font);
+     _size = size;
++    _matrix = matrix;
+     return self;
+ }
+ 
++- (CGFontRef) graphicsFont {
++    return _font;
++}
++
++- (CGAffineTransform) matrix {
++    return _matrix;
++}
++
+ - initWithUIFontType: (CTFontUIFontType) uiFontType
+                 size: (CGFloat) size
+             language: (NSString *) language
+diff --git a/CoreText/KTFont_FT.m b/CoreText/KTFont_FT.m
+index 33dc18c6f47b24121de791c678a0de6c4494ffcc..68b85a2f9de1206f9bfa2417be19fa09eabfda86 100644
+--- a/CoreText/KTFont_FT.m
++++ b/CoreText/KTFont_FT.m
+@@ -37,6 +37,12 @@
+ 
+     switch (uiFontType) {
+ 
++    case kCTFontUIFontLabel:
++        if (size == 0)
++            size = 10;
++        font = O2FontCreateWithFontName(@"San Francisco");
++        break;
++
+     case kCTFontMenuTitleFontType:
+     case kCTFontMenuItemFontType:
+         if (size == 0)
+@@ -45,6 +51,12 @@
+         break;
+ 
+     default:
++        [self release];
++        return nil;
++    }
++
++    if (!font) {
++        [self release];
+         return nil;
+     }
+ 
+diff --git a/CoreText/include/CoreText/CTFontDescriptor.h b/CoreText/include/CoreText/CTFontDescriptor.h
+index b268896065e14fbfbe7a92077a22fce4858e0b8b..7499d0a730b9b7878d9b65f282a2495b8947e30c 100644
+--- a/CoreText/include/CoreText/CTFontDescriptor.h
++++ b/CoreText/include/CoreText/CTFontDescriptor.h
+@@ -38,6 +38,7 @@ typedef enum CTFontOrientation : uint32_t {
+   kCTFontVerticalOrientation = 2, // Deprecated
+ } CTFontOrientation;
+ 
++CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes);
+ CORETEXT_EXPORT CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute);
+ 
+ CF_IMPLICIT_BRIDGING_DISABLED
+diff --git a/CoreText/include/CoreText/CTStringAttributes.h b/CoreText/include/CoreText/CTStringAttributes.h
+index 47f9ee1d754bc5c48df26a16f2bd993e153f38ae..261a6f2dbbd7b3148a3d20682f16482dbb56e67a 100644
+--- a/CoreText/include/CoreText/CTStringAttributes.h
++++ b/CoreText/include/CoreText/CTStringAttributes.h
+@@ -1,5 +1,6 @@
+ #import <CoreText/CTFont.h>
+ 
++CORETEXT_EXPORT const CFStringRef kCTFontAttributeName;
+ CORETEXT_EXPORT const CFStringRef kCTLigatureAttributeName;
+ CORETEXT_EXPORT const CFStringRef kCTUnderlineStyleAttributeName;
+ 
+diff --git a/CoreText/include/CoreText/KTFont.h b/CoreText/include/CoreText/KTFont.h
+index 46a5bab0f2944fdffa4befda39fdacf5703640f8..9de1fc55b7012979d4b393b287d99088d4130532 100644
+--- a/CoreText/include/CoreText/KTFont.h
++++ b/CoreText/include/CoreText/KTFont.h
+@@ -26,10 +26,14 @@ enum { CGNullGlyph = 0x0 };
+     CGFontRef _font;
+     CGFloat _size;
+     CGFloat _unitsPerEm;
++    CGAffineTransform _matrix;
+     CGGlyph **_twoLevel;
+ }
+ 
+ - initWithFont: (CGFontRef) font size: (CGFloat) size;
++- initWithFont: (CGFontRef) font size: (CGFloat) size matrix: (CGAffineTransform) matrix;
++- (CGFontRef) graphicsFont;
++- (CGAffineTransform) matrix;
+ - initWithUIFontType: (CTFontUIFontType) uiFontType
+                 size: (CGFloat) size
+             language: (NSString *) language;
+diff --git a/CoreText/stubs.c b/CoreText/stubs.c
+index 1287daa52bde9f6b3dfd27c639238c6746d45487..b70ee1fedbf95f56017f256be4bd83fae2e81a62 100644
+--- a/CoreText/stubs.c
++++ b/CoreText/stubs.c
+@@ -1,6 +1,6 @@
+-#include <stdio.h>
++#include <CoreText/CTFontDescriptor.h>
+ 
+-void *CTFontDescriptorCreateWithAttributes(void) {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return NULL;
++CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes)
++{
++    return (CTFontDescriptorRef)CFDictionaryCreateCopy(kCFAllocatorDefault, attributes);
+ }
+diff --git a/Onyx2D/O2Font_freetype.m b/Onyx2D/O2Font_freetype.m
+index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..d45dfd3475f865d744ddd5b372cd8abbb06c00b8 100644
+--- a/Onyx2D/O2Font_freetype.m
++++ b/Onyx2D/O2Font_freetype.m
+@@ -1,9 +1,53 @@
+ #import <Onyx2D/O2Font_freetype.h>
+ #ifdef FREETYPE_PRESENT
+ #import <Onyx2D/O2Encoding.h>
++#include FT_TRUETYPE_TABLES_H
+ 
+ @implementation O2Font_freetype
+ 
++- (O2Font_freetype *)copyWithBold:(BOOL)bold italic:(BOOL)italic {
++    if (!_face->family_name)
++        return nil;
++    FcConfig *config = O2FontSharedFontConfig();
++    FcPattern *pattern = FcPatternCreate();
++    if (!pattern)
++        return nil;
++    FcPatternAddString(pattern, FC_FAMILY, (const FcChar8 *)_face->family_name);
++    FcPatternAddInteger(pattern, FC_WEIGHT, bold ? FC_WEIGHT_BOLD : FC_WEIGHT_REGULAR);
++    FcPatternAddInteger(pattern, FC_SLANT, italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
++    FcConfigSubstitute(config, pattern, FcMatchPattern);
++    FcDefaultSubstitute(pattern);
++
++    FcResult result;
++    FcPattern *match = FcFontMatch(config, pattern, &result);
++    FcPatternDestroy(pattern);
++    if (!match)
++        return nil;
++
++    FcChar8 *file;
++    int index = 0;
++    FcPatternGetInteger(match, FC_INDEX, 0, &index);
++    FT_Face face = NULL;
++    if (FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch)
++        FT_New_Face(O2FontSharedFreeTypeLibrary(), (const char *)file, index, &face);
++    FcPatternDestroy(match);
++    return face ? [[O2Font_freetype alloc] initWithFace:face] : nil;
++}
++
++- (NSData *)copyTableForTag:(uint32_t)tag {
++    FT_ULong length = 0;
++    if (FT_Load_Sfnt_Table(_face, tag, 0, NULL, &length) || !length)
++        return nil;
++
++    NSMutableData *table = [[NSMutableData alloc] initWithLength:length];
++    if (FT_Load_Sfnt_Table(_face, tag, 0, [table mutableBytes], &length)) {
++        [table release];
++        return nil;
++    }
++    [table setLength:length];
++    return table;
++}
++
+ #ifdef DARLING
+ 
+ O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
+diff --git a/Onyx2D/O2Surface.m b/Onyx2D/O2Surface.m
+index e96a03a3ec30c2ed6cb007533846a9d820cbd711..74f6bc9b5acbbe0cc39a2bb1ecadaafea5f4ab7c 100644
+--- a/Onyx2D/O2Surface.m
++++ b/Onyx2D/O2Surface.m
+@@ -461,6 +461,13 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
+                     break;
+ 
+                 case kO2ImageAlphaNoneSkipFirst:
++                    switch (bitmapInfo & kO2BitmapByteOrderMask) {
++                    case kO2BitmapByteOrder16Little:
++                    case kO2BitmapByteOrder32Little:
++                        // BGRX has the same byte layout as BGRA. Its reader ignores the last byte.
++                        self->_writeargb8u = O2SurfaceWrite_argb8u_to_BGRA8888;
++                        return YES;
++                    }
+                     break;
+                 }
+             } else if ([colorSpace type] == kO2ColorSpaceModelCMYK) {
+@@ -581,7 +588,10 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
+ 
+     if (!initFunctionsForParameters(self, bitsPerComponent, _bitsPerPixel,
+                                     colorSpace, bitmapInfo))
+-        NSLog(@"O2Surface -init error, return");
++        NSLog(@"O2Surface unsupported bitmap: %zu bits/component, %d bits/pixel, "
++              "%zu bytes/row, color model %d, flags 0x%x",
++              bitsPerComponent, bitsPerPixel, bytesPerRow, (int)[colorSpace type],
++              (unsigned)bitmapInfo);
+ 
+     _clampExternalPixels = NO; // only set to yes if premultiplied
+     pthread_mutex_init(&_lock, NULL);
+diff --git a/Onyx2D/include/Onyx2D/O2Font_freetype.h b/Onyx2D/include/Onyx2D/O2Font_freetype.h
+index 039d8c94f5e594ec142efb7678640d9b69e9028d..19bdb2ceb0f59c5c196b1b6651010971035f0258 100644
+--- a/Onyx2D/include/Onyx2D/O2Font_freetype.h
++++ b/Onyx2D/include/Onyx2D/O2Font_freetype.h
+@@ -29,6 +29,7 @@
+ - (instancetype) initWithDataProvider: (O2DataProviderRef) provider;
+ 
+ - (FT_Face) face;
++- (O2Font_freetype *)copyWithBold:(BOOL)bold italic:(BOOL)italic;
+ 
+ FT_Face O2FontFreeTypeFace(O2Font_freetype *self);
+ 
+diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
+index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..21058b53625eb99d3fc400589a4544284b3b0b9e 100644
+--- a/QuartzCore/CALayer.m
++++ b/QuartzCore/CALayer.m
+@@ -176,6 +176,10 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+ }
+ 
+ - (void) setContents: (id) value {
++    if (_contents == value)
++        return;
++    [_context deleteTextureId: _textureId];
++    [self _setTextureId: nil];
+     value = [value retain];
+     [_contents release];
+     _contents = value;
+diff --git a/QuartzCore/CALayerContext.m b/QuartzCore/CALayerContext.m
+index 5dce8c56a6f7a820203c586cc9150ebb44b6e02a..67158d954acb0ea08ee8c964f0fc2fb22091c980 100644
+--- a/QuartzCore/CALayerContext.m
++++ b/QuartzCore/CALayerContext.m
+@@ -27,6 +27,7 @@
+               __LINE__);
+ 
+     _frame = rect;
++    _deleteTextureIds = [[NSMutableArray alloc] init];
+ 
+     _renderer = [[CARenderer rendererWithCGLContext: _glContext
+                                             options: nil] retain];
+@@ -38,8 +39,10 @@
+     [_timer invalidate];
+     [_timer release];
+     [_renderer release];
++    [_deleteTextureIds release];
+     CGLReleaseContext(_glContext);
+-    CGLDestroyWindow(_cglWindow);
++    if (_cglWindow)
++        CGLDestroyWindow(_cglWindow);
+     [_subwindow release];
+     [_layer release];
+     [super dealloc];
+@@ -68,7 +71,7 @@
+     }
+ 
+     _subwindow = [subwindow retain];
+-    _cglWindow = CGLGetWindow([_subwindow nativeWindow]);
++    _cglWindow = _subwindow ? CGLGetWindow([_subwindow nativeWindow]) : NULL;
+ 
+     [_subwindow show];
+ 
+@@ -94,7 +97,10 @@
+ }
+ 
+ - (void) renderLayer: (CALayer *) layer {
+-    CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow);
++    CGLContextObj previousContext = CGLGetCurrentContext();
++    if (!_cglWindow || !_glContext ||
++        CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) != kCGLNoError)
++        return;
+ 
+     glEnable(GL_DEPTH_TEST);
+     glShadeModel(GL_SMOOTH);
+@@ -127,6 +133,8 @@
+     }
+ 
+     [_renderer render];
++    [self flush];
++    CGLSetCurrentContext(previousContext);
+ }
+ 
+ - (void) render {
+@@ -151,11 +159,13 @@
+ }
+ 
+ - (void) deleteTextureId: (NSNumber *) textureId {
+-    [_deleteTextureIds addObject: textureId];
++    if (textureId)
++        [_deleteTextureIds addObject: textureId];
+ }
+ 
+ - (void) flush {
+-    CGLFlushDrawable(_glContext);
++    if (_cglWindow && _glContext)
++        CGLFlushDrawable(_glContext);
+ }
+ 
+ @end
+diff --git a/QuartzCore/CARenderer.m b/QuartzCore/CARenderer.m
+index dd0a1270dac1bcf2459a9461830c963276e46e45..5e8e3b3638895725d2994d240b21c514214685b2 100644
+--- a/QuartzCore/CARenderer.m
++++ b/QuartzCore/CARenderer.m
+@@ -221,12 +221,16 @@ static GLint interpolationFromName(NSString *name) {
+ }
+ 
+ void CATexImage2DCGImage(CGImageRef image) {
++    if (!image)
++        return;
+     size_t imageWidth = CGImageGetWidth(image);
+     size_t imageHeight = CGImageGetHeight(image);
+     CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(image);
+ 
+     CGDataProviderRef provider = CGImageGetDataProvider(image);
+     CFDataRef data = CGDataProviderCopyData(provider);
++    if (!data)
++        return;
+     const uint8_t *pixelBytes = CFDataGetBytePtr(data);
+ 
+     GLenum glFormat = GL_BGRA;
+@@ -272,6 +276,7 @@ void CATexImage2DCGImage(CGImageRef image) {
+ 
+     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, imageWidth, imageHeight, 0,
+                  glFormat, glType, pixelBytes);
++    CFRelease(data);
+ }
+ 
+ - (void) _renderLayer: (CALayer *) layer

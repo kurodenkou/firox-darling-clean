@@ -114,6 +114,20 @@ endif()
 
 SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${IGNORED_WARNINGS}")
 SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${IGNORED_WARNINGS}")
+
+# Darling's Foundation lacks the classes used by compile-time Objective-C
+# array, dictionary, and number literals. Use the runtime constructors.
+include(CheckCCompilerFlag)
+include(CheckCXXCompilerFlag)
+check_c_compiler_flag("-fno-objc-constant-literals" DARLING_C_HAS_NO_OBJC_CONSTANT_LITERALS)
+check_cxx_compiler_flag("-fno-objc-constant-literals" DARLING_CXX_HAS_NO_OBJC_CONSTANT_LITERALS)
+if(DARLING_C_HAS_NO_OBJC_CONSTANT_LITERALS)
+	string(APPEND CMAKE_C_FLAGS " -fno-objc-constant-literals")
+endif()
+if(DARLING_CXX_HAS_NO_OBJC_CONSTANT_LITERALS)
+	string(APPEND CMAKE_CXX_FLAGS " -fno-objc-constant-literals")
+endif()
+
 set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} ${ASM_IGNORED_WARNINGS}")
 SET(CMAKE_C_FLAGS_DEBUG "-O0 -ggdb")
 SET(CMAKE_CXX_FLAGS_DEBUG "-O0 -ggdb")

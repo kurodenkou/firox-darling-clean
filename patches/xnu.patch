@@ -1,0 +1,21 @@
+Firox changes to src/external/xnu
+Upstream: https://github.com/darlinghq/darling-xnu.git @ fa29287aa2f0115271e091f1031f53c9e024005d
+Apply inside src/external/xnu (tools/firox-patches apply does it for every patch).
+
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
+index 206e92e4623b15ec9b156a15ba73618d0d669e66..7baf480915dfdc40bac45a467b51ec00cb40fd29 100644
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
+@@ -358,8 +358,10 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
+ 						&sa, NULL,
+ 						sizeof(sa.sa_mask));
+ 
+-				// Resend signal to self
+-				LINUX_SYSCALL(__NR_kill, 0, linux_signum);
++				// Re-deliver to the faulting thread so other processes in the group are unaffected.
++				int pid = LINUX_SYSCALL(__NR_getpid);
++				int tid = LINUX_SYSCALL(__NR_gettid);
++				LINUX_SYSCALL(__NR_tgkill, pid, tid, linux_signum);
+ 			}
+ 		}
+ 	}
