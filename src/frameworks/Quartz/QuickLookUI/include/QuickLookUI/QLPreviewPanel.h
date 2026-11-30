@@ -20,4 +20,5 @@
 #import <AppKit/AppKit.h>
 
 @interface QLPreviewPanel : NSPanel
++ (BOOL) sharedPreviewPanelExists;
 @end

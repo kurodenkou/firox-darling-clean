@@ -20,4 +20,9 @@
 #import <QuickLookUI/QLPreviewPanel.h>
 
 @implementation QLPreviewPanel
+
++ (BOOL) sharedPreviewPanelExists {
+    return NO;
+}
+
 @end

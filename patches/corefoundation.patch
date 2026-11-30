@@ -1,0 +1,27 @@
+Firox changes to src/external/corefoundation
+Upstream: https://github.com/darlinghq/darling-corefoundation.git @ a3640a77410cf1825f7855172b1551ae7917c461
+Apply inside src/external/corefoundation (tools/firox-patches apply does it for every patch).
+
+diff --git a/NSArray.m b/NSArray.m
+index 30ac9df2febba7f3fe0f29f06b4e28a1a14e3df2..d5cb383f6244d98d7ead4b04c229d63276611e77 100644
+--- a/NSArray.m
++++ b/NSArray.m
+@@ -464,9 +464,16 @@ CF_PRIVATE
+ 
+ - (void)removeObjectsInRange:(NSRange)range
+ {
+-    for (NSInteger idx = NSMaxRange(range) - 1; idx >= range.location; idx--)
++    NSUInteger count = [self count];
++    if (range.location > count || range.length > count - range.location)
+     {
+-        [self removeObjectAtIndex:idx];
++        [NSException raise:NSRangeException format:@"Removal range {%lu, %lu} exceeds array length %lu",
++                     (unsigned long)range.location, (unsigned long)range.length, (unsigned long)count];
++    }
++
++    for (NSUInteger end = NSMaxRange(range); end > range.location; --end)
++    {
++        [self removeObjectAtIndex:end - 1];
+     }
+ }
+ 

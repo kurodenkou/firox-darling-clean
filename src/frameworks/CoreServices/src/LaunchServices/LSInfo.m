@@ -329,3 +329,15 @@ CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme)
 	puts("LSCopyDefaultHandlerForURLScheme STUB");
 	return NULL; // (could also return "" I guess)
 }
+
+CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType, LSRolesMask inRole)
+{
+	// LaunchServices does not track default handlers for content types yet.
+	return NULL;
+}
+
+OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef inContentType, LSRolesMask inRole,
+                                              CFStringRef inHandlerBundleID)
+{
+	return -4; // unimpErr
+}

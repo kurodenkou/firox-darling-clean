@@ -1,0 +1,103 @@
+Firox changes to src/external/foundation
+Upstream: https://github.com/darlinghq/darling-foundation.git @ 55a4341b470c2a56fea667c1d2167fb074226f04
+Apply inside src/external/foundation (tools/firox-patches apply does it for every patch).
+
+diff --git a/include/Foundation/NSNumberFormatter.h b/include/Foundation/NSNumberFormatter.h
+index dad45a5f054571693e4ab86dd70f2221df570636..366dd0c43421640b49d419f50c80a6e49954ae15 100644
+--- a/include/Foundation/NSNumberFormatter.h
++++ b/include/Foundation/NSNumberFormatter.h
+@@ -57,6 +57,10 @@ typedef struct __CFNumberFormatter* CFNumberFormatterRef;
+ - (void)setGeneratesDecimalNumbers:(BOOL)b;
+ - (NSNumberFormatterBehavior)formatterBehavior;
+ - (void)setFormatterBehavior:(NSNumberFormatterBehavior)behavior;
++@property(nonatomic) BOOL localizesFormat;
++@property(nonatomic) BOOL hasThousandSeparators;
++@property(nonatomic, copy) NSString *thousandSeparator;
++@property(nonatomic, copy) NSString *format;
+ - (NSString *)negativeFormat;
+ - (void)setNegativeFormat:(NSString *)format;
+ - (NSDictionary *)textAttributesForNegativeValues;
+diff --git a/src/NSNumberFormatter.m b/src/NSNumberFormatter.m
+index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e56a1080b4 100644
+--- a/src/NSNumberFormatter.m
++++ b/src/NSNumberFormatter.m
+@@ -54,7 +54,7 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
+ {
+     NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
+     [formatter->_attributes release];
+-    formatter->_attributes = [_attributes copy];
++    formatter->_attributes = [_attributes mutableCopy];
+     return formatter;
+ }
+ 
+@@ -143,6 +143,48 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
+     _attributes[@"formatterBehavior"] = @(behavior);
+ }
+ 
++- (NSString *)format
++{
++    [self _regenerateFormatter];
++    return _formatter ? (NSString *)CFNumberFormatterGetFormat(_formatter) : nil;
++}
++
++- (void)setFormat:(NSString *)format
++{
++    _attributes[@"format"] = [[format copy] autorelease];
++    [self _reset];
++}
++
++- (BOOL)hasThousandSeparators
++{
++    return [self usesGroupingSeparator];
++}
++
++- (void)setHasThousandSeparators:(BOOL)flag
++{
++    [self setUsesGroupingSeparator:flag];
++}
++
++- (NSString *)thousandSeparator
++{
++    return [self groupingSeparator];
++}
++
++- (void)setThousandSeparator:(NSString *)separator
++{
++    [self setGroupingSeparator:separator];
++}
++
++- (BOOL)localizesFormat
++{
++    return [_attributes[@"localizesFormat"] boolValue];
++}
++
++- (void)setLocalizesFormat:(BOOL)flag
++{
++    _attributes[@"localizesFormat"] = @(flag);
++}
++
+ - (NSString *)negativeFormat
+ {
+     return _attributes[@"negativeFormat"];
+diff --git a/src/NSTask.m b/src/NSTask.m
+index 1bd5386ff56d7e6a0432a666157633722201c63c..81f62d6f351f78560ab68aa4164d8dc29c85818b 100644
+--- a/src/NSTask.m
++++ b/src/NSTask.m
+@@ -110,7 +110,7 @@ static os_log_t nstask_get_log(void) {
+ - (id)_getInfoForKey: (NSString*)key
+ {
+ 	@synchronized(self) {
+-		return [_launchInfo[key] copy];
++		return [[_launchInfo[key] retain] autorelease];
+ 	}
+ }
+ 
+@@ -121,7 +121,7 @@ static os_log_t nstask_get_log(void) {
+ 			return;
+ 		}
+ 		if (copy) {
+-			info = [info copy];
++			info = [[info copy] autorelease];
+ 		}
+ 		_launchInfo[key] = info;
+ 	}

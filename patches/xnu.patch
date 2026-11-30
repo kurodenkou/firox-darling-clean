@@ -2,6 +2,18 @@ Firox changes to src/external/xnu
 Upstream: https://github.com/darlinghq/darling-xnu.git @ fa29287aa2f0115271e091f1031f53c9e024005d
 Apply inside src/external/xnu (tools/firox-patches apply does it for every patch).
 
+diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h b/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
+index 383381dbe3cbf59f58469e7bfc3815005f550948..ce03707bb973db78c4bb64c47fc35dd79e3eeb75 100644
+--- a/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
++++ b/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
+@@ -233,6 +233,7 @@ enum {
+ #define LINUX_TCFLSH          0x540B
+ #define LINUX_TIOCEXCL        0x540C
+ #define LINUX_TIOCNXCL        0x540D
++#define LINUX_TIOCGPTPEER    0x5441
+ #define LINUX_TIOCSCTTY       0x540E
+ #define LINUX_TIOCGPGRP       0x540F
+ #define LINUX_TIOCSPGRP       0x5410
 diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
 index 206e92e4623b15ec9b156a15ba73618d0d669e66..7baf480915dfdc40bac45a467b51ec00cb40fd29 100644
 --- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
@@ -19,3 +31,137 @@ index 206e92e4623b15ec9b156a15ba73618d0d669e66..7baf480915dfdc40bac45a467b51ec00
  			}
  		}
  	}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/filio.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/filio.c
+index 553f26a1a48ed23f8ae17c936eb1b98263647d88..4543d9d1a48e839a053084a387f4aa7dcaa95aee 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/filio.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/filio.c
+@@ -9,6 +9,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
+ #include <darling/emulation/conversion/errno.h>
+ #include <darling/emulation/conversion/ioctl/ioctl.h>
++#include <darling/emulation/conversion/ioctl/termios.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/readlink.h>
+ #include <darling/emulation/xnu_syscall/bsd/helper/misc/fdpath.h>
+ #include <darling/emulation/common/simple.h>
+@@ -63,7 +64,9 @@ int handle_filio(int fd, int cmd, void* arg, int* retval)
+ 			__simple_kprintf("dtype for fd %d -> %s\n", fd, orig_path);
+ 
+ 			*retval = 0;
+-			if (strncmp(orig_path, "/dev/pts", 8) == 0
++			struct linux_termios termios;
++			if (__real_ioctl(fd, LINUX_TCGETS, &termios) == 0
++					|| strncmp(orig_path, "/dev/pts", 8) == 0
+ 					|| strncmp(orig_path, "/dev/tty", 8) == 0)
+ 			{
+ 				*iarg = D_TTY;
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/termios.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/termios.c
+index 5a39fdfc1cabea30aaa2f878461d2a1c2e82c65b..77101e4f1bd3910ae6f50b4d4a51631aa5827183 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/termios.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/ioctl/termios.c
+@@ -11,6 +11,8 @@
+ 
+ #include <darling/emulation/common/simple.h>
+ #include <darling/emulation/conversion/ioctl/termios.h>
++#include <darling/emulation/conversion/fcntl/open.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/unistd/close.h>
+ 
+ // Speeds are stored in cflags
+ // http://osxr.org/glibc/source/sysdeps/unix/sysv/linux/speed.c?v=glibc-2.13
+@@ -251,11 +253,22 @@ int handle_termios(int fd, unsigned int cmd, void* arg, int* retval)
+ 			return IOCTL_HANDLED;
+ 		}
+ 		case BSD_TIOCGPGRP:
++		{
++			*retval = __real_ioctl(fd, LINUX_TIOCGPGRP, arg);
++			return IOCTL_HANDLED;
++		}
+ 		case BSD_TIOCSPGRP:
+ 		{
+-			*retval = __real_ioctl(fd,
+-					cmd == BSD_TIOCGPGRP ? LINUX_TIOCGPGRP : LINUX_TIOCSPGRP,
+-					arg);
++			*retval = __real_ioctl(fd, LINUX_TIOCSPGRP, arg);
++			if (*retval == -ENOTTY) {
++				// Linux requires the controlling slave for TIOCSPGRP.
++				int peer = __real_ioctl(fd, LINUX_TIOCGPTPEER,
++						(void*)(uintptr_t)(LINUX_O_RDONLY | LINUX_O_NOCTTY | LINUX_O_CLOEXEC));
++				if (peer >= 0) {
++					*retval = __real_ioctl(peer, LINUX_TIOCSPGRP, arg);
++					sys_close_nocancel(peer);
++				}
++			}
+ 			return IOCTL_HANDLED;
+ 		}
+ 		case BSD_TIOCGETD:
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
+index cda40258f0a4486478eb8ffbbe236d0eff942372..6786296eb621febe7d7535bec68a939ec56f7ef5 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
+@@ -1,6 +1,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/helper/network/duct.h>
+ 
+ #include <sys/socket.h>
++#include <sys/errno.h>
+ 
+ #include <darling/emulation/conversion/network/duct.h>
+ #include <darling/emulation/conversion/errno.h>
+@@ -8,33 +9,49 @@
+ #include <darling/emulation/common/bsdthread/per_thread_wd.h>
+ 
+ unsigned long sockaddr_fixup_size_from_bsd(const void* bsd_sockaddr, int bsd_sockaddr_len) {
++	if (bsd_sockaddr_len < 2)
++		return sizeof(struct sockaddr_fixup);
++
+ 	return (((struct sockaddr_fixup*)bsd_sockaddr)->bsd_family == PF_LOCAL) ? sizeof(struct sockaddr_fixup) : bsd_sockaddr_len;
+ }
+ 
+ int sockaddr_fixup_from_bsd(struct sockaddr_fixup* out, const void* bsd_sockaddr, int bsd_sockaddr_len) {
+-	int ret = bsd_sockaddr_len;
++	if (bsd_sockaddr_len < 2)
++		return -EINVAL;
+ 
+-	memcpy(out, bsd_sockaddr, bsd_sockaddr_len);
++	const struct sockaddr_fixup* input = bsd_sockaddr;
++	unsigned short family = sfamily_bsd_to_linux(input->bsd_family);
+ 
+-	out->linux_family = sfamily_bsd_to_linux(out->bsd_family);
++	if (family == LINUX_PF_LOCAL) {
++		const int header_size = sizeof(out->linux_family);
++		size_t path_length = bsd_sockaddr_len - header_size;
++		if (path_length == 0 || path_length > sizeof(input->sun_path))
++			return -EINVAL;
+ 
+-	if (out->linux_family == LINUX_PF_LOCAL) {
+ 		struct vchroot_expand_args vc;
+ 		vc.flags = VCHROOT_FOLLOW;
+ 		vc.dfd = get_perthread_wd();
+ 
+-		strcpy(vc.path, out->sun_path);
++		// A BSD caller may supply the exact pathname length without its NUL.
++		memcpy(vc.path, input->sun_path, path_length);
++		vc.path[path_length] = '\0';
+ 
+-		ret = vchroot_expand(&vc);
++		int ret = vchroot_expand(&vc);
+ 		if (ret < 0)
+ 			return errno_linux_to_bsd(ret);
+ 
+-		strncpy(out->sun_path, vc.path, sizeof(out->sun_path) - 1);
+-		out->sun_path[sizeof(out->sun_path) - 1] = '\0';
+-		ret = sizeof(*out) - sizeof(out->sun_path) + strlen(out->sun_path);
++		path_length = strlen(vc.path);
++		if (path_length >= sizeof(out->sun_path))
++			return -ENAMETOOLONG;
++
++		out->linux_family = family;
++		memcpy(out->sun_path, vc.path, path_length + 1);
++		return header_size + path_length + 1;
+ 	}
+ 
+-	return ret;
++	memcpy(out, bsd_sockaddr, bsd_sockaddr_len);
++	out->linux_family = family;
++	return bsd_sockaddr_len;
+ }
+ 
+ int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sockaddr, int linux_sockaddr_len) {

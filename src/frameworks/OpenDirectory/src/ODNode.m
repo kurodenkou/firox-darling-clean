@@ -21,13 +21,23 @@
 
 @implementation ODNode
 
-+ (instancetype)nodeWithSession:(ODSession *)session name:(NSString *)name error:(NSError **)outError
+static void setUnavailableNodeError(NSError **outError)
 {
-    // Named nodes require a directory service backend.
     if (outError)
         *outError = [NSError errorWithDomain:@"com.apple.OpenDirectory"
                                       code:kODErrorSessionDaemonNotRunning
                                   userInfo:nil];
+}
+
++ (instancetype)nodeWithSession:(ODSession *)session type:(ODNodeType)type error:(NSError **)outError
+{
+    setUnavailableNodeError(outError);
+    return nil;
+}
+
++ (instancetype)nodeWithSession:(ODSession *)session name:(NSString *)name error:(NSError **)outError
+{
+    setUnavailableNodeError(outError);
     return nil;
 }
 
