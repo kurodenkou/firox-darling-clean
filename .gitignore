@@ -77,3 +77,6 @@ debian/*.substvars
 
 .idea
 cmake-build-*
+
+# Firox
+.build/
