@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# firox-patches: Firox's changes to Darling's submodules, kept as patches.
+#
+# Every folder in src/external is an upstream Darling submodule, at the
+# version upstream recorded. Firox's changes to them live in patches/, one
+# file per submodule (patches/<folder>.patch), and are applied after the
+# submodules are checked out:
+#
+#   git submodule update --init --recursive
+#   tools/firox-patches apply
+#
+#   tools/firox-patches apply [NAME...]    apply the patches (all, or these);
+#                                          already applied ones are skipped
+#   tools/firox-patches unapply [NAME...]  take them back out
+#   tools/firox-patches status             which are applied, which aren't
+#   tools/firox-patches refresh NAME...    write a submodule's current changes
+#                                          (against its recorded version) back
+#                                          into its patch; new files included
+#   tools/firox-patches new PATH           start a patch for a submodule that
+#                                          has none yet (src/external/<folder>)
+#
+# To change a patched submodule: apply, edit files in src/external/<folder>,
+# then `tools/firox-patches refresh <folder>` and commit patches/<folder>.patch.
+set -euo pipefail
+
+top=$(git rev-parse --show-toplevel)
+cd "$top"
+dir=patches
+
+die() { echo "firox-patches: $*" >&2; exit 1; }
+
+# The submodule a patch belongs to: its first line, "Firox changes to <path>"
+target() {
+    local first
+    first=$(head -n1 "$1")
+    case "$first" in
+        "Firox changes to "*) echo "${first#Firox changes to }" ;;
+        *) die "$1 doesn't start with 'Firox changes to <path>'" ;;
+    esac
+}
+
+patches() {   # the patch files named on the command line, or all of them
+    if [ $# -eq 0 ]; then
+        ls "$dir"/*.patch 2>/dev/null || true
+    else
+        local n
+        for n; do
+            n=${n%.patch}; n=${n##*/}
+            [ -f "$dir/$n.patch" ] || die "no patch called $n (see: ls $dir)"
+            echo "$dir/$n.patch"
+        done
+    fi
+}
+
+checked_out() { [ -e "$1/.git" ] || die "$1 isn't checked out: git submodule update --init --recursive $1"; }
+
+state() {     # applied | unapplied | conflict
+    local p=$1 sub
+    sub=$(target "$p")
+    if git -C "$sub" apply --check --reverse "$top/$p" 2>/dev/null; then echo applied
+    elif git -C "$sub" apply --check "$top/$p" 2>/dev/null; then echo unapplied
+    else echo conflict; fi
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+    apply)
+        bad=0
+        for p in $(patches "$@"); do
+            sub=$(target "$p"); checked_out "$sub"
+            case $(state "$p") in
+                applied) ;;
+                unapplied) git -C "$sub" apply --whitespace=nowarn "$top/$p" && echo "applied   $p" ;;
+                conflict) echo "CONFLICT  $p: doesn't apply to $sub (changed by hand, or another version?)" >&2; bad=1 ;;
+            esac
+        done
+        exit $bad ;;
+    unapply)
+        for p in $(patches "$@"); do
+            sub=$(target "$p"); checked_out "$sub"
+            if [ "$(state "$p")" = applied ]; then
+                git -C "$sub" apply --reverse "$top/$p" && echo "unapplied $p"
+            fi
+        done ;;
+    status)
+        for p in $(patches "$@"); do
+            sub=$(target "$p")
+            if [ -e "$sub/.git" ]; then printf '%-10s %s\n' "$(state "$p")" "$p"
+            else printf '%-10s %s\n' "missing" "$p  ($sub not checked out)"; fi
+        done ;;
+    refresh)
+        [ $# -gt 0 ] || die "name the patches to refresh (refresh cocotron xnu ...)"
+        for p in $(patches "$@"); do
+            sub=$(target "$p"); checked_out "$sub"
+            # new files count too: mark them, diff against the recorded version, unmark
+            new=$(git -C "$sub" ls-files --others --exclude-standard)
+            [ -z "$new" ] || git -C "$sub" add --intent-to-add -- $new
+            body=$(git -C "$sub" diff --binary --full-index --no-renames HEAD)
+            [ -z "$new" ] || git -C "$sub" reset -q -- $new
+            sed -n '1,/^$/p' "$p" > "$p.new"          # keep its header
+            printf '%s\n' "$body" >> "$p.new"
+            mv "$p.new" "$p"
+            echo "refreshed $p ($(grep -c '^diff --git' "$p") files)"
+        done ;;
+    new)
+        [ $# -eq 1 ] || die "usage: new src/external/<folder>"
+        sub=${1%/}; name=${sub##*/}
+        [ -f "$dir/$name.patch" ] && die "$dir/$name.patch exists: use refresh"
+        checked_out "$sub"
+        url=$(git config -f .gitmodules --get "submodule.$sub.url" || true)
+        mkdir -p "$dir"
+        printf 'Firox changes to %s\nUpstream: %s @ %s\nApply inside %s (tools/firox-patches apply does it for every patch).\n\n' \
+            "$sub" "$url" "$(git -C "$sub" rev-parse HEAD)" "$sub" > "$dir/$name.patch"
+        "$0" refresh "$name" ;;
+    *)
+        sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+        [ -z "$cmd" ] || [ "$cmd" = help ] || [ "$cmd" = -h ] || exit 2 ;;
+esac
