@@ -23,3 +23,7 @@ struct OpaqueLSSharedFileListItemRef {};
 static struct OpaqueLSSharedFileListItemRef _insertItemLast = { };
 
 LSSharedFileListItemRef kLSSharedFileListItemLast = &_insertItemLast;
+
+__attribute__((used, visibility("default"))) void* LSSharedFileListInsertItemURL(void* list, void* inInsertAfter, CFStringRef inNameCopy, CFURLRef inURL, CFDictionaryRef inProperties, CFArrayRef inExcludeURLs) {
+    return NULL;
+}

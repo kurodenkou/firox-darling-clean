@@ -21,3 +21,13 @@
 
 @interface WebScriptObject : NSObject
 @end
+
+@interface WebUndefined : NSObject
++ (WebUndefined *)undefined;
+@end
+
+@interface WebView : NSObject
+@end
+
+extern NSString *WebViewProgressEstimateChangedNotification;
+extern NSString *WebViewProgressStartedNotification;

@@ -34,3 +34,63 @@
 }
 
 @end
+
+@implementation WebUndefined
+
++ (instancetype)allocWithZone:(NSZone *)zone
+{
+    static id sharedUndefined = nil;
+    if (!sharedUndefined)
+        sharedUndefined = [super allocWithZone:zone];
+    return sharedUndefined;
+}
+
+- (NSString *)description
+{
+    return @"undefined";
+}
+
+- (id)initWithCoder:(NSCoder *)unusedCoder
+{
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)unusedCoder
+{
+}
+
+- (id)copyWithZone:(NSZone *)unusedZone
+{
+    return self;
+}
+
+- (instancetype)retain
+{
+    return self;
+}
+
+- (oneway void)release
+{
+}
+
+- (NSUInteger)retainCount
+{
+    return NSUIntegerMax;
+}
+
+- (instancetype)autorelease
+{
+    return self;
+}
+
+- (void)dealloc
+{
+    // Never deallocate the singleton.
+}
+
++ (WebUndefined *)undefined
+{
+    return [[[WebUndefined alloc] init] autorelease];
+}
+
+@end

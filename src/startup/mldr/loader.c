@@ -30,14 +30,18 @@ static void* compatible_mmap(void *addr, size_t length, int prot, int flags, int
 // SECTION_STRUCT (section/SECTION_STRUCT)
 
 #if defined(GEN_64BIT)
+#   ifndef FUNCTION_NAME
 #   define FUNCTION_NAME load64
+#   endif
 #   define SEGMENT_STRUCT segment_command_64
 #   define SEGMENT_COMMAND LC_SEGMENT_64
 #   define MACH_HEADER_STRUCT mach_header_64
 #   define SECTION_STRUCT section_64
 #	define MAP_EXTRA 0
 #elif defined(GEN_32BIT)
+#   ifndef FUNCTION_NAME
 #   define FUNCTION_NAME load32
+#   endif
 #   define SEGMENT_STRUCT segment_command
 #   define SEGMENT_COMMAND LC_SEGMENT
 #   define MACH_HEADER_STRUCT mach_header

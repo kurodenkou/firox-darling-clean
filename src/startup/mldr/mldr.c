@@ -47,6 +47,10 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #	define PAGE_SIZE	4096
 #endif
 #define PAGE_ALIGN(x) (x & ~(PAGE_SIZE-1))
+#define PAGE_ROUNDUP(x) (((((x)-1) / PAGE_SIZE)+1) * PAGE_SIZE)
+
+// Forward declare native_prot for arm64 JIT path
+static int native_prot(int prot);
 
 static const char* dyld_path = INSTALL_PREFIX "/libexec/usr/lib/dyld";
 
@@ -66,6 +70,7 @@ int __dserver_process_lifetime_pipe_fd = -1;
 
 #ifdef __x86_64__
 static void load64(int fd, bool expect_dylinker, struct load_results* lr);
+static void load64_arm64(int fd, bool expect_dylinker, struct load_results* lr);
 static void reexec32(char** argv);
 #endif
 static void load32(int fd, bool expect_dylinker, struct load_results* lr);
@@ -308,7 +313,27 @@ void load(const char* path, cpu_type_t forced_arch, bool expect_dylinker, char**
 	{
 #ifdef __x86_64__
 		lseek(fd, 0, SEEK_SET);
-		load64(fd, expect_dylinker, lr);
+		// Check the cputype to route arm64 binaries to the arm64 JIT loader.
+		// The mach_header_64 layout is: magic(4) + cputype(4) + cpusubtype(4) + filetype(4) + ncmds(4) + sizeofcmds(4) + flags(4)
+		{
+			uint32_t hdr_cputype;
+			// Read just the cputype field at offset 4
+			lseek(fd, 4, SEEK_SET);
+			if (read(fd, &hdr_cputype, sizeof(hdr_cputype)) != sizeof(hdr_cputype)) {
+				fprintf(stderr, "Cannot read cputype from mach header of %s.\n", path);
+				exit(1);
+			}
+			lseek(fd, 0, SEEK_SET);
+#ifdef MLDR_ARM64
+			if (hdr_cputype == CPU_TYPE_ARM64 || hdr_cputype == (CPU_TYPE_ARM64 | CPU_ARCH_ABI64)) {
+				load64_arm64(fd, expect_dylinker, lr);
+			} else {
+				load64(fd, expect_dylinker, lr);
+			}
+#else
+			load64(fd, expect_dylinker, lr);
+#endif
+		}
 #else
 		abort();
 #endif
@@ -400,7 +425,9 @@ static void load_fat(int fd, cpu_type_t forced_arch, bool expect_dylinker, char*
 					best_arch = arch;
 				else if (best_arch.cputype == CPU_TYPE_ANY && arch.cputype == CPU_TYPE_X86)
 					best_arch = arch;
-#elif defined(__i386__)
+				else if (arch.cputype == CPU_TYPE_ARM64)
+					best_arch = arch;
+	#elif defined(__i386__)
 				if (arch.cputype == CPU_TYPE_X86)
 					best_arch = arch;
 #elif defined (__aarch64__)
@@ -429,9 +456,13 @@ static void load_fat(int fd, cpu_type_t forced_arch, bool expect_dylinker, char*
 		exit(1);
 	}
 
-	if (best_arch.cputype & CPU_ARCH_ABI64) {
+if (best_arch.cputype & CPU_ARCH_ABI64) {
 #ifdef __x86_64__
-		load64(fd, expect_dylinker, lr);
+		if (best_arch.cputype == CPU_TYPE_ARM64) {
+			load64_arm64(fd, expect_dylinker, lr);
+		} else {
+			load64(fd, expect_dylinker, lr);
+		}
 #elif __aarch64__
 	#error TODO: aarch64
 #else
@@ -446,6 +477,360 @@ static void load_fat(int fd, cpu_type_t forced_arch, bool expect_dylinker, char*
 #endif
 	}
 };
+
+#ifdef __x86_64__
+#include "arm64-jit.h"
+
+// Disable stdout/stderr buffering for JIT debugging
+static void __attribute__((constructor)) arm64_jit_init_buffering(void) {
+    setbuf(stdout, NULL);
+    setbuf(stderr, NULL);
+}
+
+/*
+ * arm64 static segment loader — maps all segments from an arm64 Mach-O
+ * binary into the process address space, ASLR-slides them, and records
+ * the entry point.  It does NOT attempt to load dyld (the dylinker).
+ * The JIT callback layer handles Unix syscalls and Mach traps directly.
+ *
+ * Calling convention differences from x86_64:
+ * - CPU type is CPU_TYPE_ARM64 (0x0100000c)
+ * - Entry point at offset 0 in LC_UNIXTHREAD (x86_64 regs differ)
+ * - LC_LOAD_DYLINKER is present but skipped — the JIT provides syscalls
+ */
+static void load64_arm64(int fd, bool expect_dylinker, struct load_results* lr) {
+	struct arm64_load_info info;
+	memset(&info, 0, sizeof(info));
+
+	// Read the 64-bit Mach-O header
+	struct mach_header_64 header;
+	uint32_t fat_offset;
+
+	if (!expect_dylinker) {
+		setup_space(lr, true);
+	}
+
+	fat_offset = lseek(fd, 0, SEEK_CUR);
+
+	if (read(fd, &header, sizeof(header)) != sizeof(header)) {
+		fprintf(stderr, "arm64 JIT: cannot read mach header\n");
+		exit(1);
+	}
+
+	if (header.filetype != (expect_dylinker ? MH_DYLINKER : MH_EXECUTE)) {
+		fprintf(stderr, "arm64 JIT: unexpected file type %u\n", header.filetype);
+		exit(1);
+	}
+
+	// Read all load commands into a temporary buffer
+	size_t cmds_size = sizeof(header) + header.sizeofcmds;
+	void* tmp_map_base = mmap(NULL, (cmds_size + 4095) & ~4095ULL, PROT_READ, MAP_PRIVATE, fd, fat_offset);
+	if (tmp_map_base == MAP_FAILED) {
+		fprintf(stderr, "arm64 JIT: cannot mmap header + cmds\n");
+		exit(1);
+	}
+
+	uint8_t* cmds = (uint8_t*)tmp_map_base + sizeof(header);
+
+	// --- PIE / ASLR ---
+	uintptr_t slide = 0;
+	uintptr_t mmapSize = 0;
+	bool pie = false;
+
+	if ((header.filetype == MH_EXECUTE && header.flags & MH_PIE) || header.filetype == MH_DYLINKER) {
+		uintptr_t base = (uintptr_t)-1;
+		for (uint32_t i = 0, p = 0; i < header.ncmds; i++) {
+			struct load_command* lc = (struct load_command*)&cmds[p];
+			if (lc->cmd == LC_SEGMENT_64) {
+				struct segment_command_64* seg = (struct segment_command_64*)lc;
+				if (strcmp(seg->segname, "__PAGEZERO") != 0) {
+					if (base == (uintptr_t)-1)
+						base = seg->vmaddr;
+					mmapSize = seg->vmaddr + seg->vmsize - base;
+				}
+			}
+			p += lc->cmdsize;
+		}
+
+		if (mmapSize > 0 && base != (uintptr_t)-1) {
+			slide = (uintptr_t)mmap((void*)base, mmapSize, PROT_NONE,
+			                        MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+			if (slide == (uintptr_t)MAP_FAILED) {
+				fprintf(stderr, "arm64 JIT: cannot mmap ASLR range\n");
+				exit(1);
+			}
+			munmap((void*)slide, mmapSize);
+			if (slide + mmapSize > lr->vm_addr_max)
+				lr->vm_addr_max = lr->base = slide + mmapSize;
+			slide -= base;
+			pie = true;
+		}
+	}
+
+	// --- Map segments and find entry point ---
+	uintptr_t entryPoint = 0;
+	struct mach_header_64* mappedHeader = NULL;
+	uint64_t stacksize = 0;
+
+	for (uint32_t i = 0, p = 0; i < header.ncmds && p < header.sizeofcmds; i++) {
+		struct load_command* lc = (struct load_command*)&cmds[p];
+
+		switch (lc->cmd) {
+		case LC_SEGMENT_64: {
+			struct segment_command_64* seg = (struct segment_command_64*)lc;
+			int maxprot = native_prot(seg->maxprot);
+			int initprot = native_prot(seg->initprot);
+			int useprot = (initprot & PROT_EXEC) ? maxprot : initprot;
+
+			if (seg->filesize < seg->vmsize) {
+				if (slide != 0) {
+					unsigned long addr = seg->vmaddr;
+					if (addr != 0) addr += slide;
+					void* rv = compatible_mmap((void*)addr, seg->vmsize, useprot,
+						MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED_NOREPLACE, -1, 0);
+					if (rv == MAP_FAILED && seg->vmaddr == 0 && useprot == 0)
+						rv = 0;
+					else if (rv == MAP_FAILED) {
+						fprintf(stderr, "arm64 JIT: cannot mmap segment %s\n", seg->segname);
+						exit(1);
+					}
+				} else {
+					size_t zsize = seg->vmsize - seg->filesize;
+					void* rv = compatible_mmap(
+						(void*)PAGE_ALIGN((unsigned long)(seg->vmaddr + seg->vmsize - zsize)),
+						PAGE_ROUNDUP(zsize), useprot,
+						MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED_NOREPLACE, -1, 0);
+					if (rv == MAP_FAILED && seg->vmaddr == 0 && useprot == 0)
+						rv = 0;
+					else if (rv == MAP_FAILED) {
+						fprintf(stderr, "arm64 JIT: cannot mmap segment %s\n", seg->segname);
+						exit(1);
+					}
+				}
+			}
+
+			if (seg->filesize > 0) {
+				unsigned long addr = seg->vmaddr + slide;
+				int flag = (seg->filesize < seg->vmsize) ? MAP_FIXED : MAP_FIXED_NOREPLACE;
+				void* rv = compatible_mmap((void*)addr, seg->filesize, useprot,
+					flag | MAP_PRIVATE, fd, seg->fileoff + fat_offset);
+				if (rv == MAP_FAILED && seg->vmaddr == 0 && useprot == 0) {
+					rv = 0;
+				} else if (rv == MAP_FAILED) {
+					fprintf(stderr, "arm64 JIT: cannot mmap segment %s content\n", seg->segname);
+					exit(1);
+				}
+				if (seg->fileoff == 0)
+					mappedHeader = (struct mach_header_64*)(uintptr_t)(seg->vmaddr + slide);
+			}
+
+			if (seg->vmaddr + slide + seg->vmsize > lr->vm_addr_max)
+				lr->vm_addr_max = seg->vmaddr + slide + seg->vmsize;
+
+			break;
+		}
+		case LC_UNIXTHREAD: {
+						// On arm64, LC_UNIXTHREAD contains an arm_thread_state64_t
+						// The state has: x0..x28 (29 regs), fp/x29, lr/x30, sp/x31, pc, cpsr
+						// PC is at index 32 in the state array.
+						uint32_t flavor = *(uint32_t*)(lc + 1);
+						uint32_t count = *(uint32_t*)((uint8_t*)(lc + 1) + 4);
+						// count is in uint32_t words. For ARM_THREAD_STATE64 it's 68 (34 uint64_t values)
+						if (flavor == 6 /* ARM_THREAD_STATE64 */ && count >= 34*2) {
+							// __pc is at state[32]
+							uint64_t* state = (uint64_t*)((uint8_t*)lc + 16);
+							entryPoint = (uintptr_t)state[32] + slide;
+						}
+						break;
+					}
+		case LC_MAIN: {
+				struct entry_point_command* ee = (struct entry_point_command*)lc;
+				stacksize = ee->stacksize;
+				// LC_MAIN's entryoff is a file offset, not a VM address.
+				// We need to convert it. It's relative to the __TEXT segment's file start.
+				// entryPointDylinker is not set; we compute from entryoff later
+				if (ee->entryoff && entryPoint == 0)
+					entryPoint = (uintptr_t)ee->entryoff;  // file offset, adjusted below
+				break;
+			}
+		case LC_LOAD_DYLINKER: {
+				// Load and run arm64 dyld. The dyld path is in the LC_LOAD_DYLINKER command.
+				// Re-open the dyld binary and load it via this same function.
+				struct dylinker_command* dy = (struct dylinker_command*)lc;
+				char* dyld_path = (char*)dy + dy->name.offset;
+				int dyld_fd = open(dyld_path, O_RDONLY);
+				if (dyld_fd < 0) {
+					fprintf(stderr, "arm64 JIT: cannot open arm64 dyld: %s\n", dyld_path);
+					// Fall through - try to continue without dyld
+				} else {
+					// Check if dyld is a fat binary; extract arm64 slice if so
+					uint32_t dyld_magic;
+					if (read(dyld_fd, &dyld_magic, sizeof(dyld_magic)) == sizeof(dyld_magic)) {
+						if (dyld_magic == FAT_MAGIC || dyld_magic == FAT_CIGAM) {
+							struct fat_header fhdr;
+							lseek(dyld_fd, 0, SEEK_SET);
+							read(dyld_fd, &fhdr, sizeof(fhdr));
+							bool swap = (dyld_magic == FAT_CIGAM);
+							uint32_t nfat = swap ? __bswap_32(fhdr.nfat_arch) : fhdr.nfat_arch;
+							for (uint32_t fi = 0; fi < nfat; fi++) {
+								struct fat_arch arch;
+								read(dyld_fd, &arch, sizeof(arch));
+								uint32_t cputype = swap ? __bswap_32(arch.cputype) : arch.cputype;
+								uint32_t cpusubtype = swap ? __bswap_32(arch.cpusubtype) : arch.cpusubtype;
+								uint32_t offset = swap ? __bswap_32(arch.offset) : arch.offset;
+								if (cputype == CPU_TYPE_ARM64 || cputype == (CPU_TYPE_ARM64 | CPU_ARCH_ABI64)) {
+									lseek(dyld_fd, offset, SEEK_SET);
+									break;
+								}
+							}
+						} else {
+							lseek(dyld_fd, 0, SEEK_SET);
+						}
+						// Load the arm64 dyld binary through our JIT path
+						// Mark as dylinker so setup_space isn't called again
+						load64_arm64(dyld_fd, true, lr);
+					}
+					close(dyld_fd);
+				}
+				break;
+			}
+		case LC_UUID: {
+			if (header.filetype == MH_EXECUTE) {
+				struct uuid_command* ue = (struct uuid_command*)lc;
+				memcpy(lr->uuid, ue->uuid, sizeof(ue->uuid));
+			}
+			break;
+		}
+		}
+		p += lc->cmdsize;
+	}
+
+	if (header.filetype == MH_EXECUTE)
+		lr->mh = (uintptr_t)mappedHeader;
+	if (entryPoint && !lr->entry_point) {
+		// entryPoint might be from LC_MAIN (file offset) or LC_UNIXTHREAD (VM address)
+		// We save it as-is; the conversion to VM address happens after text_vmaddr is known below
+		lr->entry_point = entryPoint;
+	}
+	if (stacksize > lr->stack_size)
+		lr->stack_size = stacksize;
+
+	munmap(tmp_map_base, (cmds_size + 4095) & ~4095ULL);
+
+	// --- Now build the JIT load info ---
+	struct mach_header_64* mh = (struct mach_header_64*)(uintptr_t)lr->mh;
+	if (!mh) {
+		fprintf(stderr, "arm64 JIT: no mach header mapped\n");
+		exit(1);
+	}
+
+	// Find __TEXT segment to compute slide
+	uint64_t text_vmaddr = 0;
+	cmds = (uint8_t*)(mh + 1);
+	for (uint32_t i = 0; i < mh->ncmds; i++) {
+		struct load_command* lc = (struct load_command*)cmds;
+		if (lc->cmd == LC_SEGMENT_64) {
+			struct segment_command_64* seg = (struct segment_command_64*)lc;
+			if (seg->fileoff == 0 && seg->filesize > 0) {
+				text_vmaddr = seg->vmaddr;
+				break;
+			}
+		}
+		cmds += lc->cmdsize;
+	}
+
+	if (text_vmaddr == 0) {
+		fprintf(stderr, "arm64 JIT: could not find __TEXT segment\n");
+		exit(1);
+	}
+	uint64_t computed_slide = lr->mh - text_vmaddr;
+	info.slide = computed_slide;
+
+	// If we got entry from LC_MAIN (file offset), convert to VM address now
+	if (lr->entry_point > 0 && lr->entry_point < text_vmaddr) {
+		// This is an LC_MAIN file offset — convert to VM address
+		lr->entry_point = lr->entry_point + text_vmaddr + computed_slide;
+	}
+
+	static const char dbg_entry[] = "arm64 JIT: entry after conversion = ";
+	write(2, dbg_entry, sizeof(dbg_entry)-1);
+	char hexbuf[32];
+	snprintf(hexbuf, sizeof(hexbuf), "0x%lx\n", (unsigned long)lr->entry_point);
+	write(2, hexbuf, strlen(hexbuf));
+
+	// Build segment mapping table
+	static struct arm64_segment_mapping segs[64];
+	int nsegs = 0;
+	info.mapped_header = (uint8_t*)(uintptr_t)lr->mh;
+	info.entry_point = lr->entry_point;
+	info.stack_top = lr->stack_top;
+	info.stack_size = lr->stack_size;
+
+	cmds = (uint8_t*)(mh + 1);
+	for (uint32_t i = 0; i < mh->ncmds; i++) {
+		struct load_command* lc = (struct load_command*)cmds;
+		if (lc->cmd == LC_SEGMENT_64) {
+			struct segment_command_64* seg = (struct segment_command_64*)lc;
+			if (seg->vmsize > 0 && strcmp(seg->segname, "__PAGEZERO") != 0) {
+				segs[nsegs].vmaddr   = seg->vmaddr;
+				segs[nsegs].vmsize   = seg->vmsize;
+				segs[nsegs].fileoff  = seg->fileoff;
+				segs[nsegs].filesize = seg->filesize;
+				segs[nsegs].host_base = (uintptr_t)(seg->vmaddr + computed_slide);
+				nsegs++;
+			}
+		}
+		cmds += lc->cmdsize;
+	}
+	info.segments = segs;
+	info.nsegments = nsegs;
+	info.dyld_path = NULL;
+	info.dyld_info = NULL;
+
+	// Stack
+	unsigned long stack_alloc_size = 16 * 4096;
+	struct rlimit limit;
+	getrlimit(RLIMIT_STACK, &limit);
+	if (limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < stack_alloc_size)
+		stack_alloc_size = limit.rlim_cur;
+	if (lr->stack_size > stack_alloc_size)
+		stack_alloc_size = lr->stack_size;
+	info.stack_host_addr = (uint8_t*)(lr->stack_top - stack_alloc_size);
+	info.stack_alloc_size = stack_alloc_size;
+
+	// Create and run JIT
+	static const char jit_msg[] = "arm64 JIT: reaching create step\n";
+	write(2, jit_msg, sizeof(jit_msg)-1);
+	write(2, "arm64 JIT: mh=", 14);
+	snprintf(hexbuf, sizeof(hexbuf), "%lx\n", (unsigned long)lr->mh);
+	write(2, hexbuf, strlen(hexbuf));
+	write(2, "arm64 JIT: nsegs=", 17);
+	snprintf(hexbuf, sizeof(hexbuf), "%d\n", nsegs);
+	write(2, hexbuf, strlen(hexbuf));
+	write(2, "arm64 JIT: entry=", 17);
+	snprintf(hexbuf, sizeof(hexbuf), "%lx\n", (unsigned long)info.entry_point);
+	write(2, hexbuf, strlen(hexbuf));
+
+	struct arm64_jit_context* ctx = arm64_jit_create(&info);
+	if (!ctx) {
+		static const char fail_msg[] = "arm64 JIT: failed to create context\n";
+		write(2, fail_msg, sizeof(fail_msg)-1);
+		exit(1);
+	}
+
+	static const char ok_msg[] = "arm64 JIT: context created, about to log launch\n";
+	write(2, ok_msg, sizeof(ok_msg)-1);
+	fprintf(stderr, "arm64 JIT: launching (entry=0x%lx, slide=0x%lx, nsegs=%d)\n",
+		(unsigned long)info.entry_point, (unsigned long)computed_slide, nsegs);
+	if (!arm64_jit_run(ctx)) {
+		fprintf(stderr, "arm64 JIT: execution failed\n");
+		exit(1);
+	}
+
+	arm64_jit_destroy(ctx);
+	_exit(0);
+}
+#endif
 
 #ifdef __x86_64__
 #define GEN_64BIT

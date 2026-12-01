@@ -2,6 +2,502 @@ Firox changes to src/external/xnu
 Upstream: https://github.com/darlinghq/darling-xnu.git @ fa29287aa2f0115271e091f1031f53c9e024005d
 Apply inside src/external/xnu (tools/firox-patches apply does it for every patch).
 
+diff --git a/bsd/machine/_limits.h b/bsd/machine/_limits.h
+index f037c10195d68cfbcfa3c28fffea0ca6c1079a1e..b5d895df2f62ce06bff3744e2853c11d72486e51 100644
+--- a/bsd/machine/_limits.h
++++ b/bsd/machine/_limits.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE__LIMITS_H_
+-#define _BSD_MACHINE__LIMITS_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE__LIMITS_
++#define _BSD_MACHINE__LIMITS_
+ #include "i386/_limits.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/_limits.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE__LIMITS_H_ */
+diff --git a/bsd/machine/_mcontext.h b/bsd/machine/_mcontext.h
+index dc98841eb90901185189cbd679f23c6dea3aa40b..280d6bdc024e55f429181a7ba98c8b7dc9e1ba43 100644
+--- a/bsd/machine/_mcontext.h
++++ b/bsd/machine/_mcontext.h
+@@ -25,10 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#if defined (__i386__) || defined (__x86_64__)
++
++#ifndef _BSD_MACHINE__MCONTEXT_
++#define _BSD_MACHINE__MCONTEXT_
+ #include "i386/_mcontext.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/_mcontext.h"
+-#else
+-#error architecture not supported
+ #endif
+diff --git a/bsd/machine/_param.h b/bsd/machine/_param.h
+index c6a6028b176bdf874463fe158e8f4bd9cd0110ec..167bf46ba8d94437987fa97aadb6fd4499db186f 100644
+--- a/bsd/machine/_param.h
++++ b/bsd/machine/_param.h
+@@ -25,10 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#if defined (__i386__) || defined (__x86_64__)
+-#include <i386/_param.h>
+-#elif defined (__arm__) || defined (__arm64__)
+-#include <arm/_param.h>
+-#else
+-#error architecture not supported
++
++#ifndef _BSD_MACHINE__PARAM_
++#define _BSD_MACHINE__PARAM_
++#include "i386/_param.h"
+ #endif
+diff --git a/bsd/machine/_types.h b/bsd/machine/_types.h
+index 47dbe8c1889038382c618d54767f6e1eb459bf15..7820b7b9c139f589840e902255e53b64dd04f454 100644
+--- a/bsd/machine/_types.h
++++ b/bsd/machine/_types.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
++
+ #ifndef _BSD_MACHINE__TYPES_H_
+ #define _BSD_MACHINE__TYPES_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
+ #include "i386/_types.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/_types.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE__TYPES_H_ */
+diff --git a/bsd/machine/byte_order.h b/bsd/machine/byte_order.h
+index 394320c3592bc2ad545d198df1a25f2fd323dbb3..d0f8e1e047c7a3dc92ebf1146ad6c66e014a8182 100644
+--- a/bsd/machine/byte_order.h
++++ b/bsd/machine/byte_order.h
+@@ -29,9 +29,7 @@
+  * Copyright (c) 1995 NeXT Computer, Inc.
+  */
+ 
+-#ifndef _BSD_MACHINE_BYTE_ORDER_H_
+-#define _BSD_MACHINE_BYTE_ORDER_H_
+-
+-#include <architecture/byte_order.h>
+-
+-#endif  /* _BSD_MACHINE_BYTE_ORDER_H_ */
++#ifndef _BSD_MACHINE_BYTE_ORDER_
++#define _BSD_MACHINE_BYTE_ORDER_
++#include "i386/byte_order.h"
++#endif
+diff --git a/bsd/machine/cons.h b/bsd/machine/cons.h
+index 58b85fa755f3a0078ce841bf3d93895e7c3c3137..65140f16b99c056d86f1df3d1aabec156e4f88aa 100644
+--- a/bsd/machine/cons.h
++++ b/bsd/machine/cons.h
+@@ -29,54 +29,7 @@
+  * Copyright (c) 1987 NeXT, Inc.
+  */
+ 
+-struct consdev {
+-	char    *cn_name;       /* name of device in dev_name_list */
+-	int     (*cn_probe)(void);      /* probe and fill in consdev info */
+-	int     (*cn_init)(void);       /* turn on as console */
+-	int     (*cn_getc)(void);       /* kernel getchar interface */
+-	int     (*cn_putc)(void);       /* kernel putchar interface */
+-	struct  tty *cn_tp;     /* tty structure for console device */
+-	dev_t   cn_dev;         /* major/minor of device */
+-	short   cn_pri;         /* pecking order; the higher the better */
+-};
+-
+-/* values for cn_pri - reflect our policy for console selection */
+-#define CN_DEAD         0       /* device doesn't exist */
+-#define CN_NORMAL       1       /* device exists but is nothing special */
+-#define CN_INTERNAL     2       /* "internal" bit-mapped display */
+-#define CN_REMOTE       3       /* serial interface with remote bit set */
+-
+-/* XXX */
+-#define CONSMAJOR       0
+-
+-#ifdef KERNEL
+-
+-#include <sys/types.h>
+-#include <sys/conf.h>
+-
+-extern  struct consdev constab[];
+-extern  struct consdev *cn_tab;
+-extern  struct tty *cn_tty;
+-
+-extern struct tty       *constty;               /* current console device */
+-
+-int consopen(dev_t, int, int, struct proc *);
+-int consclose(dev_t, int, int, struct proc *);
+-int consread(dev_t, struct uio *, int);
+-int conswrite(dev_t, struct uio *, int);
+-int consioctl(dev_t, u_long, caddr_t, int, struct proc *);
+-int consselect(dev_t, int, void *, struct proc *);
+-
+-/*
+- * These really want their own header file, but this is the only one in
+- * common, and the km device is the keyboard monitor, so it's technically a
+- * part of the console.
+- */
+-int kmopen(dev_t, int, int, struct proc *);
+-int kmclose(dev_t, int, int, struct proc *);
+-int kmread(dev_t, struct uio *, int);
+-int kmwrite(dev_t, struct uio *, int);
+-int kmioctl(dev_t, u_long, caddr_t, int, struct proc *);
+-int kmputc(dev_t, char);
+-
++#ifndef _BSD_MACHINE_CONS_
++#define _BSD_MACHINE_CONS_
++#include "i386/cons.h"
+ #endif
+diff --git a/bsd/machine/dis_tables.h b/bsd/machine/dis_tables.h
+index 012cecdccf34ce567e6143018d7abda003e419c1..68b2d72a0075797f66cac9eb0d5611a12f792a6b 100644
+--- a/bsd/machine/dis_tables.h
++++ b/bsd/machine/dis_tables.h
+@@ -25,13 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_DIS_TABLES_H_
+-#define _BSD_MACHINE_DIS_TABLES_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_DIS_TABLES_
++#define _BSD_MACHINE_DIS_TABLES_
+ #include "i386/dis_tables.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_DIS_TABLES_H_ */
+diff --git a/bsd/machine/disklabel.h b/bsd/machine/disklabel.h
+index c3c3d665b7221e1b10e6f2c18e19c0cd5da14981..cf7e31e3dd9fd32e3b30dcefa852304938ee90c2 100644
+--- a/bsd/machine/disklabel.h
++++ b/bsd/machine/disklabel.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_CPU_H_
+-#define _BSD_MACHINE_CPU_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_DISKLABEL_
++#define _BSD_MACHINE_DISKLABEL_
+ #include "i386/disklabel.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/disklabel.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_CPU_H_ */
+diff --git a/bsd/machine/endian.h b/bsd/machine/endian.h
+index 682a15155d7668b8e820581e833b67b43cde6cc1..2ede43820c26ba1ef60525f6dbc3701292774ca0 100644
+--- a/bsd/machine/endian.h
++++ b/bsd/machine/endian.h
+@@ -28,15 +28,8 @@
+ /*
+  * Copyright 1995 NeXT Computer, Inc. All rights reserved.
+  */
+-#ifndef _BSD_MACHINE_ENDIAN_H_
+-#define _BSD_MACHINE_ENDIAN_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_ENDIAN_
++#define _BSD_MACHINE_ENDIAN_
+ #include "i386/endian.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/endian.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_ENDIAN_H_ */
+diff --git a/bsd/machine/exec.h b/bsd/machine/exec.h
+index cb26163360b31b01866b280175221565c130f643..5aaad80980b8bea830baff2c4b4a37e25357b205 100644
+--- a/bsd/machine/exec.h
++++ b/bsd/machine/exec.h
+@@ -28,23 +28,8 @@
+ /*
+  * Copyright 1995 NeXT Computer, Inc. All rights reserved.
+  */
+-#ifndef _BSD_MACHINE_EXEC_H_
+-#define _BSD_MACHINE_EXEC_H_
+ 
+-#include <sys/param.h>
+-#include <stdbool.h>
+-
+-struct exec_info {
+-	char    path[MAXPATHLEN];
+-	int     ac;
+-	int     ec;
+-	char    **av;
+-	char    **ev;
+-};
+-
+-int grade_binary(cpu_type_t, cpu_subtype_t, cpu_subtype_t, bool allow_simulator_binary);
+-boolean_t binary_match(cpu_type_t mask_bits, cpu_type_t req_cpu,
+-    cpu_subtype_t req_subcpu, cpu_type_t test_cpu,
+-    cpu_subtype_t test_subcpu);
+-
+-#endif /* _BSD_MACHINE_EXEC_H_ */
++#ifndef _BSD_MACHINE_EXEC_
++#define _BSD_MACHINE_EXEC_
++#include "i386/exec.h"
++#endif
+diff --git a/bsd/machine/fasttrap_isa.h b/bsd/machine/fasttrap_isa.h
+index ae834bcb6359d3a79ff0049dc90d392917012b18..47ddc41042d306d12c2c0b805a93be3fa8032459 100644
+--- a/bsd/machine/fasttrap_isa.h
++++ b/bsd/machine/fasttrap_isa.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_FASTTRAP_ISA_H_
+-#define _BSD_MACHINE_FASTTRAP_ISA_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_FASTTRAP_ISA_
++#define _BSD_MACHINE_FASTTRAP_ISA_
+ #include "i386/fasttrap_isa.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/fasttrap_isa.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_FASTTRAP_ISA_H_ */
+diff --git a/bsd/machine/limits.h b/bsd/machine/limits.h
+index 7ae09a12e00b6a9bafc59f8ca4a7721e27aac08e..c7505629e7696b460a9dc454fd249ba49659a839 100644
+--- a/bsd/machine/limits.h
++++ b/bsd/machine/limits.h
+@@ -1,11 +1,4 @@
+-/* This is the `system' limits.h, independent of any particular
+- *  compiler.  GCC provides its own limits.h which can be found in
+- *  /usr/lib/gcc, although it is not very informative.
+- *  This file is public domain.  */
+-#if defined (__i386__) || defined(__x86_64__)
+-#include <i386/limits.h>
+-#elif defined (__arm__) || defined (__arm64__)
+-#include <arm/limits.h>
+-#else
+-#error architecture not supported
++#ifndef _BSD_MACHINE_LIMITS_
++#define _BSD_MACHINE_LIMITS_
++#include "i386/limits.h"
+ #endif
+diff --git a/bsd/machine/param.h b/bsd/machine/param.h
+index 5b69eeb3370b88684cdf932351ba09aae57e46a9..7a7276bc1e9e7d0d614fe7a9eee03cea4acae5ad 100644
+--- a/bsd/machine/param.h
++++ b/bsd/machine/param.h
+@@ -28,15 +28,8 @@
+ /*
+  * Copyright 1995 NeXT Computer, Inc. All rights reserved.
+  */
+-#ifndef _BSD_MACHINE_PARAM_H_
+-#define _BSD_MACHINE_PARAM_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
+-#include <i386/param.h>
+-#elif defined (__arm__) || defined (__arm64__)
+-#include <arm/param.h>
+-#else
+-#error architecture not supported
++#ifndef _BSD_MACHINE_PARAM_
++#define _BSD_MACHINE_PARAM_
++#include "i386/param.h"
+ #endif
+-
+-#endif /* _BSD_MACHINE_PARAM_H_ */
+diff --git a/bsd/machine/profile.h b/bsd/machine/profile.h
+index b538fdf312e085ceeb9ccfac7108be351c911689..7c10b8cbb8dc7e106af577ddc69f4fbbde3e548f 100644
+--- a/bsd/machine/profile.h
++++ b/bsd/machine/profile.h
+@@ -30,15 +30,8 @@
+  *	29-Sep-1997  Umesh Vaishampayan
+  *		Created.
+  */
+-#ifndef _BSD_MACHINE_PROFILE_H_
+-#define _BSD_MACHINE_PROFILE_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_PROFILE_
++#define _BSD_MACHINE_PROFILE_
+ #include "i386/profile.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/profile.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_PROFILE_H_ */
+diff --git a/bsd/machine/psl.h b/bsd/machine/psl.h
+index 26177b30fdcd4060b38d3d43d7f8c183793c14ae..91ac7acbd33f8f06a090d3138a6a061817667a75 100644
+--- a/bsd/machine/psl.h
++++ b/bsd/machine/psl.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_PSL_H_
+-#define _BSD_MACHINE_PSL_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_PSL_
++#define _BSD_MACHINE_PSL_
+ #include "i386/psl.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/psl.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_PSL_H_ */
+diff --git a/bsd/machine/ptrace.h b/bsd/machine/ptrace.h
+index 3da4abf9fa4de8e11ef208b60eace864dcaf907c..f58c69fe5f1cbbb4dedd4af4ba7566b130f4c98b 100644
+--- a/bsd/machine/ptrace.h
++++ b/bsd/machine/ptrace.h
+@@ -28,15 +28,8 @@
+ /*
+  * Copyright 1995 NeXT Computer, Inc. All rights reserved.
+  */
+-#ifndef _BSD_MACHINE_PTRACE_H_
+-#define _BSD_MACHINE_PTRACE_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_PTRACE_
++#define _BSD_MACHINE_PTRACE_
+ #include "i386/ptrace.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/ptrace.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_PTRACE_H_ */
+diff --git a/bsd/machine/reg.h b/bsd/machine/reg.h
+index 1188bfd946a309267df580e8a35a81cd6f59b936..8cf8167674ce777407b31022d8138ead49ddb221 100644
+--- a/bsd/machine/reg.h
++++ b/bsd/machine/reg.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_REG_H_
+-#define _BSD_MACHINE_REG_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_REG_
++#define _BSD_MACHINE_REG_
+ #include "i386/reg.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/reg.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_REG_H_ */
+diff --git a/bsd/machine/signal.h b/bsd/machine/signal.h
+index d8a6a2433eefb9b2dac44a571abdfb90c5d322d6..32451ebdf6818e1492665c85aaf89c871211e310 100644
+--- a/bsd/machine/signal.h
++++ b/bsd/machine/signal.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_SIGNAL_H_
+-#define _BSD_MACHINE_SIGNAL_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_SIGNAL_
++#define _BSD_MACHINE_SIGNAL_
+ #include "i386/signal.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/signal.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_SIGNAL_H_ */
+diff --git a/bsd/machine/smp.h b/bsd/machine/smp.h
+index 54bb6e01eec46844a797fd69d2a424e843fe2cf4..64f862c357f9a1ccbd64dd45641dac829e06f2cc 100644
+--- a/bsd/machine/smp.h
++++ b/bsd/machine/smp.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_SMP_H_
+-#define _BSD_MACHINE_SMP_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_SMP_
++#define _BSD_MACHINE_SMP_
+ #include "i386/smp.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/smp.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_SMP_H_ */
+diff --git a/bsd/machine/types.h b/bsd/machine/types.h
+index e2241c06c31851cf4e3351bdd3413856b6654e72..91aa61f95558377fde2623a06b27bfc13702105a 100644
+--- a/bsd/machine/types.h
++++ b/bsd/machine/types.h
+@@ -28,15 +28,8 @@
+ /*
+  * Copyright 1995 NeXT Computer, Inc. All rights reserved.
+  */
+-#ifndef _BSD_MACHINE_TYPES_H_
+-#define _BSD_MACHINE_TYPES_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_TYPES_
++#define _BSD_MACHINE_TYPES_
+ #include "i386/types.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/types.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_TYPES_H_ */
+diff --git a/bsd/machine/vmparam.h b/bsd/machine/vmparam.h
+index 2acc4208c97e29c116b3481c3b25fb4750833305..7c36c25e89902fa0c954f395226b29238dfd5400 100644
+--- a/bsd/machine/vmparam.h
++++ b/bsd/machine/vmparam.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _BSD_MACHINE_VMPARAM_H_
+-#define _BSD_MACHINE_VMPARAM_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _BSD_MACHINE_VMPARAM_
++#define _BSD_MACHINE_VMPARAM_
+ #include "i386/vmparam.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/vmparam.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _BSD_MACHINE_VMPARAM_H_ */
 diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h b/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
 index 383381dbe3cbf59f58469e7bfc3815005f550948..ce03707bb973db78c4bb64c47fc35dd79e3eeb75 100644
 --- a/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
@@ -165,3 +661,816 @@ index cda40258f0a4486478eb8ffbbe236d0eff942372..6786296eb621febe7d7535bec68a939e
  }
  
  int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sockaddr, int linux_sockaddr_len) {
+diff --git a/osfmk/mach/machine/_structs.h b/osfmk/mach/machine/_structs.h
+index 858368fc5dbd2c55cbfad932fac68ad49f67c131..47e97cf3366e41a18d0d0105ad294a025d8ea58a 100644
+--- a/osfmk/mach/machine/_structs.h
++++ b/osfmk/mach/machine/_structs.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE__STRUCTS_H_
+-#define _MACH_MACHINE__STRUCTS_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE__STRUCTS_
++#define _MACH_MACHINE__STRUCTS_
+ #include "mach/i386/_structs.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/_structs.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE__STRUCTS_H_ */
+diff --git a/osfmk/mach/machine/asm.h b/osfmk/mach/machine/asm.h
+index 44d69261fd88e1f4bd7f55c6dc3e734adec6791f..0aa645437bcc6a1fb96ed9347cf1e64978e7153d 100644
+--- a/osfmk/mach/machine/asm.h
++++ b/osfmk/mach/machine/asm.h
+@@ -26,17 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_ASM_H
+-#define _MACH_MACHINE_ASM_H
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_ASM_
++#define _MACH_MACHINE_ASM_
+ #include "mach/i386/asm.h"
+-#elif defined (__arm__) 
+-#include "mach/arm/asm.h"
+-#elif defined(__arm64__)
+-#include "mach/arm64/asm.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_ASM_H */
+diff --git a/osfmk/mach/machine/boolean.h b/osfmk/mach/machine/boolean.h
+index dcc5d133f9c775e0390afa2e001ff02343a3ee0d..d5606b98cd5453707a246668f645c8f747d6e135 100644
+--- a/osfmk/mach/machine/boolean.h
++++ b/osfmk/mach/machine/boolean.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_BOOLEAN_H_
+-#define _MACH_MACHINE_BOOLEAN_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_BOOLEAN_
++#define _MACH_MACHINE_BOOLEAN_
+ #include "mach/i386/boolean.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/boolean.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_BOOLEAN_H_ */
+diff --git a/osfmk/mach/machine/exception.h b/osfmk/mach/machine/exception.h
+index b98d4b0ef7b51671c5e75468060cca1cf02e766b..9289de071db5539a9455c9bf53f0a4a3be939e15 100644
+--- a/osfmk/mach/machine/exception.h
++++ b/osfmk/mach/machine/exception.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_EXCEPTION_H_
+-#define _MACH_MACHINE_EXCEPTION_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_EXCEPTION_
++#define _MACH_MACHINE_EXCEPTION_
+ #include "mach/i386/exception.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/exception.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_EXCEPTION_H_ */
+diff --git a/osfmk/mach/machine/kern_return.h b/osfmk/mach/machine/kern_return.h
+index adae6e8bcbcef5f14282e0d130d037b70e08dfcd..8aacb457bdba0d63c88fbc1266a9a73b40b6d31d 100644
+--- a/osfmk/mach/machine/kern_return.h
++++ b/osfmk/mach/machine/kern_return.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_KERN_RETURN_H_
+-#define _MACH_MACHINE_KERN_RETURN_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_KERN_RETURN_
++#define _MACH_MACHINE_KERN_RETURN_
+ #include "mach/i386/kern_return.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/kern_return.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_KERN_RETURN_H_ */
+diff --git a/osfmk/mach/machine/ndr_def.h b/osfmk/mach/machine/ndr_def.h
+index 7d38c0b1c871e28fb676c9049e4bea003e354a86..01944db67cbcd6ecd6d1cc2eb8858079ced60bfd 100644
+--- a/osfmk/mach/machine/ndr_def.h
++++ b/osfmk/mach/machine/ndr_def.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_NDR_DEF_H
+-#define _MACH_MACHINE_NDR_DEF_H
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_NDR_DEF_
++#define _MACH_MACHINE_NDR_DEF_
+ #include "mach/i386/ndr_def.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/ndr_def.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_NDR_DEF_H */
+diff --git a/osfmk/mach/machine/processor_info.h b/osfmk/mach/machine/processor_info.h
+index 8150d716ace42bbefed6ea7ddf0375129463aa4f..7641ff076aa66143823495088b981e0110885eff 100644
+--- a/osfmk/mach/machine/processor_info.h
++++ b/osfmk/mach/machine/processor_info.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_PROCESSOR_INFO_H_
+-#define _MACH_MACHINE_PROCESSOR_INFO_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_PROCESSOR_INFO_
++#define _MACH_MACHINE_PROCESSOR_INFO_
+ #include "mach/i386/processor_info.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/processor_info.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_PROCESSOR_INFO_H_ */
+diff --git a/osfmk/mach/machine/rpc.h b/osfmk/mach/machine/rpc.h
+index 37f9024726df5ae6e2ac6a25c847600a60bb6d7e..fa64fdb3c1bd332304e99c29b5f4d131c17acaa8 100644
+--- a/osfmk/mach/machine/rpc.h
++++ b/osfmk/mach/machine/rpc.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_RPC_H_
+-#define _MACH_MACHINE_RPC_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_RPC_
++#define _MACH_MACHINE_RPC_
+ #include "mach/i386/rpc.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/rpc.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif  /* _MACH_MACHINE_RPC_H_ */
+diff --git a/osfmk/mach/machine/sdt.h b/osfmk/mach/machine/sdt.h
+index c20c51e1760490d4867e4c6d5971bac329b249cb..4d8978218e21c9231307e18577afd95dd30444f3 100644
+--- a/osfmk/mach/machine/sdt.h
++++ b/osfmk/mach/machine/sdt.h
+@@ -27,453 +27,7 @@
+  * Use is subject to license terms.
+  */
+ 
+-#ifndef _MACH_MACHINE_SYS_SDT_H
+-#define _MACH_MACHINE_SYS_SDT_H
+-
+-#include <mach/machine/sdt_isa.h>
+-
+-#ifdef KERNEL
+-
+-#if CONFIG_DTRACE
+-
+-/*
+- * The following macros are used to create static probes. The argument types
+- * should be no greater than uintptr_t in size each. The behavior of larger
+- * types is undefined.
+- */
+-
+-#define DTRACE_PROBE(provider, name) {                                                          \
+-	DTRACE_CALL0ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE1(provider, name, arg0) {                                                   \
+-	uintptr_t __dtrace_args[ARG1_EXTENT] __attribute__ ((aligned (16)));                    \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	DTRACE_CALL1ARG(provider, name)                                                         \
+-}
+-
+-#define DTRACE_PROBE2(provider, name, arg0, arg1) {                                             \
+-	uintptr_t __dtrace_args[ARGS2_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	DTRACE_CALL2ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE3(provider, name, arg0, arg1, arg2) {                                       \
+-	uintptr_t __dtrace_args[ARGS3_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	DTRACE_CALL3ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE4(provider, name, arg0, arg1, arg2, arg3) {                                 \
+-	uintptr_t __dtrace_args[ARGS4_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                             \
+-	DTRACE_CALL4ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE5(provider, name, arg0, arg1, arg2, arg3, arg4) {                           \
+-	uintptr_t __dtrace_args[ARGS5_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                             \
+-	__dtrace_args[4] = (uintptr_t)(arg4);                                                             \
+-	DTRACE_CALL5ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE6(provider, name, arg0, arg1, arg2, arg3, arg4, arg5) {                     \
+-	uintptr_t __dtrace_args[ARGS6_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                             \
+-	__dtrace_args[4] = (uintptr_t)(arg4);                                                             \
+-	__dtrace_args[5] = (uintptr_t)(arg5);                                                             \
+-	DTRACE_CALL6ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE7(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6) {               \
+-	uintptr_t __dtrace_args[ARGS7_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                             \
+-	__dtrace_args[4] = (uintptr_t)(arg4);                                                             \
+-	__dtrace_args[5] = (uintptr_t)(arg5);                                                             \
+-	__dtrace_args[6] = (uintptr_t)(arg6);                                                             \
+-	DTRACE_CALL7ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE8(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {         \
+-	uintptr_t __dtrace_args[ARGS8_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                             \
+-	__dtrace_args[4] = (uintptr_t)(arg4);                                                             \
+-	__dtrace_args[5] = (uintptr_t)(arg5);                                                             \
+-	__dtrace_args[6] = (uintptr_t)(arg6);                                                             \
+-	__dtrace_args[7] = (uintptr_t)(arg7);                                                             \
+-	DTRACE_CALL8ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE9(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {   \
+-	uintptr_t __dtrace_args[ARGS9_EXTENT] __attribute__ ((aligned (16)));                   \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                             \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                             \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                             \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                             \
+-	__dtrace_args[4] = (uintptr_t)(arg4);                                                             \
+-	__dtrace_args[5] = (uintptr_t)(arg5);                                                             \
+-	__dtrace_args[6] = (uintptr_t)(arg6);                                                             \
+-	__dtrace_args[7] = (uintptr_t)(arg7);                                                             \
+-	__dtrace_args[8] = (uintptr_t)(arg8);                                                             \
+-	DTRACE_CALL9ARGS(provider, name)                                                        \
+-}
+-
+-#define DTRACE_PROBE10(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {    \
+-	uintptr_t __dtrace_args[ARGS10_EXTENT] __attribute__ ((aligned (16)));                          \
+-	__dtrace_args[0] = (uintptr_t)(arg0);                                                                     \
+-	__dtrace_args[1] = (uintptr_t)(arg1);                                                                     \
+-	__dtrace_args[2] = (uintptr_t)(arg2);                                                                     \
+-	__dtrace_args[3] = (uintptr_t)(arg3);                                                                     \
+-	__dtrace_args[4] = (uintptr_t)(arg4);                                                                     \
+-	__dtrace_args[5] = (uintptr_t)(arg5);                                                                     \
+-	__dtrace_args[6] = (uintptr_t)(arg6);                                                                     \
+-	__dtrace_args[7] = (uintptr_t)(arg7);                                                                     \
+-	__dtrace_args[8] = (uintptr_t)(arg8);                                                                     \
+-	__dtrace_args[9] = (uintptr_t)(arg9);                                                                     \
+-	DTRACE_CALL10ARGS(provider, name)                                                               \
+-}
+-
+-#else
+-#define DTRACE_PROBE(provider, name) do {} while(0)
+-#define DTRACE_PROBE1(provider, name, arg0) do {} while(0)
+-#define DTRACE_PROBE2(provider, name, arg0, arg1) do {} while(0)
+-#define DTRACE_PROBE3(provider, name, arg0, arg1, arg2) do {} while(0)
+-#define DTRACE_PROBE4(provider, name, arg0, arg1, arg2, arg3) do {} while(0)
+-#define DTRACE_PROBE5(provider, name, arg0, arg1, arg2, arg3, arg4) do {} while(0)
+-#define DTRACE_PROBE6(provider, name, arg0, arg1, arg2, arg3, arg4, arg5) do {} while(0)
+-#define DTRACE_PROBE7(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6) do {} while(0)
+-#define DTRACE_PROBE8(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) do {} while(0)
+-#define DTRACE_PROBE9(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) do {} while(0)
+-#define DTRACE_PROBE10(provider, name, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) do {} while(0)
+-
+-#endif /* CONFIG_DTRACE */
+-
+-#define DTRACE_SCHED(name)                                              \
+-	DTRACE_PROBE(__sched_, name);
+-
+-#define DTRACE_SCHED1(name, type1, arg1)                                \
+-	DTRACE_PROBE1(__sched_, name, arg1);
+-
+-#define DTRACE_SCHED2(name, type1, arg1, type2, arg2)                   \
+-	DTRACE_PROBE2(__sched_, name, arg1, arg2);
+-
+-#define DTRACE_SCHED3(name, type1, arg1, type2, arg2, type3, arg3)      \
+-	DTRACE_PROBE3(__sched_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_SCHED4(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__sched_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_PROC(name)                                               \
+-	DTRACE_PROBE(__proc_, name);
+-
+-#define DTRACE_PROC1(name, type1, arg1)                                 \
+-	DTRACE_PROBE1(__proc_, name, arg1);
+-
+-#define DTRACE_PROC2(name, type1, arg1, type2, arg2)                    \
+-	DTRACE_PROBE2(__proc_, name, arg1, arg2);
+-
+-#define DTRACE_PROC3(name, type1, arg1, type2, arg2, type3, arg3)       \
+-	DTRACE_PROBE3(__proc_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_PROC4(name, type1, arg1, type2, arg2,                    \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__proc_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_IO(name)                                                 \
+-	DTRACE_PROBE(__io_, name);
+-
+-#define DTRACE_IO1(name, type1, arg1)                                   \
+-	DTRACE_PROBE1(__io_, name, arg1);
+-
+-#define DTRACE_IO2(name, type1, arg1, type2, arg2)                      \
+-	DTRACE_PROBE2(__io_, name, arg1, arg2);
+-
+-#define DTRACE_IO3(name, type1, arg1, type2, arg2, type3, arg3)         \
+-	DTRACE_PROBE3(__io_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_IO4(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__io_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_INT5(name, type1, arg1, type2, arg2,                     \
+-	    type3, arg3, type4, arg4, type5, arg5)                                              \
+-	DTRACE_PROBE5(__sdt_, name, arg1, arg2, arg3, arg4, arg5);
+-
+-#define DTRACE_MEMORYSTATUS2(name, type1, arg1, type2, arg2)            \
+-	DTRACE_PROBE2(__sdt_, name, arg1, arg2);
+-
+-#define DTRACE_MEMORYSTATUS3(name, type1, arg1, type2, arg2, type3, arg3)               \
+-	DTRACE_PROBE3(__sdt_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_MEMORYSTATUS4(name, type1, arg1, type2, arg2, type3, arg3, type4, arg4)  \
+-	DTRACE_PROBE4(__sdt_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_MEMORYSTATUS6(name, type1, arg1, type2, arg2,                    \
+-	    type3, arg3, type4, arg4, type5, arg5, type6, arg6) \
+-	DTRACE_PROBE6(__vminfo_, name, arg1, arg2, arg3, arg4, arg5, arg6)
+-
+-#define DTRACE_TMR3(name, type1, arg1, type2, arg2, type3, arg3)                \
+-	DTRACE_PROBE3(__sdt_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_TMR4(name, type1, arg1, arg2, arg3, arg4)                        \
+-	DTRACE_PROBE4(__sdt_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_TMR5(name, type1, arg1, type2, arg2, type3, arg3, arg4, arg5)    \
+-	DTRACE_PROBE5(__sdt_, name, arg1, arg2, arg3, arg4, arg5);
+-
+-#define DTRACE_TMR6(name, type1, arg1, type2, arg2, type3, arg3, arg4, arg5, arg6) \
+-	DTRACE_PROBE6(__sdt_, name, arg1, arg2, arg3, arg4, arg5, arg6);
+-
+-#define DTRACE_TMR7(name, type1, arg1, type2, arg2, type3, arg3, arg4, arg5, arg6, arg7) \
+-	DTRACE_PROBE7(__sdt_, name, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+-
+-#define DTRACE_PHYSLAT3(name, type1, arg1, type2, arg2, type3, arg3)            \
+-	DTRACE_PROBE3(__sdt_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_PHYSLAT4(name, type1, arg1, type2, arg2, type3, arg3, type4, arg4)        \
+-	DTRACE_PROBE4(__sdt_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_PHYSLAT5(name, type1, arg1, type2, arg2, type3, arg3, type4, arg4, type5, arg5)  \
+-	DTRACE_PROBE5(__sdt_, name, arg1, arg2, arg3, arg4, arg5);
+-
+-#define DTRACE_VM(name)                                                 \
+-	DTRACE_PROBE(__vminfo_, name)
+-
+-#define DTRACE_VM1(name, type1, arg1)                                   \
+-	DTRACE_PROBE1(__vminfo_, name, arg1)
+-
+-#define DTRACE_VM2(name, type1, arg1, type2, arg2)                      \
+-	DTRACE_PROBE2(__vminfo_, name, arg1, arg2)
+-
+-#define DTRACE_VM3(name, type1, arg1, type2, arg2, type3, arg3)         \
+-	DTRACE_PROBE3(__vminfo_, name, arg1, arg2, arg3)
+-
+-#define DTRACE_VM4(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__vminfo_, name, arg1, arg2, arg3, arg4)
+-
+-#define DTRACE_VM5(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4, type5, arg5)                              \
+-	DTRACE_PROBE5(__vminfo_, name, arg1, arg2, arg3, arg4, arg5)
+-
+-#define DTRACE_VM6(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4, type5, arg5, type6, arg6) \
+-	DTRACE_PROBE6(__vminfo_, name, arg1, arg2, arg3, arg4, arg5, arg6)
+-
+-#define DTRACE_VM7(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4, type5, arg5, type6, arg6, type7, arg7) \
+-	DTRACE_PROBE7(__vminfo_, name, arg1, arg2, arg3, arg4, arg5, arg6, arg7)
+-
+-#define DTRACE_VM8(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4, type5, arg5, type6, arg6, type7, arg7, type8, arg8) \
+-	DTRACE_PROBE8(__vminfo_, name, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8)
+-
+-#define DTRACE_IP(name)                                                 \
+-	DTRACE_PROBE(__ip_, name)
+-
+-#define DTRACE_IP1(name, type1, arg1)                                   \
+-	DTRACE_PROBE1(__ip_, name, arg1)
+-
+-#define DTRACE_IP2(name, type1, arg1, type2, arg2)                      \
+-	DTRACE_PROBE2(__ip_, name, arg1, arg2)
+-
+-#define DTRACE_IP3(name, type1, arg1, type2, arg2, type3, arg3)         \
+-	DTRACE_PROBE3(__ip_, name, arg1, arg2, arg3)
+-
+-#define DTRACE_IP4(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__ip_, name, arg1, arg2, arg3, arg4)
+-
+-#define DTRACE_IP5(name, typ1, arg1, type2, arg2, type3, arg3,          \
+-	    type4, arg4, type5, arg5)                                           \
+-	DTRACE_PROBE5(__ip_, name, arg1, arg2, arg3, arg4, arg5)
+-
+-#define DTRACE_IP6(name, type1, arg1, type2, arg2, type3, arg3,         \
+-	    type4, arg4, type5, arg5, type6, arg6)                               \
+-	DTRACE_PROBE6(__ip_, name, arg1, arg2, arg3, arg4, arg5, arg6)
+-
+-#define DTRACE_IP7(name, type1, arg1, type2, arg2, type3, arg3,         \
+-	    type4, arg4, type5, arg5, type6, arg6, type7, arg7)                 \
+-	DTRACE_PROBE7(__ip_, name, arg1, arg2, arg3, arg4, arg5, arg6, arg7)
+-
+-#define DTRACE_ROUTE(name)                                              \
+-	DTRACE_PROBE(__route_, name)
+-
+-#define DTRACE_ROUTE1(name, type1, arg1)                                \
+-	DTRACE_PROBE1(__route_, name, arg1)
+-
+-#define DTRACE_ROUTE2(name, type1, arg1, type2, arg2)                   \
+-	DTRACE_PROBE2(__route_, name, arg1, arg2)
+-
+-#define DTRACE_ROUTE3(name, type1, arg1, type2, arg2, type3, arg3)      \
+-	DTRACE_PROBE3(__route_, name, arg1, arg2, arg3)
+-
+-#define DTRACE_ROUTE4(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__route_, name, arg1, arg2, arg3, arg4)
+-
+-#define DTRACE_ROUTE5(name, typ1, arg1, type2, arg2, type3, arg3,       \
+-	    type4, arg4, type5, arg5)                                           \
+-	DTRACE_PROBE5(__route_, name, arg1, arg2, arg3, arg4, arg5)
+-
+-#define DTRACE_ROUTE6(name, type1, arg1, type2, arg2, type3, arg3,      \
+-	    type4, arg4, type5, arg5, type6, arg6)                               \
+-	DTRACE_PROBE6(__route_, name, arg1, arg2, arg3, arg4, arg5, arg6)
+-
+-#define DTRACE_ROUTE7(name, type1, arg1, type2, arg2, type3, arg3,      \
+-	    type4, arg4, type5, arg5, type6, arg6, type7, arg7)                 \
+-	DTRACE_PROBE7(__route_, name, arg1, arg2, arg3, arg4, arg5, arg6, arg7)
+-
+-#define DTRACE_TCP(name)                                                 \
+-	DTRACE_PROBE(__tcp_, name)
+-
+-#define DTRACE_TCP1(name, type1, arg1)                                   \
+-	DTRACE_PROBE1(__tcp_, name, arg1)
+-
+-#define DTRACE_TCP2(name, type1, arg1, type2, arg2)                      \
+-	DTRACE_PROBE2(__tcp_, name, arg1, arg2)
+-
+-#define DTRACE_TCP3(name, type1, arg1, type2, arg2, type3, arg3)         \
+-	DTRACE_PROBE3(__tcp_, name, arg1, arg2, arg3)
+-
+-#define DTRACE_TCP4(name, type1, arg1, type2, arg2,                      \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__tcp_, name, arg1, arg2, arg3, arg4)
+-
+-#define DTRACE_TCP5(name, typ1, arg1, type2, arg2, type3, arg3,          \
+-	    type4, arg4, type5, arg5)                                           \
+-	DTRACE_PROBE5(__tcp_, name, arg1, arg2, arg3, arg4, arg5)
+-
+-#define DTRACE_MPTCP(name)                                              \
+-	DTRACE_PROBE(__mptcp_, name)
+-
+-#define DTRACE_MPTCP1(name, type1, arg1)                                \
+-	DTRACE_PROBE1(__mptcp_, name, arg1)
+-
+-#define DTRACE_MPTCP2(name, type1, arg1, type2, arg2)                   \
+-	DTRACE_PROBE2(__mptcp_, name, arg1, arg2)
+-
+-#define DTRACE_MPTCP3(name, type1, arg1, type2, arg2, type3, arg3)      \
+-	DTRACE_PROBE3(__mptcp_, name, arg1, arg2, arg3)
+-
+-#define DTRACE_MPTCP4(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4)                          \
+-	DTRACE_PROBE4(__mptcp_, name, arg1, arg2, arg3, arg4)
+-
+-#define DTRACE_MPTCP5(name, typ1, arg1, type2, arg2, type3, arg3,       \
+-	    type4, arg4, type5, arg5)                         \
+-	DTRACE_PROBE5(__mptcp_, name, arg1, arg2, arg3, arg4, arg5)
+-
+-#define DTRACE_MPTCP6(name, typ1, arg1, type2, arg2, type3, arg3,       \
+-	    type4, arg4, type5, arg5, type6, arg6)            \
+-	DTRACE_PROBE6(__mptcp_, name, arg1, arg2, arg3, arg4, arg5, arg6)
+-
+-#define DTRACE_MPTCP7(name, typ1, arg1, type2, arg2, type3, arg3,       \
+-	    type4, arg4, type5, arg5, type6, arg6,            \
+-	    type7, arg7)                                      \
+-	DTRACE_PROBE7(__mptcp_, name, arg1, arg2, arg3, arg4, arg5,     \
+-	              arg6, arg7)
+-
+-#define DTRACE_FSINFO(name, type, vp)                                   \
+-	DTRACE_PROBE1(__fsinfo_, name, vp)
+-
+-#define DTRACE_FSINFO_IO(name, type1, vp, type2, size)                  \
+-	DTRACE_PROBE2(__fsinfo_, name, vp, size)
+-
+-#define DTRACE_BOOST(name)                                              \
+-	DTRACE_PROBE(__boost_, name);
+-
+-#define DTRACE_BOOST1(name, type1, arg1)                                \
+-	DTRACE_PROBE1(__boost_, name, arg1);
+-
+-#define DTRACE_BOOST2(name, type1, arg1, type2, arg2)                   \
+-	DTRACE_PROBE2(__boost_, name, arg1, arg2);
+-
+-#define DTRACE_BOOST3(name, type1, arg1, type2, arg2, type3, arg3)      \
+-	DTRACE_PROBE3(__boost_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_BOOST4(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4)                                           \
+-	DTRACE_PROBE4(__boost_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_BOOST5(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4, type5, arg5)                                              \
+-	DTRACE_PROBE5(__boost_, name, arg1, arg2, arg3, arg4, arg5);
+-
+-#define DTRACE_BOOST6(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4, type5, arg5, type6, arg6)                 \
+-	DTRACE_PROBE6(__boost_, name, arg1, arg2, arg3, arg4, arg5, arg6);
+-
+-#if KASAN
+-#define DTRACE_KASAN(name)                                              \
+-	DTRACE_PROBE(__kasan_, name);
+-
+-#define DTRACE_KASAN1(name, type1, arg1)                                \
+-	DTRACE_PROBE1(__kasan_, name, arg1);
+-
+-#define DTRACE_KASAN2(name, type1, arg1, type2, arg2)                   \
+-	DTRACE_PROBE2(__kasan_, name, arg1, arg2);
+-
+-#define DTRACE_KASAN3(name, type1, arg1, type2, arg2, type3, arg3)      \
+-	DTRACE_PROBE3(__kasan_, name, arg1, arg2, arg3);
+-
+-#define DTRACE_KASAN4(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4)                                       \
+-	DTRACE_PROBE4(__kasan_, name, arg1, arg2, arg3, arg4);
+-
+-#define DTRACE_KASAN5(name, type1, arg1, type2, arg2,                   \
+-	    type3, arg3, type4, arg4, type5, arg5)                          \
+-	DTRACE_PROBE5(__kasan_, name, arg1, arg2, arg3, arg4, arg5);
+-#endif /* KASAN */
+-
+-#if PRIVATE
+-#endif /* PRIVATE */
+-
+-#ifdef PRIVATE
+-#define DTRACE_HV(name)                                            \
+-	DTRACE_PROBE(__hv_, name)
+-
+-#define DTRACE_HV1(name, type1, arg1)                              \
+-	DTRACE_PROBE1(__hv_, name, arg1)
+-
+-#define DTRACE_HV2(name, type1, arg1, type2, arg2)                 \
+-	DTRACE_PROBE2(__hv_, name, arg1, arg2)
+-
+-#define DTRACE_HV3(name, type1, arg1, type2, arg2, type3, arg3)    \
+-	DTRACE_PROBE3(__hv_, name, arg1, arg2, arg3)
+-
+-#define DTRACE_HV4(name, type1, arg1, type2, arg2, type3, arg3,    \
+-	    type4, arg4)                                                \
+-	DTRACE_PROBE4(__hv_, name, arg1, arg2, arg3, arg4)
+-
+-#define DTRACE_HV5(name, type1, arg1, type2, arg2, type3, arg3,    \
+-	    type4, arg4, type5, arg5)                                   \
+-	DTRACE_PROBE5(__hv_, name, arg1, arg2, arg3, arg4, arg5)
+-
+-#define DTRACE_HV6(name, type1, arg1, type2, arg2, type3, arg3,    \
+-	    type4, arg4, type5, arg5, type6, arg6)                      \
+-	DTRACE_PROBE6(__hv_, name, arg1, arg2, arg3, arg4, arg5, arg6)
+-#endif /* PRIVATE */
+-
+-#endif /* KERNEL */
+-
+-#endif  /* _MACH_MACHINE_SYS_SDT_H */
++#ifndef _MACH_MACHINE_SDT_
++#define _MACH_MACHINE_SDT_
++#include "mach/i386/sdt.h"
++#endif
+diff --git a/osfmk/mach/machine/sdt_isa.h b/osfmk/mach/machine/sdt_isa.h
+index e29ea4085bc0a6c292aff9af5215f3535e22502d..2e5af8be12f00bae5c56e5d970ed976c6cb632b4 100644
+--- a/osfmk/mach/machine/sdt_isa.h
++++ b/osfmk/mach/machine/sdt_isa.h
+@@ -25,15 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifndef _MACH_MACHINE_SDT_ISA_H_
+-#define _MACH_MACHINE_SDT_ISA_H_
+ 
+-#if defined (__i386__) || defined(__x86_64__)
+-#include <mach/i386/sdt_isa.h>
+-#elif defined (__arm__) || defined (__arm64__)
+-#include <mach/arm/sdt_isa.h>
+-#else
+-#error architecture not supported
++#ifndef _MACH_MACHINE_SDT_ISA_
++#define _MACH_MACHINE_SDT_ISA_
++#include "mach/i386/sdt_isa.h"
+ #endif
+-
+-#endif /* _BSD_MACHINE_SDT_ISA_H_ */
+diff --git a/osfmk/mach/machine/syscall_sw.h b/osfmk/mach/machine/syscall_sw.h
+index bc364108af2bd2711d4c898f91d234a51ebc1e65..503bb06c4f6b1d2d5e9439983696a35035695a73 100644
+--- a/osfmk/mach/machine/syscall_sw.h
++++ b/osfmk/mach/machine/syscall_sw.h
+@@ -26,19 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifdef	PRIVATE
+-
+-#ifndef _MACH_MACHINE_SYSCALL_SW_H_
+-#define _MACH_MACHINE_SYSCALL_SW_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_SYSCALL_SW_
++#define _MACH_MACHINE_SYSCALL_SW_
+ #include "mach/i386/syscall_sw.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/syscall_sw.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif	/* _MACH_MACHINE_SYSCALL_SW_H_ */
+-
+-#endif	/* PRIVATE */
+diff --git a/osfmk/mach/machine/thread_state.h b/osfmk/mach/machine/thread_state.h
+index 06f38104ccb028a1b9c7d459e315f15a7008177d..72f5600692eaba883c3a60ef03f5d2cf555d853f 100644
+--- a/osfmk/mach/machine/thread_state.h
++++ b/osfmk/mach/machine/thread_state.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_THREAD_STATE_H_
+-#define _MACH_MACHINE_THREAD_STATE_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_THREAD_STATE_
++#define _MACH_MACHINE_THREAD_STATE_
+ #include "mach/i386/thread_state.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/thread_state.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_THREAD_STATE_H_ */
+diff --git a/osfmk/mach/machine/thread_status.h b/osfmk/mach/machine/thread_status.h
+index 3e319e8cef322440d400edb2b5e539ba8ebba73a..1a567c8d13eb97cc6f1f545ae8b393fb0d4d9fae 100644
+--- a/osfmk/mach/machine/thread_status.h
++++ b/osfmk/mach/machine/thread_status.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_THREAD_STATUS_H_
+-#define _MACH_MACHINE_THREAD_STATUS_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_THREAD_STATUS_
++#define _MACH_MACHINE_THREAD_STATUS_
+ #include "mach/i386/thread_status.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/thread_status.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_THREAD_STATUS_H_ */
+diff --git a/osfmk/mach/machine/vm_param.h b/osfmk/mach/machine/vm_param.h
+index dcc0ec53986c6eace2609c71a24ad39a6790c6a3..53f47673af2ca0e523f9f551d36667bd97c88a4d 100644
+--- a/osfmk/mach/machine/vm_param.h
++++ b/osfmk/mach/machine/vm_param.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_VM_PARAM_H_
+-#define _MACH_MACHINE_VM_PARAM_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_VM_PARAM_
++#define _MACH_MACHINE_VM_PARAM_
+ #include "mach/i386/vm_param.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/vm_param.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_VM_PARAM_H_ */
+diff --git a/osfmk/mach/machine/vm_types.h b/osfmk/mach/machine/vm_types.h
+index 7f1605a277fb74bb269d846ec73d7e1d58bb8a63..50e43b22d8cde38811c764bc918b893450fa889b 100644
+--- a/osfmk/mach/machine/vm_types.h
++++ b/osfmk/mach/machine/vm_types.h
+@@ -26,15 +26,7 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+-#ifndef _MACH_MACHINE_VM_TYPES_H_
+-#define _MACH_MACHINE_VM_TYPES_H_
+-
+-#if defined (__i386__) || defined(__x86_64__)
++#ifndef _MACH_MACHINE_VM_TYPES_
++#define _MACH_MACHINE_VM_TYPES_
+ #include "mach/i386/vm_types.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "mach/arm/vm_types.h"
+-#else
+-#error architecture not supported
+ #endif
+-
+-#endif /* _MACH_MACHINE_VM_TYPES_H_ */
+diff --git a/osfmk/machine/cpu_capabilities.h b/osfmk/machine/cpu_capabilities.h
+index 1fca46d61d5a70ee632bb6f423a224842e952f9a..8675f8478262df651196c80852c5a5ab25208401 100644
+--- a/osfmk/machine/cpu_capabilities.h
++++ b/osfmk/machine/cpu_capabilities.h
+@@ -25,29 +25,8 @@
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+-#ifdef  PRIVATE
+ 
+-#ifndef _MACHINE_CPU_CAPABILITIES_H
+-#define _MACHINE_CPU_CAPABILITIES_H
+-
+-#ifdef KERNEL_PRIVATE
+-#if defined (__i386__) || defined (__x86_64__)
++#ifndef _BSD_MACHINE_CPU_CAPABILITIES_
++#define _BSD_MACHINE_CPU_CAPABILITIES_
+ #include "i386/cpu_capabilities.h"
+-#elif defined (__arm__) || defined (__arm64__)
+-#include "arm/cpu_capabilities.h"
+-#else
+-#error architecture not supported
+-#endif
+-
+-#else /* !KERNEL_PRIVATE -- System Framework header */
+-#if defined (__i386__) || defined(__x86_64__)
+-#include <System/i386/cpu_capabilities.h>
+-#elif defined (__arm__) || defined(__arm64__)
+-#include <System/arm/cpu_capabilities.h>
+-#else
+-#error architecture not supported
+ #endif
+-#endif /* KERNEL_PRIVATE */
+-
+-#endif /* _MACHINE_CPU_CAPABILITIES_H */
+-#endif /* PRIVATE */

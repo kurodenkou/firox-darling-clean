@@ -181,6 +181,8 @@ static void get_main_executable_info(CFURLRef appURL, CFStringRef *exec, CFStrin
 err:
 	CFRelease(info_plist);
 err_pre_info:
-	CFRelease(rs);
+		CFRelease(rs);
 	CFRelease(info_plist_url);
 }
+
+// Stub required by Electron Framework

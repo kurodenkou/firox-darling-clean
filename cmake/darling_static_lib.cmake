@@ -15,16 +15,21 @@ function(add_darling_static_library name)
 	add_dependencies(${name} lipo)
 
 	if (BUILD_TARGET_64BIT AND NOT STATIC_LIB_32BIT_ONLY)
-		set_property(TARGET ${name} APPEND_STRING PROPERTY
-			COMPILE_FLAGS " -arch ${APPLE_ARCH_64BIT}")
-	endif ()
+			set_property(TARGET ${name} APPEND_STRING PROPERTY
+				COMPILE_FLAGS " -arch ${APPLE_ARCH_64BIT}")
+		endif ()
 
-	if (BUILD_TARGET_32BIT AND NOT STATIC_LIB_64BIT_ONLY)
-		set_property(TARGET ${name} APPEND_STRING PROPERTY
-			COMPILE_FLAGS " -arch ${APPLE_ARCH_32BIT}")
-	endif ()
+		if (BUILD_TARGET_32BIT AND NOT STATIC_LIB_64BIT_ONLY)
+			set_property(TARGET ${name} APPEND_STRING PROPERTY
+				COMPILE_FLAGS " -arch ${APPLE_ARCH_32BIT}")
+		endif ()
 
-	if (STATIC_LIB_FAT)
+		if (BUILD_TARGET_ARM64 AND NOT STATIC_LIB_64BIT_ONLY AND NOT STATIC_LIB_32BIT_ONLY)
+			set_property(TARGET ${name} APPEND_STRING PROPERTY
+				COMPILE_FLAGS " -arch ${APPLE_ARCH_ARM64} -target aarch64-apple-darwin20")
+		endif ()
+
+		if (STATIC_LIB_FAT)
 		make_fat(${name})
 	endif (STATIC_LIB_FAT)
 

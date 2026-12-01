@@ -1,0 +1,17 @@
+Firox changes to src/external/libc
+Upstream: https://github.com/darlinghq/darling-Libc.git @ 5a38c8dabf9e76b39407c24bc13134e33e5594e6
+Apply inside src/external/libc (tools/firox-patches apply does it for every patch).
+
+diff --git a/fbsdcompat/machine/atomic.h b/fbsdcompat/machine/atomic.h
+index f87a3c54ed882657862e21a48e45c97cf0b781c7..e0b9acbb73617e61b49239bc6352641e280d2d02 100644
+--- a/fbsdcompat/machine/atomic.h
++++ b/fbsdcompat/machine/atomic.h
+@@ -23,3 +23,8 @@
+ /*
+  * This file left intentionally blank.
+  */
++
++#ifndef _BSD_MACHINE_ATOMIC_
++#define _BSD_MACHINE_ATOMIC_
++#include "i386/atomic.h"
++#endif

@@ -7,3 +7,11 @@ const char* const CoreServicesVersionString = "@(#)PROGRAM:CoreServices  PROJECT
 // this probably shouldn't be here
 const CFStringRef kFSOperationBytesCompleteKey = CFSTR("kFSOperationBytesDoneKey");
 const CFStringRef kFSOperationTotalBytesKey = CFSTR("kFSOperationTotalBytesKey");
+
+// Stubs for Electron Framework - must be externally visible
+// Note: In Mach-O, the compiler prepends '_' to C symbols automatically.
+
+// This is declared in LSInfo.h but missing an implementation
+OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme, CFStringRef inHandlerBundleID) {
+	return 0;
+}

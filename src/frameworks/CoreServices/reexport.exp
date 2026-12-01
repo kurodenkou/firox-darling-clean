@@ -19,14 +19,3 @@ _feupdateenv
 _fmax
 _fmax$fenv_access_off
 _fmin
-_fmin$fenv_access_off
-_log2
-_log2$fenv_access_off
-_modff
-_modff$fenv_access_off
-_nan
-_nanf
-_nextafterd
-_nextafterf
-_remquo
-_remquo$fenv_access_off

@@ -270,7 +270,7 @@ index 5fa5afc8395537abd8377f9a57e6c8065e9e71d3..0252538b656eef9e6685773752f81e2d
                  [self positionBranchForSelectedItem: branch screen: screen];
  
 diff --git a/AppKit/NSMenu.subproj/NSMenu.m b/AppKit/NSMenu.subproj/NSMenu.m
-index e80e49d56d60879943888f79117e8f0d2ecb2c7d..ae0a5ac4673f7357f0587fe6a7a5d0b6bca4b9aa 100644
+index e80e49d56d60879943888f79117e8f0d2ecb2c7d..f45667ef2b02da10c59fc4d04fb69c7e3e4a5325 100644
 --- a/AppKit/NSMenu.subproj/NSMenu.m
 +++ b/AppKit/NSMenu.subproj/NSMenu.m
 @@ -42,11 +42,19 @@ NSString *const _NSWindowsMenuName = @"Window";
@@ -314,7 +314,22 @@ index e80e49d56d60879943888f79117e8f0d2ecb2c7d..ae0a5ac4673f7357f0587fe6a7a5d0b6
  
          if (item != nil)
              [NSApp sendAction: [item action] to: [item target] from: item];
-@@ -412,15 +427,17 @@ BOOL itemIsEnabled(NSMenuItem *item) {
+@@ -82,6 +97,14 @@ NSString *const _NSWindowsMenuName = @"Window";
+     NSLog(@"-[NSMenu setMenuChangedMessagesEnabled not implemented]");
+ }
+ 
++// Performs the action of the menu item at the specified index.
++- (void) performActionForItemAtIndex: (NSInteger) index {
++    NSMenuItem *item = [self itemAtIndex: index];
++    if (item != nil && itemIsEnabled(item)) {
++        [NSApp sendAction: [item action] to: [item target] from: item];
++    }
++}
++
+ - initWithCoder: (NSCoder *) coder {
+     _showsStateColumn = YES; // TODO: figure out the right coding for this
+ 
+@@ -412,15 +435,17 @@ BOOL itemIsEnabled(NSMenuItem *item) {
  }
  
  - (void) update {
@@ -337,7 +352,7 @@ index e80e49d56d60879943888f79117e8f0d2ecb2c7d..ae0a5ac4673f7357f0587fe6a7a5d0b6
          if (_autoenablesItems) {
              BOOL enabled = itemIsEnabled(item) ? YES : NO;
              BOOL currentlyEnabled = [item isEnabled] ? YES : NO;
-@@ -431,8 +448,6 @@ BOOL itemIsEnabled(NSMenuItem *item) {
+@@ -431,8 +456,6 @@ BOOL itemIsEnabled(NSMenuItem *item) {
                  [self itemChanged: item];
              }
          }
@@ -1283,7 +1298,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
          // used, you want it to update on screen immediately. If the view
          // hierarchy is being displayed as needed at the end of an event,
 diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
-index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c89acb06b8 100644
+index d545120a4bcb18cf1bd72343564745f1d4563088..907a09ed99e79cd081d6790433e6e094bde8b3fc 100644
 --- a/AppKit/NSWindow.m
 +++ b/AppKit/NSWindow.m
 @@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -1302,7 +1317,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
  #import <AppKit/NSWindowAnimationContext.h>
  #import <ApplicationServices/ApplicationServices.h>
  #import <CoreGraphics/CGWindow.h>
-@@ -206,6 +208,24 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
+@@ -206,6 +208,32 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
  
  @implementation NSWindow
  
@@ -1313,6 +1328,14 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
 +
 +- (void) invalidateRestorableState {
 +    // Darling does not persist window restoration state.
++}
++
++- (void) encodeRestorableStateWithCoder: (NSCoder *) coder {
++    // Stub implementation - Darling does not persist window restoration state.
++}
++
++- (void) restoreStateWithCoder: (NSCoder *) coder {
++    // Stub implementation - Darling does not persist window restoration state.
 +}
 +
 +- (CGFloat) backingScaleFactor {
@@ -1327,7 +1350,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
  @synthesize identifier = _identifier;
  @synthesize accessibilityElement = _isAccessible;
  
-@@ -399,6 +419,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -399,6 +427,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) dealloc {
@@ -1335,7 +1358,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
      [[NSNotificationCenter defaultCenter] removeObserver: self];
      [_childWindows release];
      [_title release];
-@@ -410,6 +431,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -410,6 +439,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      [_menuView release];
      [_contentView release];
      [_backgroundColor release];
@@ -1343,7 +1366,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
      [_sharedFieldEditor release];
      [_draggedTypes release];
      [_trackingAreas release];
-@@ -1421,6 +1443,14 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1421,6 +1451,14 @@ static BOOL _allowsAutomaticWindowTabbing;
      return _defaultButtonCell;
  }
  
@@ -1358,7 +1381,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
  - (NSWindow *) attachedSheet {
      return [_sheetContext sheet];
  }
-@@ -1464,12 +1494,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1464,12 +1502,13 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSColorSpace *) colorSpace {
@@ -1375,7 +1398,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
  }
  
  - (BOOL) isOnActiveSpace {
-@@ -1495,6 +1526,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1495,6 +1534,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return NSEqualRects(_frame, zoomedFrame);
  }
  
@@ -1386,7 +1409,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
  - (BOOL) isVisible {
      return _isVisible;
  }
-@@ -1543,6 +1578,16 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1543,6 +1586,16 @@ static BOOL _allowsAutomaticWindowTabbing;
      return 0;
  }
  
@@ -1403,7 +1426,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b9cd838c4aa30d58bcaedae24b9004c8
  - (NSPoint) convertBaseToScreen: (NSPoint) point {
      NSRect frame = [self frame];
  
-@@ -3459,7 +3504,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3459,7 +3512,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {

@@ -1,0 +1,3 @@
+#ifndef _MACH_ARM_processor_info_H_
+#define _MACH_ARM_processor_info_H_
+#endif

@@ -53,6 +53,8 @@
 @end
 
 NSString *WebKitErrorDomain = @"WebKitErrorDomain";
+NSString *WebViewProgressEstimateChangedNotification = @"WebViewProgressEstimateChangedNotification";
+NSString *WebViewProgressStartedNotification = @"WebViewProgressStartedNotification";
 
 static int verbose = 0;
 
