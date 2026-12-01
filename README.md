@@ -1,5 +1,30 @@
 # Darling
 
+## About this fork
+
+This is Firox's Darling: upstream [Darling](https://github.com/darlinghq/darling)
+plus support for ARM64 (Apple Silicon) apps on x86-64 hosts, through a JIT
+built on [Dynarmic](https://github.com/lioncash/dynarmic), and fixes for apps
+such as Sublime Text, iTerm2 and VLC.
+
+The submodules in `src/external` are upstream's; this fork's changes to them
+are in `patches/`. To get the source and build it:
+
+```sh
+git clone https://github.com/kurodenkou/firox-darling-clean.git darling
+cd darling
+git submodule update --init --recursive
+tools/firox-patches apply
+sudo bash build-dynarmic.sh      # the ARM64 JIT needs Dynarmic in /usr/local
+```
+
+Then build as described in Darling's build instructions below (to build
+without ARM64 support and Dynarmic, configure with `-DMLDR_ARM64=OFF`).
+`patches/README.md` explains working on the patched submodules. The packages
+under upstream's releases, mentioned below, don't include this fork's changes.
+
+The rest of this README is upstream's.
+
 ![Darling logo](https://darlinghq.org/img/darling250.png)
 
 Darling is a runtime environment for macOS applications.
