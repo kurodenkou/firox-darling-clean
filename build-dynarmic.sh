@@ -10,7 +10,10 @@
 set -euo pipefail
 
 DYNARMIC_REPO="${DYNARMIC_REPO:-https://github.com/lioncash/dynarmic.git}"
-DYNARMIC_TAG="${DYNARMIC_TAG:-master}"
+# The commit the ARM64 JIT was built and tested with (lioncash/dynarmic's
+# master, unchanged since 2024-03-03). DYNARMIC_REF (or the older
+# DYNARMIC_TAG) can name another commit, tag or branch.
+DYNARMIC_REF="${DYNARMIC_REF:-${DYNARMIC_TAG:-a41c380246d3d9f9874f0f792d234dc0cc17c180}}"
 INSTALL_PREFIX="${INSTALL_PREFIX:-/usr/local}"
 BUILD_DIR="${BUILD_DIR:-/tmp/dynarmic-build}"
 
@@ -28,12 +31,23 @@ if [ -n "$MISSING" ]; then
 fi
 
 # --- fetch ----------------------------------------------------------------
-echo "==> Fetching Dynarmic ($DYNARMIC_TAG)..."
-if [ -d "$BUILD_DIR/../dynarmic-src" ]; then
-    echo "    Source already present at $BUILD_DIR/../dynarmic-src"
-else
-    git clone --depth=1 --branch "$DYNARMIC_TAG" "$DYNARMIC_REPO" "$BUILD_DIR/../dynarmic-src"
+SRC_DIR="$BUILD_DIR/../dynarmic-src"
+echo "==> Fetching Dynarmic ($DYNARMIC_REF)..."
+if [ ! -d "$SRC_DIR/.git" ]; then
+    # (by commit, which git clone --branch can't take; branches and tags work too)
+    git init -q "$SRC_DIR"
+    git -C "$SRC_DIR" fetch -q --depth=1 "$DYNARMIC_REPO" "$DYNARMIC_REF"
+    git -C "$SRC_DIR" checkout -q --detach FETCH_HEAD
 fi
+have=$(git -C "$SRC_DIR" rev-parse HEAD)
+case "$DYNARMIC_REF" in
+    [0-9a-f]*)
+        if [ "${#DYNARMIC_REF}" -ge 7 ] && [ "${have#"$DYNARMIC_REF"}" = "$have" ]; then
+            echo "    $SRC_DIR holds $have, not $DYNARMIC_REF: remove it and run this again" >&2
+            exit 1
+        fi ;;
+esac
+echo "    Dynarmic $have"
 
 # --- build -----------------------------------------------------------------
 echo "==> Configuring Dynarmic (GCC, static, bundled deps)..."
