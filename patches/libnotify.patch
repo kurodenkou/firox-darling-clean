@@ -1,0 +1,20 @@
+Firox changes to src/external/libnotify
+Upstream: https://github.com/darlinghq/darling-Libnotify.git @ 98156d3f847a3ced6c5f52c12a889047bc4f9b20
+Apply inside src/external/libnotify (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 926ad766e963825282d9e26c84a224e29b68c2af..c756ddb487367b2d6012a2718459e6e4adffe7df 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,6 +20,11 @@ set(notify_sources
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_notify.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_notify_arm64_firstpass ${notify_sources})
++	target_link_options(system_notify_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
++
+ add_circular(system_notify FAT
+ 	SOURCES
+ 		${notify_sources}

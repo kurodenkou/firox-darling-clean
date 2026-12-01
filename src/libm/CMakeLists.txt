@@ -12,7 +12,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../libc/darwin)
 add_definitions(-DPRIVATE)
 
 if (TARGET_i386 OR TARGET_x86_64)
-	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3")
+	set(libm_intel_flags -msse -msse2 -msse3)
 	include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Source/Intel)
 	add_definitions(-Dmovsxw=movsw)
 endif ()
@@ -162,6 +162,7 @@ if (TARGET_i386 OR TARGET_x86_64)
 else ()
 	add_darling_object_library(system_m_extra Source/empty.c)
 endif ()
+target_compile_options(system_m_extra PRIVATE ${libm_intel_flags})
 make_fat(system_m_extra)
 
 set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_m.dylib")
@@ -181,9 +182,36 @@ add_circular(system_m FAT
 #target_link_libraries(system_m)
 #make_fat(system_m)
 
+target_compile_options(system_m_obj PRIVATE ${libm_intel_flags})
 install(TARGETS system_m DESTINATION libexec/darling/usr/lib/system)
 
 set(CMAKE_AR "${CMAKE_BINARY_DIR}/src/external/cctools-port/cctools/ar/${APPLE_TARGET_TRIPLET_PRIMARY}-ar")
 set(CMAKE_RANLIB "${CMAKE_BINARY_DIR}/src/external/cctools-port/cctools/ar/${APPLE_TARGET_TRIPLET_PRIMARY}-ranlib")
-add_darling_static_library(system_m_static SOURCES ${libm_sources} $<TARGET_OBJECTS:system_m_extra>)
+add_darling_static_library(system_m_static INTEL_ONLY SOURCES ${libm_sources} $<TARGET_OBJECTS:system_m_extra>)
+target_compile_options(system_m_static PRIVATE ${libm_intel_flags})
 make_fat(system_m_static)
+
+if (BUILD_TARGET_ARM64)
+	add_darling_static_library(system_m_static_arm64 ARM64_ONLY SOURCES
+		Source/abs.c
+		Source/ARM/fma_freeBSD.c
+		Source/ARM/fmaf.c
+		Source/ARM/fpclassify.c
+		Source/ARM/sqrt.c
+		Source/ARM/sqrtf.c
+	)
+	add_darling_arm64_library(system_m_arm64_firstpass
+		Source/ARM/acos_freeBSD.c
+		Source/ARM/asin_freeBSD.c
+		Source/ARM/fmod.c
+		Source/ARM/fpclassify.c
+		Source/ARM/log.c
+		Source/ARM/fpclassifyf.c
+		Source/ARM/jit_libm.c
+		Source/ARM/modf_IncrediblySkanky.c
+		Source/ARM/nan.c
+		Source/ARM/sqrt.c
+	)
+	target_include_directories(system_m_arm64_firstpass PRIVATE ${CMAKE_SOURCE_DIR}/src/startup/mldr)
+	target_link_options(system_m_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

@@ -1,0 +1,18 @@
+Firox changes to src/external/configd
+Upstream: https://github.com/darlinghq/darling-configd.git @ 98e52de19c52f7938e581ed20385f38abd7fa197
+Apply inside src/external/configd (tools/firox-patches apply does it for every patch).
+
+diff --git a/SystemConfiguration.fproj/CMakeLists.txt b/SystemConfiguration.fproj/CMakeLists.txt
+index eef0df1162251c2e296a34958a2ff489186818e9..b9d0e5c7853fcd51102dc3bf808b1ad8133589d3 100644
+--- a/SystemConfiguration.fproj/CMakeLists.txt
++++ b/SystemConfiguration.fproj/CMakeLists.txt
+@@ -117,3 +117,9 @@ add_framework(SystemConfiguration
+ 		CoreFoundation
+ 		cxx
+ )
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/SystemConfiguration.framework/Versions/${FRAMEWORK_VERSION}/SystemConfiguration")
++	add_darling_arm64_library(SystemConfiguration_arm64_firstpass ${sc_sources})
++	target_link_options(SystemConfiguration_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()

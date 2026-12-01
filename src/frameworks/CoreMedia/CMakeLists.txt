@@ -12,17 +12,26 @@ generate_sdk_framework(CoreMedia
     HEADER "include/CoreMedia"
 )
 
+set(CoreMedia_sources
+        src/CoreMedia.c
+        src/CMTime.c
+        src/CMSampleBuffer.c
+)
+
 add_framework(CoreMedia
     FAT
     CURRENT_VERSION
     VERSION ${FRAMEWORK_VERSION}
 
-    SOURCES
-        src/CoreMedia.c
-        src/CMTime.c
-        src/CMSampleBuffer.c
+    SOURCES ${CoreMedia_sources}
 
     DEPENDENCIES
         system
         Foundation
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreMedia.framework/Versions/${FRAMEWORK_VERSION}/CoreMedia")
+    add_darling_arm64_library(CoreMedia_arm64_firstpass ${CoreMedia_sources})
+    target_link_options(CoreMedia_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

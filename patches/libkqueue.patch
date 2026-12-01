@@ -1,0 +1,19 @@
+Firox changes to src/external/libkqueue
+Upstream: https://github.com/darlinghq/darling-libkqueue.git @ b0795a2e1dab5331116770139bfea8d832478f5f
+Apply inside src/external/libkqueue (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b9cf3f844b1d6e208f749d06b3090be87c2f7fe4..4362092aca93e922ea4a872d9b8a88bd953845d1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -122,6 +122,10 @@ endif (DARLING)
+ 
+ if(STATIC_KQUEUE)
+ 	add_darling_object_library(kqueue ${SRC} ${INCL})
++	if (BUILD_TARGET_ARM64)
++		add_library(kqueue_arm64 OBJECT ${SRC} ${INCL})
++		target_compile_options(kqueue_arm64 PRIVATE -arch ${APPLE_ARCH_ARM64})
++	endif ()
+ 	make_fat(kqueue)
+ else()
+     add_library(kqueue SHARED ${SRC} ${INCL})

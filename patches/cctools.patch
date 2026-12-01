@@ -1,0 +1,29 @@
+Firox changes to src/external/cctools
+Upstream: https://github.com/darlinghq/darling-cctools.git @ 8777b6dc7c4de87087c028e17db075795b3684d3
+Apply inside src/external/cctools (tools/firox-patches apply does it for every patch).
+
+diff --git a/libmacho/CMakeLists.txt b/libmacho/CMakeLists.txt
+index 17678c8613002626e007691ff32b9958d444b142..93dc0bf31e061d732b9c5127cea4ea2037ea8b52 100644
+--- a/libmacho/CMakeLists.txt
++++ b/libmacho/CMakeLists.txt
+@@ -24,6 +24,11 @@ set(libmacho_sources
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libmacho.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(macho_arm64_firstpass ${libmacho_sources})
++	target_link_options(macho_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
++
+ add_circular(macho FAT
+ 	SOURCES
+ 		${libmacho_sources}
+@@ -36,5 +41,8 @@ add_circular(macho FAT
+ 
+ include(darling_static_lib)
+ add_darling_static_library(macho_static SOURCES $<TARGET_OBJECTS:macho_obj>)
++if (BUILD_TARGET_ARM64)
++	add_darling_static_library(macho_static_arm64 ARM64_ONLY SOURCES ${libmacho_sources})
++endif ()
+ 
+ install(TARGETS macho DESTINATION libexec/darling/usr/lib/system)

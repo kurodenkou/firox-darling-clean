@@ -12,15 +12,18 @@ generate_sdk_framework(ImageIO
     HEADER "include/ImageIO"
 )
 
+set(ImageIO_sources
+	    src/CGImageDestination.m
+	    src/CGImageProperties.m
+	    src/CGImageSource.m
+)
+
 add_framework(ImageIO
     FAT
     CURRENT_VERSION
     VERSION ${FRAMEWORK_VERSION}
 
-    SOURCES
-	    src/CGImageDestination.m
-	    src/CGImageProperties.m
-	    src/CGImageSource.m
+    SOURCES ${ImageIO_sources}
 
     DEPENDENCIES
         system
@@ -29,3 +32,9 @@ add_framework(ImageIO
 	    CoreFoundation
 	    Onyx2D # Should be independent?
 )
+
+if (BUILD_TARGET_ARM64)
+	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/ImageIO.framework/Versions/${FRAMEWORK_VERSION}/ImageIO")
+	add_darling_arm64_library(ImageIO_arm64_firstpass ${ImageIO_sources})
+	target_link_options(ImageIO_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

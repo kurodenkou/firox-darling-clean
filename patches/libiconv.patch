@@ -1,0 +1,35 @@
+Firox changes to src/external/libiconv
+Upstream: https://github.com/darlinghq/darling-libiconv.git @ 0d6f47d33a7cc97e468e864099fff74875b41937
+Apply inside src/external/libiconv (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a9f25c290736e8e5a9ed1135857a9e90f0a77768..6fdc44eec2602487c6695756d6f03f3804791c75 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,3 +77,26 @@ target_compile_definitions(charset PRIVATE
+ target_link_libraries(iconv PRIVATE charset)
+ 
+ install(FILES libiconv/lib/charset.alias DESTINATION libexec/darling/usr/lib)
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/usr/lib/libcharset.1.dylib")
++	add_darling_arm64_library(charset_arm64_firstpass ${charset_SRCS})
++	target_compile_definitions(charset_arm64_firstpass PRIVATE
++		BUILDING_LIBCHARSET
++		relocate=libcharset_relocate
++		set_relocation_prefix=libcharset_set_relocation_prefix
++	)
++	target_link_options(charset_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++
++	set(DYLIB_COMPAT_VERSION "7.0.0")
++	set(DYLIB_CURRENT_VERSION "7.0.0")
++	set(DYLIB_INSTALL_NAME "/usr/lib/libiconv.2.dylib")
++	add_darling_arm64_library(iconv_arm64_firstpass ${iconv_SRCS})
++	target_compile_definitions(iconv_arm64_firstpass PRIVATE
++		BUILDING_LIBICONV
++		relocate=libiconv_relocate
++		set_relocation_prefix=libiconv_set_relocation_prefix
++	)
++	target_link_options(iconv_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	target_link_libraries(iconv_arm64_firstpass PRIVATE charset_arm64_firstpass)
++endif ()

@@ -1,0 +1,42 @@
+Firox changes to src/external/libplatform
+Upstream: https://github.com/darlinghq/darling-libplatform.git @ 5a3e5b529d25c70257dcfa97e94f1826e71e9f40
+Apply inside src/external/libplatform (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 54d2843cdc132704b41cc5f55751c91a10c10d55..dfc9c7abd16441b9ab813ed5540167919a5973d2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -115,15 +115,31 @@ set_target_properties(platform PROPERTIES OUTPUT_NAME "system_platform")
+ #target_link_libraries(platform PRIVATE system_kernel compiler_rt)
+ 
+ if (BUILD_TARGET_32BIT)
+-	add_darling_static_library(platform_static32 SOURCES ${platform_sources} $<TARGET_OBJECTS:platform_32bit>)
++	add_darling_static_library(platform_static32 32BIT_ONLY SOURCES ${platform_sources} $<TARGET_OBJECTS:platform_32bit>)
+ 	set_target_properties(platform_static32 PROPERTIES COMPILE_FLAGS "-arch ${APPLE_ARCH_32BIT} -DVARIANT_STATIC -fvisibility=hidden")
+ 	add_dependencies(platform_static32 ranlib ${APPLE_TARGET_TRIPLET_PRIMARY}-ar lipo)
+ endif (BUILD_TARGET_32BIT)
+ 
+ if (BUILD_TARGET_64BIT)
+-	add_darling_static_library(platform_static64 SOURCES ${platform_sources} $<TARGET_OBJECTS:platform_64bit>)
++	add_darling_static_library(platform_static64 64BIT_ONLY SOURCES ${platform_sources} $<TARGET_OBJECTS:platform_64bit>)
+ 	set_target_properties(platform_static64 PROPERTIES COMPILE_OPTIONS "-arch;${APPLE_ARCH_64BIT};-DVARIANT_STATIC;-fvisibility=hidden")
+ 	add_dependencies(platform_static64 ranlib ${APPLE_TARGET_TRIPLET_PRIMARY}-ar lipo)
+ endif (BUILD_TARGET_64BIT)
+ 
++if (BUILD_TARGET_ARM64)
++	set(platform_arm64_sources
++		${platform_sources}
++		src/cachecontrol/arm64/cache.S
++		src/setjmp/arm64/setjmp.S
++		src/ucontext/arm64/_ctx_start.S
++		src/ucontext/arm64/_setcontext.S
++		src/ucontext/arm64/getcontext.S
++		src/ucontext/arm64/mcontext.c
++	)
++	add_darling_static_library(platform_static_arm64 ARM64_ONLY SOURCES ${platform_arm64_sources})
++	add_darling_arm64_library(platform_arm64_firstpass ${platform_arm64_sources})
++	target_link_options(platform_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	target_compile_options(platform_static_arm64 PRIVATE -DVARIANT_STATIC -fvisibility=hidden)
++endif ()
++
+ install(TARGETS platform DESTINATION libexec/darling/usr/lib/system)

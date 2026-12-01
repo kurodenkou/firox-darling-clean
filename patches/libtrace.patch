@@ -1,0 +1,33 @@
+Firox changes to src/external/libtrace
+Upstream: https://github.com/darlinghq/darling-libtrace.git @ 8cf07f02b15f7dca6436882a03678fff0392eaf6
+Apply inside src/external/libtrace (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a272b00e973ae5fa7e2c4ceafb22a8e82b309a70..836c9fc780c743008a58635d0a26b1bf3d80befa 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -19,6 +19,14 @@ set(system_trace_sources
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_trace.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_trace_arm64_firstpass ${system_trace_sources})
++	target_link_options(system_trace_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-upward_library,$<TARGET_FILE:objc_arm64_firstpass>")
++	add_dependencies(system_trace_arm64_firstpass objc_arm64_firstpass)
++endif ()
++
+ add_circular(system_trace FAT
+ 	SOURCES
+ 		${system_trace_sources}
+@@ -29,6 +37,9 @@ add_circular(system_trace FAT
+ )
+ 
+ add_darling_static_library(system_trace_static FAT SOURCES $<TARGET_OBJECTS:system_trace_obj>)
++if (BUILD_TARGET_ARM64)
++	add_darling_static_library(system_trace_static_arm64 ARM64_ONLY SOURCES ${system_trace_sources})
++endif ()
+ 
+ install(TARGETS system_trace DESTINATION libexec/darling/usr/lib/system)
+ install(FILES libsystem_trace/org.puredarwin.os_log.asl DESTINATION libexec/darling/private/etc/asl)

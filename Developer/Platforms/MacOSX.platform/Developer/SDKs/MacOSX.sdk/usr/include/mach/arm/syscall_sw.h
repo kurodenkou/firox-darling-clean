@@ -1,1 +1,1 @@
-typedef int boolean_t;
+../../../../../../../../../../src/external/xnu/osfmk/mach/arm/syscall_sw.h

@@ -32,3 +32,9 @@ add_framework(CoreAudio
         CoreFoundation
         pulse
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio")
+    add_darling_arm64_library(CoreAudio_arm64_firstpass ${coreaudio_sources})
+    target_link_options(CoreAudio_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

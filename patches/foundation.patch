@@ -2,6 +2,61 @@ Firox changes to src/external/foundation
 Upstream: https://github.com/darlinghq/darling-foundation.git @ 55a4341b470c2a56fea667c1d2167fb074226f04
 Apply inside src/external/foundation (tools/firox-patches apply does it for every patch).
 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 961a33b3231871ab31b4f729f53141eccd721fc9..873e03412312f159104c1b8b44fc9e46ff199333 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -324,3 +324,18 @@ target_link_libraries(defaults Foundation)
+ install(TARGETS defaults DESTINATION libexec/darling/usr/bin)
+ install(FILES tools/defaults.1 DESTINATION libexec/darling/usr/share/man/man1)
+ 
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Foundation.framework/Versions/${FRAMEWORK_VERSION}/Foundation")
++	add_darling_arm64_library(Foundation_arm64_firstpass ${foundation_sources})
++	target_link_options(Foundation_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress -Wl,-no_objc_category_merging)
++	target_link_options(Foundation_arm64_firstpass PRIVATE
++		"-Wl,-reexport_library,$<TARGET_FILE:CoreFoundation_arm64_firstpass>"
++		"-Wl,-reexport_library,$<TARGET_FILE:objc_arm64_firstpass>"
++		"-Wl,-reexport_library,$<TARGET_FILE:CFNetwork_arm64_firstpass>"
++		"-Wl,-dylib_file,/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration:$<TARGET_FILE:SystemConfiguration_arm64_firstpass>")
++	add_dependencies(Foundation_arm64_firstpass CoreFoundation_arm64_firstpass objc_arm64_firstpass CFNetwork_arm64_firstpass)
++	target_link_libraries(Foundation_arm64_firstpass PRIVATE
++		icucore_arm64_firstpass cxx_arm64_firstpass cxxabi_arm64_firstpass
++		xml2_arm64_firstpass z_arm64_firstpass)
++endif ()
+diff --git a/include/Foundation/NSLayoutConstraint.h b/include/Foundation/NSLayoutConstraint.h
+index 4ea7d67a71033c6d1959d2f6c1d4b67e277445bc..8c5b70aee615e763289c69926899413ec053b662 100644
+--- a/include/Foundation/NSLayoutConstraint.h
++++ b/include/Foundation/NSLayoutConstraint.h
+@@ -1,5 +1,26 @@
+ #import <Foundation/NSObject.h>
++#import <Foundation/NSGeometry.h>
+ 
+-@interface NSLayoutConstraint : NSObject
++@interface NSLayoutConstraint : NSObject <NSCoding> {
++    id _firstItem;
++    id _secondItem;
++    NSInteger _firstAttribute;
++    NSInteger _secondAttribute;
++    NSInteger _relation;
++    CGFloat _multiplier;
++    CGFloat _constant;
++    float _priority;
++    NSString *_identifier;
++}
++
++@property (readonly, assign) id firstItem;
++@property (readonly, assign) id secondItem;
++@property (readonly) NSInteger firstAttribute;
++@property (readonly) NSInteger secondAttribute;
++@property (readonly) NSInteger relation;
++@property (readonly) CGFloat multiplier;
++@property CGFloat constant;
++@property float priority;
++@property (copy) NSString *identifier;
+ 
+ @end
 diff --git a/include/Foundation/NSNumberFormatter.h b/include/Foundation/NSNumberFormatter.h
 index dad45a5f054571693e4ab86dd70f2221df570636..366dd0c43421640b49d419f50c80a6e49954ae15 100644
 --- a/include/Foundation/NSNumberFormatter.h
@@ -17,6 +72,255 @@ index dad45a5f054571693e4ab86dd70f2221df570636..366dd0c43421640b49d419f50c80a6e4
  - (NSString *)negativeFormat;
  - (void)setNegativeFormat:(NSString *)format;
  - (NSDictionary *)textAttributesForNegativeValues;
+diff --git a/src/NSBetweenPredicateOperator.m b/src/NSBetweenPredicateOperator.m
+index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a3b6e602d 100644
+--- a/src/NSBetweenPredicateOperator.m
++++ b/src/NSBetweenPredicateOperator.m
+@@ -39,15 +39,15 @@
+ 
+     SEL comp = [self selector];
+ 
+-    if ((NSComparisonResult)objc_msgSend(upperBound, comp, lowerBound) == NSOrderedAscending)
++    if (((NSComparisonResult (*)(id, SEL, id))objc_msgSend)(upperBound, comp, lowerBound) == NSOrderedAscending)
+     {
+         id temp = upperBound;
+         upperBound = lowerBound;
+         lowerBound = temp;
+     }
+ 
+-    if ((NSComparisonResult)objc_msgSend(upperBound, comp, obj) ==  NSOrderedAscending ||
+-        (NSComparisonResult)objc_msgSend(obj, comp, lowerBound) ==  NSOrderedAscending)
++    if (((NSComparisonResult (*)(id, SEL, id))objc_msgSend)(upperBound, comp, obj) ==  NSOrderedAscending ||
++        ((NSComparisonResult (*)(id, SEL, id))objc_msgSend)(obj, comp, lowerBound) ==  NSOrderedAscending)
+     {
+         return NO;
+     }
+diff --git a/src/NSComparisonPredicateOperator.m b/src/NSComparisonPredicateOperator.m
+index aa2fdfbff15fff6003987c21d4d0b3df4766ebf6..d3ed8af09513b7569315ca9938217b8acd8734b7 100644
+--- a/src/NSComparisonPredicateOperator.m
++++ b/src/NSComparisonPredicateOperator.m
+@@ -95,7 +95,7 @@ static NSString * const NSVariantKey = @"NSVariant";
+     }
+     else
+     {
+-        comp = (NSComparisonResult)objc_msgSend(lhs, [self selector], rhs);
++        comp = ((NSComparisonResult (*)(id, SEL, id))objc_msgSend)(lhs, [self selector], rhs);
+     }
+ 
+     switch (_variant)
+diff --git a/src/NSCustomPredicateOperator.m b/src/NSCustomPredicateOperator.m
+index cafce8b8b333f54dea5af622d07e8f8b39fe2334..9d5c225314305355ba067ad7bd09f87f5a22fbf5 100644
+--- a/src/NSCustomPredicateOperator.m
++++ b/src/NSCustomPredicateOperator.m
+@@ -36,7 +36,7 @@ static NSString * const NSSelectorNameKey = @"NSSelectorName";
+         return NO;
+     }
+ 
+-    return (BOOL)objc_msgSend(target, [self selector], arg);
++    return ((BOOL (*)(id, SEL, id))objc_msgSend)(target, [self selector], arg);
+ }
+ 
+ - (id)symbol
+diff --git a/src/NSEqualityPredicateOperator.m b/src/NSEqualityPredicateOperator.m
+index 8e8104441b8c68f0f9cafd5aa84bc2c23cc80c73..7184505f27ac9617067adf2b8ca6efa93265a54a 100644
+--- a/src/NSEqualityPredicateOperator.m
++++ b/src/NSEqualityPredicateOperator.m
+@@ -59,7 +59,7 @@ static NSString * const NSOptionsKey = @"NSOptions";
+         ![rhs isNSString__])
+     {
+         SEL sel = [self selector];
+-        BOOL eq = (BOOL)objc_msgSend(lhs, sel, rhs);
++        BOOL eq = ((BOOL (*)(id, SEL, id))objc_msgSend)(lhs, sel, rhs);
+         return _negate ^ eq;
+     }
+ 
+diff --git a/src/NSKeyValueAccessor.m b/src/NSKeyValueAccessor.m
+index 9ddf9f40e9e5d9fa30dfd47e2f75a89292dca74d..1e6a0b5271d6b9dfb7960d54c3cf37d73797067e 100644
+--- a/src/NSKeyValueAccessor.m
++++ b/src/NSKeyValueAccessor.m
+@@ -553,10 +553,16 @@ static id _NSGet ## INFIX ##ValueWithMethod(id obj, SEL cmd, Method method) \
+     return [NSNumber numberWith##INFIX:((TYPE(*)(id, Method))method_invoke)(obj, method)]; \
+ }
+ 
++#if defined(__arm64__)
++#define INVOKE_STRUCT_GETTER method_invoke
++#else
++#define INVOKE_STRUCT_GETTER method_invoke_stret
++#endif
++
+ #define DEFINE_GET_VALUE_WITH_METHOD(INFIX, TYPE) \
+ static id _NSGet ## INFIX ##ValueWithMethod(id obj, SEL cmd, Method method) \
+ { \
+-    return [NSValue valueWith##INFIX:((TYPE(*)(id, Method))method_invoke_stret)(obj, method)]; \
++    return [NSValue valueWith##INFIX:((TYPE(*)(id, Method))INVOKE_STRUCT_GETTER)(obj, method)]; \
+ }
+ 
+ DEFINE_GET_NUMBER_WITH_METHOD(Char, char)
+@@ -579,6 +585,7 @@ DEFINE_GET_VALUE_WITH_METHOD(Rect, CGRect)
+ 
+ #undef DEFINE_GET_NUMBER_WITH_METHOD
+ #undef DEFINE_GET_VALUE_WITH_METHOD
++#undef INVOKE_STRUCT_GETTER
+ 
+ #pragma mark -
+ 
+diff --git a/src/NSKeyValueObserving.m b/src/NSKeyValueObserving.m
+index 789353ea36c9040639898650ede5d9d4c07b7697..8280eed7793f20c3634d0a2b41502236fc3b75f9 100644
+--- a/src/NSKeyValueObserving.m
++++ b/src/NSKeyValueObserving.m
+@@ -304,7 +304,7 @@ static Class _NSKVOClass(id self, SEL _cmd)
+     else
+     {
+         Method originalClassMethod = class_getInstanceMethod(ret, @selector(class));
+-        return method_invoke(self, originalClassMethod);
++        return ((Class (*)(id, Method))method_invoke)(self, originalClassMethod);
+     }
+ }
+ 
+@@ -483,7 +483,7 @@ id __NSKeyValueRetainedObservationInfoForObject(NSObject *object, NSKeyValueCont
+     if (containerClass != nil)
+     {
+         IMP cachedIMP = containerClass.cachedObservationInfoImplementation;
+-        observationInfo = cachedIMP(object, @selector(observationInfo));
++        observationInfo = ((id (*)(id, SEL))cachedIMP)(object, @selector(observationInfo));
+     }
+     else
+     {
+@@ -734,7 +734,7 @@ static void NSKVODeallocate(id self, SEL _cmd)
+     NSArray *observances = [[observationInfo observances] retain];
+     struct objc_super super = {self, class_getSuperclass(object_getClass(self))};
+     const char *name = object_getClassName(self);
+-    (void)(void (*)(id, SEL))objc_msgSendSuper(&super, _cmd);
++    ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, _cmd);
+     if (observances.count > 0)
+     {
+         NSKVODeallocateBreak(self, name);
+@@ -872,7 +872,7 @@ static os_unfair_lock kvoLegacyDependentKeysLock = OS_UNFAIR_LOCK_INIT;
+     [methodName release];
+     if ([self respondsToSelector:action])
+     {
+-        return (NSSet *)((NSSet * (*)(id, SEL))objc_msgSend(self, action));
++        return ((NSSet * (*)(id, SEL))objc_msgSend)(self, action);
+     }
+ 
+     // i've checked and verified this is what happens:
+@@ -1209,7 +1209,7 @@ static void NSKVOForwardInvocation(id self, SEL _cmd, NSInvocation *invocation)
+             .super_class = class_getSuperclass(object_getClass(self))
+ #endif
+         };
+-        (void)(void (*)(id, SEL))objc_msgSendSuper(&super, _cmd);
++        ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, _cmd);
+     }
+ }
+ 
+@@ -1540,7 +1540,7 @@ static BOOL __NSKeyValueCheckObservationInfoForPendingNotification(NSObject *ori
+     NSKeyValueContainerClass *kvcon = observance.property.containerClass;
+     if (kvcon != nil)
+     {
+-        observationInfo = kvcon.cachedObservationInfoImplementation(originalObservable, @selector(observationInfo));
++        observationInfo = ((id (*)(id, SEL))kvcon.cachedObservationInfoImplementation)(originalObservable, @selector(observationInfo));
+     }
+     else
+     {
+diff --git a/src/NSKeyedUnarchiver.m b/src/NSKeyedUnarchiver.m
+index bcba1067aaa10aeef2c6b2638474cd34d12e5537..b2dde7d5c6696800b8932410ecf8bf83c9ebae18 100644
+--- a/src/NSKeyedUnarchiver.m
++++ b/src/NSKeyedUnarchiver.m
+@@ -296,11 +296,6 @@ static double _decodeDouble(NSKeyedUnarchiver *unarchiver, NSString *key)
+             [NSException raise:NSInvalidUnarchiveOperationException format:@"Did not find number for key %@", key];
+             return 0;
+         }
+-        if (!CFNumberIsFloatType((CFNumberRef)val))
+-        {
+-            [NSException raise:NSInvalidUnarchiveOperationException format:@"Did not find floating point typed number for key %@", key];
+-            return 0;
+-        }
+         double doubleVal = -1.0;
+         if (!CFNumberGetValue((CFNumberRef)val, kCFNumberFloat64Type, &doubleVal))
+         {
+@@ -326,7 +321,11 @@ static double _decodeDouble(NSKeyedUnarchiver *unarchiver, NSString *key)
+         memmove(&swapped32, ptr + 1, 4);
+         return (double)CFConvertFloat32SwappedToHost(swapped32);
+     }
+-    DEBUG_BREAK(); // Should never get here
++    if ((*ptr & 0xf0) == kCFBinaryPlistMarkerInt)
++    {
++        return (double)_decodeInt(unarchiver, key);
++    }
++    [NSException raise:NSInvalidUnarchiveOperationException format:@"Did not find number for key %@", key];
+     return 0.0;
+ }
+ 
+diff --git a/src/NSLayoutConstraint.m b/src/NSLayoutConstraint.m
+index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..3ffeef26eab9038defb818232f7e8f1ba034594e 100644
+--- a/src/NSLayoutConstraint.m
++++ b/src/NSLayoutConstraint.m
+@@ -18,6 +18,7 @@
+ */
+ 
+ #import <Foundation/NSLayoutConstraint.h>
++#import <Foundation/NSCoder.h>
+ #import <Foundation/NSMethodSignature.h>
+ #import <Foundation/NSInvocation.h>
+ 
+@@ -29,11 +30,55 @@
+     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+ }
+ 
+-- (id)initWithCoder:(NSCoder *)coder {
+-    NSLog(@"Stub called: initWithCoder in NSLayoutConstraint");
++@synthesize firstItem = _firstItem, secondItem = _secondItem;
++@synthesize firstAttribute = _firstAttribute, secondAttribute = _secondAttribute;
++@synthesize relation = _relation, multiplier = _multiplier, constant = _constant;
++@synthesize priority = _priority, identifier = _identifier;
++
++- (instancetype)init {
++    if ((self = [super init])) {
++        _multiplier = 1;
++        _priority = 1000;
++    }
++    return self;
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder {
++    if ((self = [self init]) && [coder allowsKeyedCoding]) {
++        _firstItem = [coder decodeObjectForKey:@"NSFirstItem"];
++        _secondItem = [coder decodeObjectForKey:@"NSSecondItem"];
++        _firstAttribute = [coder decodeIntegerForKey:@"NSFirstAttribute"];
++        _secondAttribute = [coder decodeIntegerForKey:@"NSSecondAttribute"];
++        _relation = [coder decodeIntegerForKey:@"NSRelation"];
++        _constant = [coder decodeDoubleForKey:@"NSConstant"];
++        if ([coder containsValueForKey:@"NSMultiplier"])
++            _multiplier = [coder decodeDoubleForKey:@"NSMultiplier"];
++        if ([coder containsValueForKey:@"NSPriority"])
++            _priority = [coder decodeFloatForKey:@"NSPriority"];
++        _identifier = [[coder decodeObjectForKey:@"NSIdentifier"] copy];
++    }
+     return self;
+ }
+ 
++- (void)encodeWithCoder:(NSCoder *)coder {
++    if (![coder allowsKeyedCoding])
++        return;
++    [coder encodeConditionalObject:_firstItem forKey:@"NSFirstItem"];
++    [coder encodeConditionalObject:_secondItem forKey:@"NSSecondItem"];
++    [coder encodeInteger:_firstAttribute forKey:@"NSFirstAttribute"];
++    [coder encodeInteger:_secondAttribute forKey:@"NSSecondAttribute"];
++    [coder encodeInteger:_relation forKey:@"NSRelation"];
++    [coder encodeDouble:_constant forKey:@"NSConstant"];
++    [coder encodeDouble:_multiplier forKey:@"NSMultiplier"];
++    [coder encodeFloat:_priority forKey:@"NSPriority"];
++    [coder encodeObject:_identifier forKey:@"NSIdentifier"];
++}
++
++- (void)dealloc {
++    [_identifier release];
++    [super dealloc];
++}
++
+ - (void)forwardInvocation:(NSInvocation *)anInvocation {
+     NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+ }
 diff --git a/src/NSNumberFormatter.m b/src/NSNumberFormatter.m
 index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e56a1080b4 100644
 --- a/src/NSNumberFormatter.m
@@ -79,6 +383,27 @@ index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e5
  - (NSString *)negativeFormat
  {
      return _attributes[@"negativeFormat"];
+diff --git a/src/NSRegularExpression.m b/src/NSRegularExpression.m
+index 8b9b0c4513e0dac298d81caf63de5d5d104ad953..1c97d29fba2a4b9026bf7553adacc1dc5c3ea483 100644
+--- a/src/NSRegularExpression.m
++++ b/src/NSRegularExpression.m
+@@ -200,14 +200,14 @@ static UBool enumerateFindProgressCallback(const void *context, int64_t matchInd
+     UErrorCode error = U_ZERO_ERROR;
+     uregex_setText(regexp, text, len, &error);
+     matchBlock match = ^UBool(int32_t matchIndex) {
+-        UBool shouldStop = FALSE;
++        BOOL shouldStop = NO;
+         NSTextCheckingResult *result = nil;
+         NSMatchingFlags flags = 0;
+         block(result, flags, &shouldStop);
+         return (UBool)!shouldStop;
+     };
+     findProgressBlock findProgress = ^UBool(int64_t matchIndex) {
+-        UBool shouldStop = TRUE;
++        BOOL shouldStop = YES;
+         NSMatchingFlags flags = NSMatchingProgress;
+         NSTextCheckingResult *result = nil;
+         block(result, flags, &shouldStop);
 diff --git a/src/NSTask.m b/src/NSTask.m
 index 1bd5386ff56d7e6a0432a666157633722201c63c..81f62d6f351f78560ab68aa4164d8dc29c85818b 100644
 --- a/src/NSTask.m
@@ -101,3 +426,25 @@ index 1bd5386ff56d7e6a0432a666157633722201c63c..81f62d6f351f78560ab68aa4164d8dc2
  		}
  		_launchInfo[key] = info;
  	}
+diff --git a/src/NSThread.m b/src/NSThread.m
+index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..599131c145338d7b1de76d0d4d283b98d1a5db1a 100644
+--- a/src/NSThread.m
++++ b/src/NSThread.m
+@@ -394,7 +394,7 @@ static void *__NSThread__main__(NSThread *thread)
+ {
+     if (_target && _selector)
+     {
+-        objc_msgSend(_target, _selector, _argument);
++        ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, _argument);
+     }
+ }
+ 
+@@ -471,7 +471,7 @@ static void NSThreadPerform(id self, SEL aSelector, NSThread *thr, id arg, BOOL
+ {
+     if ([NSThread currentThread] == thr && waitUntilDone)
+     {
+-        objc_msgSend(self, aSelector, arg);
++        ((void (*)(id, SEL, id))objc_msgSend)(self, aSelector, arg);
+         return;
+     }
+     BOOL signalled = NO;

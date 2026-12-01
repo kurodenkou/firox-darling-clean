@@ -25,22 +25,25 @@ index f037c10195d68cfbcfa3c28fffea0ca6c1079a1e..b5d895df2f62ce06bff3744e2853c11d
 -
 -#endif /* _BSD_MACHINE__LIMITS_H_ */
 diff --git a/bsd/machine/_mcontext.h b/bsd/machine/_mcontext.h
-index dc98841eb90901185189cbd679f23c6dea3aa40b..280d6bdc024e55f429181a7ba98c8b7dc9e1ba43 100644
+index dc98841eb90901185189cbd679f23c6dea3aa40b..d0e81de2f2d832df20855f7eade27b9d7eae8f7b 100644
 --- a/bsd/machine/_mcontext.h
 +++ b/bsd/machine/_mcontext.h
-@@ -25,10 +25,8 @@
+@@ -25,10 +25,12 @@
   *
   * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
   */
 -#if defined (__i386__) || defined (__x86_64__)
+-#include "i386/_mcontext.h"
+-#elif defined (__arm__) || defined (__arm64__)
 +
 +#ifndef _BSD_MACHINE__MCONTEXT_
 +#define _BSD_MACHINE__MCONTEXT_
- #include "i386/_mcontext.h"
--#elif defined (__arm__) || defined (__arm64__)
--#include "arm/_mcontext.h"
--#else
++#if defined(__arm__) || defined(__arm64__)
+ #include "arm/_mcontext.h"
+ #else
 -#error architecture not supported
++#include "i386/_mcontext.h"
++#endif
  #endif
 diff --git a/bsd/machine/_param.h b/bsd/machine/_param.h
 index c6a6028b176bdf874463fe158e8f4bd9cd0110ec..167bf46ba8d94437987fa97aadb6fd4499db186f 100644
@@ -498,6 +501,19 @@ index 2acc4208c97e29c116b3481c3b25fb4750833305..7c36c25e89902fa0c954f395226b2923
  #endif
 -
 -#endif /* _BSD_MACHINE_VMPARAM_H_ */
+diff --git a/darling/src/libsystem_kernel/CMakeLists.txt b/darling/src/libsystem_kernel/CMakeLists.txt
+index e14e7ea9ddefba0a909d42891c34f45378c1dde6..7c4709408fbae810eeb9bb285f7090af4eb1e6e3 100644
+--- a/darling/src/libsystem_kernel/CMakeLists.txt
++++ b/darling/src/libsystem_kernel/CMakeLists.txt
+@@ -10,7 +10,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+ 
+ add_subdirectory(emulation)
+ 
+-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3 -w -fblocks -ffreestanding")
++set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w -fblocks -ffreestanding")
+ 
+ # Why -bind_at_load is necessary:
+ # I couldn't find something like -Bsymbolic in Apple's ld
 diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h b/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
 index 383381dbe3cbf59f58469e7bfc3815005f550948..ce03707bb973db78c4bb64c47fc35dd79e3eeb75 100644
 --- a/darling/src/libsystem_kernel/emulation/include/conversion/ioctl/termios.h
@@ -661,11 +677,398 @@ index cda40258f0a4486478eb8ffbbe236d0eff942372..6786296eb621febe7d7535bec68a939e
  }
  
  int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sockaddr, int linux_sockaddr_len) {
+diff --git a/libkern/libkern/arm/OSByteOrder.h b/libkern/libkern/arm/OSByteOrder.h
+index 0cd44a579bf0921482a21f9f825d6c313d83398e..016e1800664041ed5705507cb0541fd23da138aa 100644
+--- a/libkern/libkern/arm/OSByteOrder.h
++++ b/libkern/libkern/arm/OSByteOrder.h
+@@ -73,7 +73,7 @@ struct _OSUnalignedU64 {
+ 	volatile uint64_t __val;
+ } __attribute__((__packed__));
+ 
+-#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
++#if (defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)) && !defined(_DARWIN_C_SOURCE)
+ __DARWIN_OS_INLINE
+ uint16_t
+ _OSReadSwapInt16(
+@@ -95,7 +95,7 @@ OSReadSwapInt16(
+ }
+ #endif
+ 
+-#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
++#if (defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)) && !defined(_DARWIN_C_SOURCE)
+ __DARWIN_OS_INLINE
+ uint32_t
+ _OSReadSwapInt32(
+@@ -117,7 +117,7 @@ OSReadSwapInt32(
+ }
+ #endif
+ 
+-#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
++#if (defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)) && !defined(_DARWIN_C_SOURCE)
+ __DARWIN_OS_INLINE
+ uint64_t
+ _OSReadSwapInt64(
+@@ -141,7 +141,7 @@ OSReadSwapInt64(
+ 
+ /* Functions for byte reversed stores. */
+ 
+-#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
++#if (defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)) && !defined(_DARWIN_C_SOURCE)
+ __DARWIN_OS_INLINE
+ void
+ _OSWriteSwapInt16(
+@@ -165,7 +165,7 @@ OSWriteSwapInt16(
+ }
+ #endif
+ 
+-#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
++#if (defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)) && !defined(_DARWIN_C_SOURCE)
+ __DARWIN_OS_INLINE
+ void
+ _OSWriteSwapInt32(
+@@ -189,7 +189,7 @@ OSWriteSwapInt32(
+ }
+ #endif
+ 
+-#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
++#if (defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)) && !defined(_DARWIN_C_SOURCE)
+ __DARWIN_OS_INLINE
+ void
+ _OSWriteSwapInt64(
+diff --git a/libsyscall/CMakeLists.txt b/libsyscall/CMakeLists.txt
+index 57cebadf8741c99cad1badc0f9816eb37aa8f314..4d1af1e2971422b06a4211f547591c2be7c55fbb 100755
+--- a/libsyscall/CMakeLists.txt
++++ b/libsyscall/CMakeLists.txt
+@@ -83,6 +83,9 @@ create_symlink(
+ 
+ remove_definitions(-DLIBSYSCALL_INTERFACE=1)
+ set(MIG_MULTIARCH i386 x86_64)
++if (BUILD_TARGET_ARM64)
++	list(APPEND MIG_MULTIARCH arm64)
++endif ()
+ set(MIG_USER_HEADER_SUFFIX "_unused_user.h")
+ set(MIG_USER_SOURCE_SUFFIX)
+ set(MIG_SERVER_HEADER_SUFFIX)
+@@ -94,6 +97,7 @@ foreach(MIG_FILENAME IN LISTS LIBSYSCALL_MIGS)
+ 
+ 	list(APPEND syscall_mig_sources_32 "${CMAKE_CURRENT_BINARY_DIR}/${MIG_FILENAME}-i386-User.c")
+ 	list(APPEND syscall_mig_sources_64 "${CMAKE_CURRENT_BINARY_DIR}/${MIG_FILENAME}-x86_64-User.c")
++	list(APPEND syscall_mig_sources_arm64 "${CMAKE_CURRENT_BINARY_DIR}/${MIG_FILENAME}-arm64-User.c")
+ 
+ 	get_filename_component(MIG_HEADER_DIR ${MIG_FILENAME} DIRECTORY)
+ 
+@@ -108,6 +112,8 @@ endforeach()
+ list(APPEND syscall_mig_sources_32 "${CMAKE_CURRENT_BINARY_DIR}/mach/exc-i386-Server.c")
+ list(APPEND syscall_mig_sources_64 "${CMAKE_CURRENT_BINARY_DIR}/mach/exc-x86_64-Server.c")
+ 
++list(APPEND syscall_mig_sources_arm64 "${CMAKE_CURRENT_BINARY_DIR}/mach/exc-arm64-Server.c")
++
+ unset(MIG_MULTIARCH)
+ set(MIG_USER_HEADER_SUFFIX "_internal.h")
+ set(MIG_USER_SOURCE_SUFFIX "_unused_internal_user.c")
+@@ -786,3 +792,37 @@ make_fat(libsyscall_dynamic)
+ 
+ 
+ 
++
++if (BUILD_TARGET_ARM64)
++	set(syscall_arm64_sources ${syscall_sources})
++	list(REMOVE_ITEM syscall_arm64_sources
++		wrappers/legacy/select-pre1050.c
++		bsdsyscalls/_guarded_kqueue_np.S
++		bsdsyscalls/_kevent.S
++		bsdsyscalls/_kevent64.S
++		bsdsyscalls/_kevent_qos.S
++		bsdsyscalls/_kqueue.S
++	)
++	add_darling_static_library(libsyscall_static_arm64 ARM64_ONLY SOURCES
++		${syscall_mig_sources_arm64}
++		${syscall_arm64_sources}
++	)
++	add_dependencies(libsyscall_static_arm64
++		generate_dserver_rpc_wrappers
++		libsyscall_generate_mig_headers
++		libsyscall_generate_mig_internal_headers
++	)
++
++	set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_kernel.dylib")
++	add_darling_arm64_library(system_kernel_arm64_firstpass
++		${syscall_dynamic_sources}
++		wrappers/arm64-kqueue.c
++		${CMAKE_SOURCE_DIR}/src/external/dyld/darling/src/arm64-runtime.c
++	)
++	target_include_directories(system_kernel_arm64_firstpass PRIVATE ${CMAKE_SOURCE_DIR}/src/startup/mldr)
++	target_link_options(system_kernel_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-force_load,$<TARGET_FILE:libsyscall_static_arm64>")
++	add_dependencies(system_kernel_arm64_firstpass libsyscall_static_arm64)
++
++endif ()
+diff --git a/libsyscall/os/tsd.h b/libsyscall/os/tsd.h
+index 6619381c23737ad67b6691332c3404adbc046434..1ad49a90016a66d1fce32729b10ebe933cad71b4 100644
+--- a/libsyscall/os/tsd.h
++++ b/libsyscall/os/tsd.h
+@@ -62,7 +62,10 @@ __attribute__((always_inline))
+ static __inline__ unsigned int
+ _os_cpu_number(void)
+ {
+-#ifdef DARLING
++#if defined(DARLING) && defined(__arm64__)
++	// The ARM64 JIT exposes a single guest CPU in the commpage.
++	return 0;
++#elif defined(DARLING)
+ 	extern int __linux_syscall(int nr, ...);
+ 
+ 	unsigned int cpu_num = 0;
+diff --git a/libsyscall/wrappers/arm64-kqueue.c b/libsyscall/wrappers/arm64-kqueue.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae3f07807ee8ff2fc05e446998259c98ba840ba2
+--- /dev/null
++++ b/libsyscall/wrappers/arm64-kqueue.c
+@@ -0,0 +1,201 @@
++#include <errno.h>
++#include <stdarg.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <time.h>
++#define PRIVATE 1
++#include <sys/event.h>
++
++#include "arm64-kqueue.h"
++
++extern int kqueue_impl(void);
++extern int kevent_impl(int, const struct kevent *, int, struct kevent *, int,
++                       const struct timespec *);
++extern int kevent64_impl(int, const struct kevent64_s *, int, struct kevent64_s *,
++                         int, unsigned int, const struct timespec *);
++
++int kqueue(void)
++{
++    return kqueue_impl();
++}
++
++int guarded_kqueue_np(uint64_t *guard, unsigned int flags)
++{
++    (void)flags;
++    if (!guard) {
++        errno = EFAULT;
++        return -1;
++    }
++    *guard = 0;
++    return kqueue_impl();
++}
++
++int kevent(int fd, const struct kevent *changes, int nchanges, struct kevent *events,
++           int nevents, const struct timespec *timeout)
++{
++    return kevent_impl(fd, changes, nchanges, events, nevents, timeout);
++}
++
++int kevent64(int fd, const struct kevent64_s *changes, int nchanges,
++             struct kevent64_s *events, int nevents, unsigned int flags,
++             const struct timespec *timeout)
++{
++    return kevent64_impl(fd, changes, nchanges, events, nevents, flags, timeout);
++}
++
++int kevent_qos(int fd, const struct kevent_qos_s *changes, int nchanges,
++               struct kevent_qos_s *events, int nevents, void *data_out,
++               size_t *data_available, unsigned int flags)
++{
++    (void)data_out;
++    (void)data_available;
++    if (nchanges < 0 || nevents < 0 || (nchanges && !changes) || (nevents && !events)) {
++        errno = EINVAL;
++        return -1;
++    }
++    if (flags & (KEVENT_FLAG_WORKQ | KEVENT_FLAG_WORKLOOP)) {
++        errno = ENOTSUP;
++        return -1;
++    }
++
++    struct kevent64_s *input = nchanges ? calloc(nchanges, sizeof(*input)) : NULL;
++    struct kevent64_s *output = nevents ? calloc(nevents, sizeof(*output)) : NULL;
++    if ((nchanges && !input) || (nevents && !output)) {
++        free(input);
++        free(output);
++        errno = ENOMEM;
++        return -1;
++    }
++    for (int i = 0; i < nchanges; ++i) {
++        input[i] = (struct kevent64_s){
++            .ident = changes[i].ident,
++            .filter = changes[i].filter,
++            .flags = changes[i].flags,
++            .fflags = changes[i].fflags,
++            .data = changes[i].data,
++            .udata = changes[i].udata,
++            .ext = {changes[i].ext[0], changes[i].ext[1]},
++        };
++    }
++    const struct timespec immediate = {0};
++    int result = kevent64_impl(fd, input, nchanges, output, nevents, flags,
++                              (flags & KEVENT_FLAG_IMMEDIATE) ? &immediate : NULL);
++    const int saved_errno = errno;
++    for (int i = 0; i < result; ++i) {
++        events[i] = (struct kevent_qos_s){
++            .ident = output[i].ident,
++            .filter = output[i].filter,
++            .flags = output[i].flags,
++            .fflags = output[i].fflags,
++            .data = output[i].data,
++            .udata = output[i].udata,
++            .ext = {output[i].ext[0], output[i].ext[1]},
++        };
++    }
++    free(output);
++    free(input);
++    errno = saved_errno;
++    return result;
++}
++
++static long kqueue_call(unsigned operation, uintptr_t a, uintptr_t b, uintptr_t c,
++                        uintptr_t d, uintptr_t e)
++{
++    register uintptr_t x0 __asm__("x0") = a;
++    register uintptr_t x1 __asm__("x1") = b;
++    register uintptr_t x2 __asm__("x2") = c;
++    register uintptr_t x3 __asm__("x3") = d;
++    register uintptr_t x4 __asm__("x4") = e;
++    register uintptr_t x16 __asm__("x16") = operation;
++    __asm__ volatile("svc #0x82" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x16) : "cc", "memory");
++    return (long)x0;
++}
++
++static long kqueue_errno(long result)
++{
++    if (result >= 0)
++        return result;
++    errno = (int)-result;
++    return -1;
++}
++
++int __linux_epoll_create(int size)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_EPOLL_CREATE, size, 0, 0, 0, 0));
++}
++
++int __linux_epoll_ctl(int epfd, int op, int fd, void *event)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_EPOLL_CTL, epfd, op, fd, (uintptr_t)event, 0));
++}
++
++int __linux_epoll_wait(int epfd, void *events, int maxevents, int timeout)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_EPOLL_WAIT, epfd, (uintptr_t)events, maxevents, timeout, 0));
++}
++
++int __linux_eventfd(int count, int flags)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_EVENTFD, count, flags, 0, 0, 0));
++}
++
++int __linux_eventfd_write(int fd, uint64_t value)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_EVENTFD_WRITE, fd, value, 0, 0, 0));
++}
++
++int __linux_inotify_init(void)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_INOTIFY_INIT, 0, 0, 0, 0, 0));
++}
++
++int __linux_inotify_add_watch(int fd, const char *path, uint32_t mask)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_INOTIFY_ADD_WATCH, fd, (uintptr_t)path, mask, 0, 0));
++}
++
++int __linux_signalfd(int fd, const void *mask, int flags)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_SIGNALFD, fd, (uintptr_t)mask, flags, 0, 0));
++}
++
++int __linux_timerfd_create(int clock, int flags)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_TIMERFD_CREATE, clock, flags, 0, 0, 0));
++}
++
++int __linux_timerfd_settime(int fd, int flags, const void *value, void *previous)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_TIMERFD_SETTIME, fd, flags,
++                                    (uintptr_t)value, (uintptr_t)previous, 0));
++}
++
++long __close_for_kqueue(int fd)
++{
++    return kqueue_call(ARM64_KQ_CLOSE, fd, 0, 0, 0, 0);
++}
++
++int _dup_4libkqueue(int fd)
++{
++    return kqueue_call(ARM64_KQ_DUP, fd, 0, 0, 0, 0);
++}
++
++int _dserver_rpc_kqchan_mach_port_open_4libkqueue(uint32_t port, void *buffer, uint64_t size,
++                                               uint64_t flags, int *socket)
++{
++    return kqueue_call(ARM64_KQ_MACH_PORT_OPEN, port, (uintptr_t)buffer, size, flags, (uintptr_t)socket);
++}
++
++int _dserver_rpc_kqchan_proc_open_4libkqueue(int32_t pid, uint32_t flags, int *socket)
++{
++    return kqueue_call(ARM64_KQ_PROC_OPEN, pid, flags, (uintptr_t)socket, 0, 0);
++}
++
++void __simple_kprintf(const char *format, ...)
++{
++    va_list args;
++    va_start(args, format);
++    vfprintf(stderr, format, args);
++    va_end(args);
++}
+diff --git a/osfmk/mach/arm/_structs.h b/osfmk/mach/arm/_structs.h
+index d3d084ea31597f74c50faad5468351e1ef96c0f1..a35bd0e828361aa720404bb1fdc60a6b27ce4821 100644
+--- a/osfmk/mach/arm/_structs.h
++++ b/osfmk/mach/arm/_structs.h
+@@ -497,15 +497,15 @@ _STRUCT_ARM_NEON_STATE
+ _STRUCT_ARM_NEON_STATE64
+ {
+ 	__uint128_t q[32];
+-	uint32_t    fpsr;
+-	uint32_t    fpcr;
++	__uint32_t  fpsr;
++	__uint32_t  fpcr;
+ };
+ 
+ _STRUCT_ARM_NEON_STATE
+ {
+ 	__uint128_t q[16];
+-	uint32_t    fpsr;
+-	uint32_t    fpcr;
++	__uint32_t  fpsr;
++	__uint32_t  fpcr;
+ };
+ #elif defined(__arm__)
+ /*
+diff --git a/osfmk/mach/arm/syscall_sw.h b/osfmk/mach/arm/syscall_sw.h
+index af11c26688410594deb5615c53627fdd24145cae..e09bdb2f0e07a0316f98897f7e8c9fabf05c03c9 100644
+--- a/osfmk/mach/arm/syscall_sw.h
++++ b/osfmk/mach/arm/syscall_sw.h
+@@ -105,7 +105,7 @@
+ 
+ #elif defined(__arm64__)
+ 
+-#include <mach/machine/vm_param.h>
++#include <mach/arm/vm_param.h>
+ 
+ #define kernel_trap(trap_name, trap_number, num_args) \
+ .globl _##trap_name                                           %% \
 diff --git a/osfmk/mach/machine/_structs.h b/osfmk/mach/machine/_structs.h
-index 858368fc5dbd2c55cbfad932fac68ad49f67c131..47e97cf3366e41a18d0d0105ad294a025d8ea58a 100644
+index 858368fc5dbd2c55cbfad932fac68ad49f67c131..27e5f00c4ac658ab0858f49d0dc5c580161629a5 100644
 --- a/osfmk/mach/machine/_structs.h
 +++ b/osfmk/mach/machine/_structs.h
-@@ -26,15 +26,7 @@
+@@ -26,15 +26,11 @@
   * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
   */
  
@@ -673,13 +1076,16 @@ index 858368fc5dbd2c55cbfad932fac68ad49f67c131..47e97cf3366e41a18d0d0105ad294a02
 -#define _MACH_MACHINE__STRUCTS_H_
 -
 -#if defined (__i386__) || defined(__x86_64__)
+-#include "mach/i386/_structs.h"
+-#elif defined (__arm__) || defined (__arm64__)
 +#ifndef _MACH_MACHINE__STRUCTS_
 +#define _MACH_MACHINE__STRUCTS_
- #include "mach/i386/_structs.h"
--#elif defined (__arm__) || defined (__arm64__)
--#include "mach/arm/_structs.h"
--#else
++#if defined(__arm__) || defined(__arm64__)
+ #include "mach/arm/_structs.h"
+ #else
 -#error architecture not supported
++#include "mach/i386/_structs.h"
++#endif
  #endif
 -
 -#endif /* _MACH_MACHINE__STRUCTS_H_ */
@@ -1325,10 +1731,10 @@ index e29ea4085bc0a6c292aff9af5215f3535e22502d..2e5af8be12f00bae5c56e5d970ed976c
 -
 -#endif /* _BSD_MACHINE_SDT_ISA_H_ */
 diff --git a/osfmk/mach/machine/syscall_sw.h b/osfmk/mach/machine/syscall_sw.h
-index bc364108af2bd2711d4c898f91d234a51ebc1e65..503bb06c4f6b1d2d5e9439983696a35035695a73 100644
+index bc364108af2bd2711d4c898f91d234a51ebc1e65..f36f3d48322a8016f011c170d6ce2de7862664c4 100644
 --- a/osfmk/mach/machine/syscall_sw.h
 +++ b/osfmk/mach/machine/syscall_sw.h
-@@ -26,19 +26,7 @@
+@@ -26,19 +26,11 @@
   * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
   */
  
@@ -1338,13 +1744,16 @@ index bc364108af2bd2711d4c898f91d234a51ebc1e65..503bb06c4f6b1d2d5e9439983696a350
 -#define _MACH_MACHINE_SYSCALL_SW_H_
 -
 -#if defined (__i386__) || defined(__x86_64__)
+-#include "mach/i386/syscall_sw.h"
+-#elif defined (__arm__) || defined (__arm64__)
 +#ifndef _MACH_MACHINE_SYSCALL_SW_
 +#define _MACH_MACHINE_SYSCALL_SW_
- #include "mach/i386/syscall_sw.h"
--#elif defined (__arm__) || defined (__arm64__)
--#include "mach/arm/syscall_sw.h"
--#else
++#if defined(__arm__) || defined(__arm64__)
+ #include "mach/arm/syscall_sw.h"
+ #else
 -#error architecture not supported
++#include "mach/i386/syscall_sw.h"
++#endif
  #endif
 -
 -#endif	/* _MACH_MACHINE_SYSCALL_SW_H_ */
@@ -1373,10 +1782,10 @@ index 06f38104ccb028a1b9c7d459e315f15a7008177d..72f5600692eaba883c3a60ef03f5d2cf
 -
 -#endif /* _MACH_MACHINE_THREAD_STATE_H_ */
 diff --git a/osfmk/mach/machine/thread_status.h b/osfmk/mach/machine/thread_status.h
-index 3e319e8cef322440d400edb2b5e539ba8ebba73a..1a567c8d13eb97cc6f1f545ae8b393fb0d4d9fae 100644
+index 3e319e8cef322440d400edb2b5e539ba8ebba73a..29d3c9d8a9f2c0b97d6734697cf81273ad5a2e34 100644
 --- a/osfmk/mach/machine/thread_status.h
 +++ b/osfmk/mach/machine/thread_status.h
-@@ -26,15 +26,7 @@
+@@ -26,15 +26,11 @@
   * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
   */
  
@@ -1384,13 +1793,16 @@ index 3e319e8cef322440d400edb2b5e539ba8ebba73a..1a567c8d13eb97cc6f1f545ae8b393fb
 -#define _MACH_MACHINE_THREAD_STATUS_H_
 -
 -#if defined (__i386__) || defined(__x86_64__)
+-#include "mach/i386/thread_status.h"
+-#elif defined (__arm__) || defined (__arm64__)
 +#ifndef _MACH_MACHINE_THREAD_STATUS_
 +#define _MACH_MACHINE_THREAD_STATUS_
- #include "mach/i386/thread_status.h"
--#elif defined (__arm__) || defined (__arm64__)
--#include "mach/arm/thread_status.h"
--#else
++#if defined(__arm__) || defined(__arm64__)
+ #include "mach/arm/thread_status.h"
+ #else
 -#error architecture not supported
++#include "mach/i386/thread_status.h"
++#endif
  #endif
 -
 -#endif /* _MACH_MACHINE_THREAD_STATUS_H_ */
@@ -1439,10 +1851,10 @@ index 7f1605a277fb74bb269d846ec73d7e1d58bb8a63..50e43b22d8cde38811c764bc918b8934
 -
 -#endif /* _MACH_MACHINE_VM_TYPES_H_ */
 diff --git a/osfmk/machine/cpu_capabilities.h b/osfmk/machine/cpu_capabilities.h
-index 1fca46d61d5a70ee632bb6f423a224842e952f9a..8675f8478262df651196c80852c5a5ab25208401 100644
+index 1fca46d61d5a70ee632bb6f423a224842e952f9a..026ca4e1ce9fc9dd3d5a8de9a4e886b23cf004bc 100644
 --- a/osfmk/machine/cpu_capabilities.h
 +++ b/osfmk/machine/cpu_capabilities.h
-@@ -25,29 +25,8 @@
+@@ -25,29 +25,12 @@
   *
   * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
   */
@@ -1453,14 +1865,17 @@ index 1fca46d61d5a70ee632bb6f423a224842e952f9a..8675f8478262df651196c80852c5a5ab
 -
 -#ifdef KERNEL_PRIVATE
 -#if defined (__i386__) || defined (__x86_64__)
-+#ifndef _BSD_MACHINE_CPU_CAPABILITIES_
-+#define _BSD_MACHINE_CPU_CAPABILITIES_
- #include "i386/cpu_capabilities.h"
+-#include "i386/cpu_capabilities.h"
 -#elif defined (__arm__) || defined (__arm64__)
 -#include "arm/cpu_capabilities.h"
--#else
++#ifndef _BSD_MACHINE_CPU_CAPABILITIES_
++#define _BSD_MACHINE_CPU_CAPABILITIES_
++#if defined(__arm64__) || defined(__arm__)
++#include <arm/cpu_capabilities.h>
+ #else
 -#error architecture not supported
--#endif
++#include "i386/cpu_capabilities.h"
+ #endif
 -
 -#else /* !KERNEL_PRIVATE -- System Framework header */
 -#if defined (__i386__) || defined(__x86_64__)

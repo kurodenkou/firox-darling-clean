@@ -1,0 +1,31 @@
+Firox changes to src/external/libpthread
+Upstream: https://github.com/darlinghq/darling-libpthread.git @ f07f265bfbcf071c1adfc808de971e053ea5edc5
+Apply inside src/external/libpthread (tools/firox-patches apply does it for every patch).
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index b6ff64b52af415dce790b6c35a5af0ec4edd95a4..59a8bd6e9b51460e176bddae218e13477e5aaeca 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -52,6 +52,13 @@ SET_SOURCE_FILES_PROPERTIES(pthread_rwlock.c PROPERTIES COMPILE_FLAGS "${CMAKE_C
+ 
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_pthread.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_pthread_arm64_firstpass ${pthread_sources})
++	target_link_options(system_pthread_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		-Wl,-alias,____chkstk_darwin,___chkstk_darwin)
++endif ()
++
+ add_circular(system_pthread FAT
+ 	SOURCES
+ 		${pthread_sources}
+@@ -70,3 +77,8 @@ SET_TARGET_PROPERTIES(pthread_static PROPERTIES COMPILE_FLAGS "-DVARIANT_DYLD=1
+ make_fat(pthread_static)
+ add_dependencies(pthread_static ranlib ${APPLE_TARGET_TRIPLET_PRIMARY}-ar)
+ 
++
++if (BUILD_TARGET_ARM64)
++	add_darling_static_library(pthread_static_arm64 ARM64_ONLY SOURCES ${pthread_common_sources})
++	target_compile_options(pthread_static_arm64 PRIVATE -DVARIANT_DYLD=1 -DVARIANT_STATIC=1)
++endif ()

@@ -11,14 +11,18 @@
  3. Mach IPC via darlingserver RPC over a Unix domain socket
  4. Memory management (vm_map et al) via host mmap
 
- Darwin arm64 syscall convention:
-   SVC #0x80  = mach trap (mach trap number in x0, args in x1..x7)
-   SVC #0x81  = Unix syscall (syscall number in x16, args in x0..x7)
-   Return value in x0, error flag in x1 (carry on x86, but in Darwin x1=0 ok, x1!=0 error)
+ Darwin arm64 uses SVC #0x80 with the signed call number in x16
+ and arguments starting in x0. BSD calls return error status in carry.
 */
 
 #include "arm64-jit.h"
+#include "arm64-kqueue.h"
+#include "arm64-libm.h"
+#include <darlingserver/rpc.h>
+#include <darlingserver/rpc-supplement.h>
 
+#include <cfenv>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -28,18 +32,31 @@
 #include <map>
 #include <mutex>
 #include <memory>
+#include <bitset>
+#include <future>
+#include <thread>
 #include <limits>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include <dynarmic/interface/A64/a64.h>
 #include <dynarmic/interface/A64/config.h>
+#include <dynarmic/interface/exclusive_monitor.h>
 
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/inotify.h>
+#include <sys/signalfd.h>
+#include <sys/timerfd.h>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <poll.h>
@@ -53,28 +70,49 @@
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <sys/resource.h>
+#include <asm/unistd.h>
+#include <linux/futex.h>
+#ifdef MLDR_ARM64_X11
+#include <dlfcn.h>
+#include <EGL/egl.h>
+#include <GL/glx.h>
+#include <fontconfig/fontconfig.h>
+#include <tiffio.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_TRUETYPE_TABLES_H
+#include <X11/Xlibint.h>
+#include <X11/XKBlib.h>
+#include <X11/Xcursor/Xcursor.h>
+#include <X11/extensions/Xrandr.h>
+#undef min
+#undef max
+#endif
 
 // ----- Mach trap numbers (Apple ARM64) -----
+#define MACH_TRAP_PORT_DEALLOCATE       -18
+#define MACH_TRAP_PORT_MOD_REFS         -19
+#define MACH_TRAP_PORT_INSERT_RIGHT     -21
+#define MACH_TRAP_PORT_ALLOCATE         -16
+#define MACH_TRAP_MSG_OVERWRITE         -32
 #define MACH_TRAP_MSG                   -31  // mach_msg
-#define MACH_TRAP_REPLY_PORT            -29  // mach_reply_port
-#define MACH_TRAP_THREAD_SELF           -30  // mach_thread_self
+#define MACH_TRAP_REPLY_PORT            -26  // mach_reply_port
+#define MACH_TRAP_THREAD_SELF           -27  // mach_thread_self
 #define MACH_TRAP_TASK_SELF             -28  // mach_task_self
-#define MACH_TRAP_HOST_SELF             -17  // mach_host_self
-#define MACH_TRAP_VM_ALLOCATE            -15  // vm_allocate
-#define MACH_TRAP_VM_DEALLOCATE          -14  // vm_deallocate
-#define MACH_TRAP_VM_PROTECT             -13  // vm_protect
-#define MACH_TRAP_VM_MAP                 -6   // vm_map
-#define MACH_TRAP_MACH_TIME              -23  // mach_absolute_time
-#define MACH_TRAP_SWITCH                 -26  // thread_switch
-#define MACH_TRAP_SEMAPHORE_SIGNAL       -37  // semaphore_signal
-#define MACH_TRAP_SEMAPHORE_WAIT         -38  // semaphore_wait
-#define MACH_TRAP_SEMAPHORE_SIGNAL_ALL   -39  // semaphore_signal_all
-#define MACH_TRAP_SEMAPHORE_WAIT_SIGNAL  -40  // semaphore_wait_signal
-#define MACH_TRAP_TASK_GET_SPECIAL_PORT   -4  // task_get_special_port
-#define MACH_TRAP_TASK_SET_SPECIAL_PORT  -44  // task_set_special_port
-#define MACH_TRAP_PID_FOR_TASK           -47  // pid_for_task
-#define MACH_TRAP_TASK_NAME_FOR_PID      -48  // task_name_for_pid
-#define MACH_TRAP_BOOTSTRAP_REGISTER    -130  // bootstrap_register (example negative)
+#define MACH_TRAP_HOST_SELF             -29  // mach_host_self
+#define MACH_TRAP_VM_ALLOCATE            -10  // vm_allocate
+#define MACH_TRAP_VM_DEALLOCATE          -12  // vm_deallocate
+#define MACH_TRAP_VM_PROTECT             -14  // vm_protect
+#define MACH_TRAP_VM_MAP                 -15   // vm_map
+#define MACH_TRAP_MACH_TIME              -3  // mach_absolute_time
+#define MACH_TRAP_TIMEBASE_INFO         -89  // mach_timebase_info
+#define MACH_TRAP_SWITCH                 -61  // thread_switch
+#define MACH_TRAP_SEMAPHORE_SIGNAL       -33  // semaphore_signal
+#define MACH_TRAP_SEMAPHORE_WAIT         -36  // semaphore_wait
+#define MACH_TRAP_SEMAPHORE_SIGNAL_ALL   -34  // semaphore_signal_all
+#define MACH_TRAP_SEMAPHORE_WAIT_SIGNAL  -37  // semaphore_wait_signal
+#define MACH_TRAP_PID_FOR_TASK           -46  // pid_for_task
+#define MACH_TRAP_TASK_NAME_FOR_PID      -44  // task_name_for_pid
 #define MACH_TRAP_WAIT4                 -106
 #define MACH_TRAP_MKPEXIT               -107
 
@@ -96,7 +134,8 @@
 #define SYS_munmap       73
 #define SYS_getpid       20
 #define SYS_getppid      39
-#define SYS_gettid       130
+#define DARWIN_SYS_thread_selfid 372
+#define DARWIN_SYS_getentropy 500
 #define SYS_socket       98
 #define SYS_connect      99
 #define SYS_bind         104
@@ -107,6 +146,9 @@
 #define SYS_fcntl        92
 #define SYS_ioctl        56
 #define SYS_stat          188
+#define DARWIN_SYS_stat64 338
+#define DARWIN_SYS_fstat64 339
+#define DARWIN_SYS_lstat64 340
 #define SYS_fstat         189
 #define SYS_lstat         190
 #define SYS_getcwd        124
@@ -120,9 +162,9 @@
 #define SYS_dup           13
 #define SYS_pipe          42
 #define SYS_getegid       43
-#define SYS_geteuid       44
+#define SYS_geteuid       25
 #define SYS_getgid        47
-#define SYS_getuid        48
+#define SYS_getuid        24
 #define SYS_sigaction     46
 #define SYS_sigprocmask   48
 #define SYS_kill          37
@@ -140,7 +182,8 @@
 #define SYS_shm_unlink    167
 #define SYS_open_dprotected_np 230
 #define SYS_shared_region_check 170
-#define SYS_psynch_mutex  301
+#define SYS_psynch_mutexwait 301
+#define SYS_psynch_mutexdrop 302
 #define SYS_psynch_cvwait 305
 #define SYS_psynch_cvbroad 304
 #define SYS_psynch_rw_rdlock  321
@@ -152,17 +195,18 @@
 #define SYS_aio_return     164
 #define SYS_aio_suspend    165
 #define SYS_aio_error      163
-#define SYS_writev         292
-#define SYS_readv          291
-#define SYS_pread          187
+#define SYS_writev         121
+#define SYS_readv          120
+#define SYS_pread          153
+#define DARWIN_SYS_pread_nocancel 414
 #define SYS_pwrite         186
 #define SYS_mkcompat       188
 #define SYS_fsgetpath      342
 #define SYS_maxpermit      506  // max syscall
 #define SYS_madvise        75
 #define SYS_mincore        78
-#define SYS_getrlimit      118
-#define SYS_setrlimit      119
+#define SYS_getrlimit      194
+#define SYS_setrlimit      195
 #define SYS_issetugid      132
 
 // ----- BSD errno to Linux errno mapping -----
@@ -307,6 +351,31 @@ struct Mapping {
     uint8_t* host_ptr;
 };
 
+extern "C" int __mldr_create_rpc_socket(void);
+extern "C" void __mldr_close_rpc_socket(int);
+extern "C" thread_local int __mldr_worker_rpc_socket_fd;
+
+struct GuestAddressSpace : std::enable_shared_from_this<GuestAddressSpace> {
+    static constexpr size_t processor_count = 256;
+    Dynarmic::ExclusiveMonitor monitor{processor_count};
+    std::bitset<processor_count> workers;
+    uint64_t thread_entry = 0;
+    uint64_t dispatch_offset = 0;
+    uint32_t tsd_offset = 0;
+    uint32_t thread_port_offset = 0;
+    std::vector<Mapping> mappings;
+#ifdef MLDR_ARM64_X11
+    std::unordered_map<uint64_t, std::pair<uint64_t, size_t>> x11_displays;
+    std::unordered_map<uint64_t, uint64_t> x11_input_methods;
+    std::unordered_map<uint64_t, size_t> x11_free_buffers;
+    std::unordered_map<uint64_t, uint64_t> x11_input_contexts;
+    std::unordered_map<FcPattern*, std::vector<std::unique_ptr<std::string>>> font_pattern_strings;
+    std::unordered_map<FT_GlyphSlot, std::pair<uint64_t, size_t>> font_bitmaps;
+#endif
+    mutable std::mutex mutex;
+    std::recursive_mutex dyld_lock;
+};
+
 // ============================================================================
 // Forward declarations
 // ============================================================================
@@ -315,20 +384,31 @@ struct arm64_jit_context;
 // ============================================================================
 // Arm64JitCallbacks
 // ============================================================================
+
+class Arm64JitCallbacks;
+static thread_local Arm64JitCallbacks* active_guest_syscall;
+
 class Arm64JitCallbacks final : public Dynarmic::A64::UserCallbacks {
     using VAddr = Dynarmic::A64::VAddr;
     using Vector = Dynarmic::A64::Vector;
 public:
+    explicit Arm64JitCallbacks(GuestAddressSpace& address_space)
+        : address_space_(address_space) {}
+
     Dynarmic::A64::Jit* jit_ptr = nullptr;
     arm64_jit_context* context = nullptr;
+    std::string root_path;
+    uint64_t tpidrro_el0 = 0;
+    uint64_t tpidr_el0 = 0;
 
     void add_mapping(uint64_t guest_start, uint64_t size, uint8_t* host_ptr) {
-        std::lock_guard<std::mutex> lk(mu_);
-        mappings_.push_back({guest_start, guest_start + size, host_ptr});
+        std::lock_guard<std::mutex> lk(address_space_.mutex);
+        address_space_.mappings.push_back({guest_start, guest_start + size, host_ptr});
     }
 
     uint8_t* host_pointer(uint64_t vaddr) const {
-        for (const auto& m : mappings_) {
+        std::lock_guard<std::mutex> lock(address_space_.mutex);
+        for (const auto& m : address_space_.mappings) {
             if (vaddr >= m.guest_start && vaddr < m.guest_end)
                 return m.host_ptr + (vaddr - m.guest_start);
         }
@@ -377,33 +457,95 @@ public:
         return __sync_bool_compare_and_swap(p, expected, value);
     }
     bool MemoryWriteExclusive128(VAddr vaddr, Vector value, Vector expected) override {
-        auto* p = (uint64_t*)checked_ptr(vaddr);
-        MemoryWrite128(vaddr, value);
-        return true;
+#if defined(__x86_64__)
+        auto* address = guest_buffer(vaddr, sizeof(Vector));
+        if (!address || (vaddr & (sizeof(Vector) - 1)))
+            return false;
+        const auto previous = (static_cast<__uint128_t>(expected[1]) << 64) | expected[0];
+        const auto desired = (static_cast<__uint128_t>(value[1]) << 64) | value[0];
+        return compare_exchange_pair(address, previous, desired) == previous;
+#else
+        return false;
+#endif
     }
 
     bool IsReadOnlyMemory(VAddr) override { return false; }
     void InterpreterFallback(VAddr pc, size_t num_instructions) override {
-        fprintf(stderr, "arm64 JIT: interpreter fallback at PC 0x%lx, %zu insns\n",
-                (unsigned long)pc, num_instructions);
-        // Continue - don't abort, let Dynarmic handle it
+        const auto instruction = MemoryReadCode(pc);
+        // Dynarmic delegates ARMv8.1 LSE compare-and-swap to the runtime.
+        if (num_instructions == 1 && instruction &&
+            (emulate_lse_atomic(*instruction) || emulate_casp(*instruction) ||
+             emulate_rcpc_access(*instruction))) {
+            jit_ptr->SetPC(pc + sizeof(uint32_t));
+            return;
+        }
+        // Guest pointers are unsigned. XPACI and XPACD leave them unchanged.
+        if (num_instructions == 1 && instruction &&
+            (*instruction & 0xffffffc0U) == 0xdac143c0U) {
+            jit_ptr->SetPC(pc + sizeof(uint32_t));
+            return;
+        }
+        fprintf(stderr, "arm64 JIT: unsupported instruction at PC 0x%lx (word 0x%08x)\n",
+                static_cast<unsigned long>(pc), instruction.value_or(0));
+        dump_guest_stack();
+        _exit(1);
     }
 
-    // Darwin arm64 SVC convention:
-    //   SVC #0x80 -> mach trap (mach trap number in x0)
-    //   SVC #0x81 -> Unix syscall (syscall number in x16)
     void CallSVC(std::uint32_t svc_imm) override {
         if (!jit_ptr) {
             fprintf(stderr, "arm64 JIT: SVC #%u with no jit_ptr\n", svc_imm);
             _exit(1);
         }
 
+        struct RestoreContext {
+            Arm64JitCallbacks* previous;
+            ~RestoreContext() { active_guest_syscall = previous; }
+        } restore{active_guest_syscall};
+        active_guest_syscall = this;
+
         switch (svc_imm) {
         case 0x80:
-            handle_mach_trap();
+            if (static_cast<uint32_t>(jit_ptr->GetRegister(16)) == 0x80000000u)
+                handle_platform_syscall();
+            else if (static_cast<int32_t>(jit_ptr->GetRegister(16)) < 0)
+                handle_mach_trap();
+            else
+                handle_unix_syscall(true);
             break;
         case 0x81:
-            handle_unix_syscall();
+            handle_unix_syscall(false);
+            break;
+        case 0x82:
+            jit_ptr->SetRegister(0, handle_kqueue_call());
+            break;
+        case 0x83:
+            jit_ptr->SetRegister(0, dserver_rpc_fork_wait_for_child());
+            break;
+        case 0x84:
+            handle_libm_call();
+            break;
+#ifdef MLDR_ARM64_X11
+        case 0x85:
+            handle_x11_display_call();
+            break;
+        case 0x86:
+            handle_egl_call();
+            break;
+        case 0x88:
+            handle_font_call();
+            break;
+        case 0x89:
+            jit_ptr->SetRegister(0, decode_tiff());
+            break;
+        case 0x8a:
+            handle_gl_call();
+            break;
+#endif
+        case 0x87:
+            if (jit_ptr->GetRegister(0))
+                address_space_.dyld_lock.lock();
+            else
+                address_space_.dyld_lock.unlock();
             break;
         default:
             fprintf(stderr, "arm64 JIT: unknown SVC immediate #%u\n", svc_imm);
@@ -415,7 +557,9 @@ public:
     void ExceptionRaised(VAddr pc, Dynarmic::A64::Exception exception) override {
         fprintf(stderr, "arm64 JIT: exception %d at PC 0x%lx\n",
                 static_cast<int>(exception), (unsigned long)pc);
+        dump_guest_stack();
         halt_reason_ = Dynarmic::HaltReason::UserDefined2;
+        jit_ptr->HaltExecution(halt_reason_);
     }
 
     void AddTicks(std::uint64_t ticks) override {
@@ -434,7 +578,1750 @@ public:
     Dynarmic::HaltReason halt_reason() const { return halt_reason_; }
     void clear_halt() { halt_reason_ = static_cast<Dynarmic::HaltReason>(0); }
 
+    int s2c_reply(const dserver_s2c_call_t& call, size_t size, int fd,
+                  dserver_s2c_replyhdr_t header, void* reply) {
+        switch (header.s2c_number) {
+        case dserver_s2c_msgnum_mmap: {
+            if (size < sizeof(call.mmap))
+                return -EBADMSG;
+            const auto& request = call.mmap;
+            auto& response = *static_cast<dserver_s2c_reply_mmap_t*>(reply);
+            response = {header, static_cast<uint64_t>(-1), EINVAL};
+            if (!request.length || page_round(request.length) < request.length)
+                return sizeof(response);
+            if ((request.fd == 0 && fd < 0) || (request.fd != 0 && request.fd != -1))
+                return sizeof(response);
+            int flags = request.flags;
+            const bool replacing = (flags & MAP_FIXED) &&
+                is_identity_mapping(request.address, page_round(request.length));
+            if ((flags & MAP_FIXED) && !replacing)
+                flags = (flags & ~MAP_FIXED) | MAP_FIXED_NOREPLACE;
+            void* result = mmap(reinterpret_cast<void*>(request.address), request.length,
+                                request.protection, flags, request.fd == 0 ? fd : -1, request.offset);
+            if (result == MAP_FAILED) {
+                response.errno_result = errno;
+            } else {
+                const auto address = reinterpret_cast<uintptr_t>(result);
+                if (replacing)
+                    remove_mapping(address, page_round(request.length));
+                add_mapping(address, page_round(request.length), static_cast<uint8_t*>(result));
+                response = {header, address, 0};
+            }
+            return sizeof(response);
+        }
+        case dserver_s2c_msgnum_munmap: {
+            if (size < sizeof(call.munmap))
+                return -EBADMSG;
+            const auto& request = call.munmap;
+            const auto length = page_round(request.length);
+            auto& response = *static_cast<dserver_s2c_reply_munmap_t*>(reply);
+            response = {header, -1, EINVAL};
+            if (length >= request.length && is_identity_mapping(request.address, length)) {
+                const int result = munmap(reinterpret_cast<void*>(request.address), length);
+                if (result == 0)
+                    remove_mapping(request.address, length);
+                response = {header, result, result < 0 ? errno : 0};
+            }
+            return sizeof(response);
+        }
+        case dserver_s2c_msgnum_mprotect: {
+            if (size < sizeof(call.mprotect))
+                return -EBADMSG;
+            const auto& request = call.mprotect;
+            auto& response = *static_cast<dserver_s2c_reply_mprotect_t*>(reply);
+            response = {header, -1, EINVAL};
+            if (is_identity_mapping(request.address, request.length)) {
+                const int result = mprotect(reinterpret_cast<void*>(request.address), request.length, request.protection);
+                response = {header, result, result < 0 ? errno : 0};
+            }
+            return sizeof(response);
+        }
+        case dserver_s2c_msgnum_msync: {
+            if (size < sizeof(call.msync))
+                return -EBADMSG;
+            const auto& request = call.msync;
+            auto& response = *static_cast<dserver_s2c_reply_msync_t*>(reply);
+            response = {header, -1, EINVAL};
+            if (is_identity_mapping(request.address, request.size)) {
+                const int result = msync(reinterpret_cast<void*>(request.address), request.size, request.sync_flags);
+                response = {header, result, result < 0 ? errno : 0};
+            }
+            return sizeof(response);
+        }
+        default:
+            return -ENOSYS;
+        }
+    }
+
 private:
+#ifdef MLDR_ARM64_X11
+    template<class T>
+    void map_x11_result(T* pointer, size_t count = 1) {
+        if (pointer && count)
+            add_mapping(reinterpret_cast<uintptr_t>(pointer), count * sizeof(T),
+                        reinterpret_cast<uint8_t*>(pointer));
+    }
+
+    template<class T>
+    void unmap_x11_result(T* pointer, size_t count = 1) {
+        if (pointer && count)
+            remove_mapping(reinterpret_cast<uintptr_t>(pointer), count * sizeof(T));
+    }
+
+    void handle_x11_display_call() {
+        static void* library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        static void* randr = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+        const auto reg = [&](unsigned index) { return jit_ptr->GetRegister(index); };
+        const uint64_t argument = reg(0);
+        Display* display = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(address_space_.mutex);
+            if (address_space_.x11_displays.count(argument))
+                display = reinterpret_cast<Display*>(argument);
+        }
+        switch (jit_ptr->GetRegister(16)) {
+        case 0: {
+            static auto open_display = library
+                ? reinterpret_cast<decltype(&XOpenDisplay)>(dlsym(library, "XOpenDisplay")) : nullptr;
+            auto* name = reinterpret_cast<const char*>(host_pointer(argument));
+            Display* display = open_display && (!argument || name) ? open_display(name) : nullptr;
+            if (display) {
+                add_mapping(reinterpret_cast<uintptr_t>(display), sizeof(*display),
+                            reinterpret_cast<uint8_t*>(display));
+                const auto screens = reinterpret_cast<uintptr_t>(display->screens);
+                const auto screen_bytes = sizeof(Screen) * display->nscreens;
+                add_mapping(screens, screen_bytes, reinterpret_cast<uint8_t*>(screens));
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                address_space_.x11_displays.emplace(reinterpret_cast<uintptr_t>(display),
+                                                    std::make_pair(screens, screen_bytes));
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(display));
+            break;
+        }
+        case 1: {
+            static auto close_display = library
+                ? reinterpret_cast<decltype(&XCloseDisplay)>(dlsym(library, "XCloseDisplay")) : nullptr;
+            std::pair<uint64_t, size_t> screens;
+            {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                auto entry = address_space_.x11_displays.find(argument);
+                if (entry == address_space_.x11_displays.end() || !close_display) {
+                    jit_ptr->SetRegister(0, 0);
+                    break;
+                }
+                screens = entry->second;
+                address_space_.x11_displays.erase(entry);
+            }
+            remove_mapping(screens.first, screens.second);
+            remove_mapping(argument, sizeof(Display));
+            jit_ptr->SetRegister(0, close_display(reinterpret_cast<Display*>(argument)));
+            break;
+        }
+        case 2: {
+            static auto set_error_handler = library
+                ? reinterpret_cast<decltype(&XSetErrorHandler)>(dlsym(library, "XSetErrorHandler")) : nullptr;
+            if (set_error_handler) {
+                set_error_handler([](Display*, XErrorEvent* event) {
+                    fprintf(stderr, "X11 error %u for request %u:%u\n",
+                            event->error_code, event->request_code, event->minor_code);
+                    return 0;
+                });
+            }
+            break;
+        }
+        case 3: {
+            static auto set_repeat = library ? reinterpret_cast<decltype(&XkbSetDetectableAutoRepeat)>(
+                dlsym(library, "XkbSetDetectableAutoRepeat")) : nullptr;
+            const auto output = jit_ptr->GetRegister(2);
+            auto* supported = reinterpret_cast<Bool*>(guest_buffer(output, sizeof(Bool)));
+            Bool result = False;
+            if (set_repeat && (!output || supported)) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_displays.count(argument)) {
+                    result = set_repeat(reinterpret_cast<Display*>(argument),
+                                        static_cast<Bool>(jit_ptr->GetRegister(1)), supported);
+                }
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 4: {
+            static auto version = library ? reinterpret_cast<decltype(&XkbLibraryVersion)>(
+                dlsym(library, "XkbLibraryVersion")) : nullptr;
+            auto* major = reinterpret_cast<int*>(guest_buffer(argument, sizeof(int)));
+            auto* minor = reinterpret_cast<int*>(guest_buffer(jit_ptr->GetRegister(1), sizeof(int)));
+            jit_ptr->SetRegister(0, version && major && minor && version(major, minor));
+            break;
+        }
+        case 5: {
+            static auto query = library ? reinterpret_cast<decltype(&XkbQueryExtension)>(
+                dlsym(library, "XkbQueryExtension")) : nullptr;
+            int* outputs[5] = {};
+            bool valid = query != nullptr;
+            for (unsigned index = 0; index < 5; ++index) {
+                const auto address = jit_ptr->GetRegister(index + 1);
+                outputs[index] = reinterpret_cast<int*>(guest_buffer(address, sizeof(int)));
+                valid &= !address || outputs[index];
+            }
+            Bool result = False;
+            if (valid) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_displays.count(argument)) {
+                    result = query(reinterpret_cast<Display*>(argument),
+                                   outputs[0], outputs[1], outputs[2], outputs[3], outputs[4]);
+                }
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 6: {
+            static auto set_locale = library ? reinterpret_cast<decltype(&XSetLocaleModifiers)>(
+                dlsym(library, "XSetLocaleModifiers")) : nullptr;
+            const auto* name = reinterpret_cast<const char*>(host_pointer(argument));
+            if (set_locale && name)
+                set_locale(name);
+            break;
+        }
+        case 7: {
+            static auto open_im = library ? reinterpret_cast<decltype(&XOpenIM)>(
+                dlsym(library, "XOpenIM")) : nullptr;
+            XIM input = nullptr;
+            if (open_im && !(jit_ptr->GetRegister(1) | jit_ptr->GetRegister(2) | jit_ptr->GetRegister(3))) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_displays.count(argument)) {
+                    input = open_im(reinterpret_cast<Display*>(argument), nullptr, nullptr, nullptr);
+                    if (input)
+                        address_space_.x11_input_methods.emplace(reinterpret_cast<uintptr_t>(input), argument);
+                }
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(input));
+            break;
+        }
+        case 8: {
+            static auto close_im = library ? reinterpret_cast<decltype(&XCloseIM)>(
+                dlsym(library, "XCloseIM")) : nullptr;
+            Status result = 0;
+            if (close_im) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_input_methods.erase(argument))
+                    result = close_im(reinterpret_cast<XIM>(argument));
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 9: {
+            static auto query = randr ? reinterpret_cast<decltype(&XRRQueryExtension)>(
+                dlsym(randr, "XRRQueryExtension")) : nullptr;
+            auto* event = reinterpret_cast<int*>(guest_buffer(jit_ptr->GetRegister(1), sizeof(int)));
+            auto* error = reinterpret_cast<int*>(guest_buffer(jit_ptr->GetRegister(2), sizeof(int)));
+            Bool result = False;
+            if (query && event && error) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_displays.count(argument))
+                    result = query(reinterpret_cast<Display*>(argument), event, error);
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 10: {
+            static auto select_input = randr ? reinterpret_cast<decltype(&XRRSelectInput)>(
+                dlsym(randr, "XRRSelectInput")) : nullptr;
+            if (select_input) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_displays.count(argument)) {
+                    select_input(reinterpret_cast<Display*>(argument), jit_ptr->GetRegister(1),
+                                 static_cast<int>(jit_ptr->GetRegister(2)));
+                }
+            }
+            break;
+        }
+        case 11: {
+            static auto get = randr ? reinterpret_cast<decltype(&XRRGetScreenResources)>(
+                dlsym(randr, "XRRGetScreenResources")) : nullptr;
+            auto* value = get && display ? get(display, reg(1)) : nullptr;
+            if (value) {
+                map_x11_result(value);
+                map_x11_result(value->outputs, value->noutput);
+                map_x11_result(value->crtcs, value->ncrtc);
+                map_x11_result(value->modes, value->nmode);
+                for (int index = 0; index < value->nmode; ++index)
+                    map_x11_result(value->modes[index].name, value->modes[index].nameLength + 1);
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(value));
+            break;
+        }
+        case 12: {
+            static auto release = randr ? reinterpret_cast<decltype(&XRRFreeScreenResources)>(
+                dlsym(randr, "XRRFreeScreenResources")) : nullptr;
+            auto* value = reinterpret_cast<XRRScreenResources*>(host_pointer(argument));
+            if (release && value) {
+                for (int index = 0; index < value->nmode; ++index)
+                    unmap_x11_result(value->modes[index].name, value->modes[index].nameLength + 1);
+                unmap_x11_result(value->outputs, value->noutput);
+                unmap_x11_result(value->crtcs, value->ncrtc);
+                unmap_x11_result(value->modes, value->nmode);
+                unmap_x11_result(value);
+                release(value);
+            }
+            break;
+        }
+        case 13: {
+            static auto get = randr ? reinterpret_cast<decltype(&XRRGetOutputInfo)>(
+                dlsym(randr, "XRRGetOutputInfo")) : nullptr;
+            auto* resources = reinterpret_cast<XRRScreenResources*>(host_pointer(reg(1)));
+            auto* value = get && display && resources ? get(display, resources, reg(2)) : nullptr;
+            if (value) {
+                map_x11_result(value);
+                map_x11_result(value->name, value->nameLen + 1);
+                map_x11_result(value->modes, value->nmode);
+                map_x11_result(value->crtcs, value->ncrtc);
+                map_x11_result(value->clones, value->nclone);
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(value));
+            break;
+        }
+        case 14: {
+            static auto release = randr ? reinterpret_cast<decltype(&XRRFreeOutputInfo)>(
+                dlsym(randr, "XRRFreeOutputInfo")) : nullptr;
+            auto* value = reinterpret_cast<XRROutputInfo*>(host_pointer(argument));
+            if (release && value) {
+                unmap_x11_result(value->name, value->nameLen + 1);
+                unmap_x11_result(value->modes, value->nmode);
+                unmap_x11_result(value->crtcs, value->ncrtc);
+                unmap_x11_result(value->clones, value->nclone);
+                unmap_x11_result(value);
+                release(value);
+            }
+            break;
+        }
+        case 15: {
+            static auto get = randr ? reinterpret_cast<decltype(&XRRGetCrtcInfo)>(
+                dlsym(randr, "XRRGetCrtcInfo")) : nullptr;
+            auto* resources = reinterpret_cast<XRRScreenResources*>(host_pointer(reg(1)));
+            auto* value = get && display && resources ? get(display, resources, reg(2)) : nullptr;
+            if (value) {
+                map_x11_result(value);
+                map_x11_result(value->outputs, value->noutput);
+                map_x11_result(value->possible, value->npossible);
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(value));
+            break;
+        }
+        case 16: {
+            static auto release = randr ? reinterpret_cast<decltype(&XRRFreeCrtcInfo)>(
+                dlsym(randr, "XRRFreeCrtcInfo")) : nullptr;
+            auto* value = reinterpret_cast<XRRCrtcInfo*>(host_pointer(argument));
+            if (release && value) {
+                unmap_x11_result(value->outputs, value->noutput);
+                unmap_x11_result(value->possible, value->npossible);
+                unmap_x11_result(value);
+                release(value);
+            }
+            break;
+        }
+        case 17: {
+            static auto intern = library ? reinterpret_cast<decltype(&XInternAtom)>(
+                dlsym(library, "XInternAtom")) : nullptr;
+            const auto* name = reinterpret_cast<const char*>(host_pointer(reg(1)));
+            jit_ptr->SetRegister(0, intern && display && name ? intern(display, name, reg(2)) : None);
+            break;
+        }
+        case 18: {
+            static auto property = randr ? reinterpret_cast<decltype(&XRRGetOutputProperty)>(
+                dlsym(randr, "XRRGetOutputProperty")) : nullptr;
+            uint64_t stack[5];
+            const auto* arguments = guest_buffer(jit_ptr->GetSP(), sizeof(stack));
+            int status = BadValue;
+            if (property && display && arguments) {
+                std::memcpy(stack, arguments, sizeof(stack));
+                auto* type = reinterpret_cast<Atom*>(guest_buffer(stack[0], sizeof(Atom)));
+                auto* format = reinterpret_cast<int*>(guest_buffer(stack[1], sizeof(int)));
+                auto* items = reinterpret_cast<unsigned long*>(guest_buffer(stack[2], sizeof(unsigned long)));
+                auto* bytes_after = reinterpret_cast<unsigned long*>(guest_buffer(stack[3], sizeof(unsigned long)));
+                auto* output = reinterpret_cast<unsigned char**>(guest_buffer(stack[4], sizeof(unsigned char*)));
+                if (type && format && items && bytes_after && output) {
+                    status = property(display, reg(1), reg(2), reg(3), reg(4), reg(5), reg(6),
+                                      reg(7), type, format, items, bytes_after, output);
+                    if (status == Success && *output) {
+                        const size_t stride = *format == 32 ? sizeof(long) : *format == 16 ? 2 : 1;
+                        const size_t size = *items * stride + 1;
+                        map_x11_result(*output, size);
+                        std::lock_guard<std::mutex> lock(address_space_.mutex);
+                        address_space_.x11_free_buffers.emplace(reinterpret_cast<uintptr_t>(*output), size);
+                    }
+                }
+            }
+            jit_ptr->SetRegister(0, status);
+            break;
+        }
+        case 19: {
+            static auto release = library ? reinterpret_cast<decltype(&XFree)>(dlsym(library, "XFree")) : nullptr;
+            size_t bytes = 0;
+            {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                const auto entry = address_space_.x11_free_buffers.find(argument);
+                if (entry != address_space_.x11_free_buffers.end()) {
+                    bytes = entry->second;
+                    address_space_.x11_free_buffers.erase(entry);
+                }
+            }
+            if (bytes && release) {
+                remove_mapping(argument, bytes);
+                jit_ptr->SetRegister(0, release(reinterpret_cast<void*>(argument)));
+            } else {
+                jit_ptr->SetRegister(0, 0);
+            }
+            break;
+        }
+#define X11_SYMBOL(symbol) \
+        static const auto function = library ? reinterpret_cast<decltype(&symbol)>(dlsym(library, #symbol)) : nullptr
+        case 20: {
+            static void* gl = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
+            static const auto choose = gl ? reinterpret_cast<decltype(&glXChooseVisual)>(
+                dlsym(gl, "glXChooseVisual")) : nullptr;
+            std::vector<int> attributes;
+            for (unsigned index = 0; index < 128; ++index) {
+                const auto* entry = guest_buffer(reg(2) + index * sizeof(int), sizeof(int));
+                if (!entry)
+                    break;
+                int value;
+                std::memcpy(&value, entry, sizeof(value));
+                attributes.push_back(value);
+                if (value == None)
+                    break;
+            }
+            auto* visual = choose && display && !attributes.empty() && attributes.back() == None
+                ? choose(display, reg(1), attributes.data()) : nullptr;
+            if (visual) {
+                map_x11_result(visual);
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                address_space_.x11_free_buffers.emplace(reinterpret_cast<uintptr_t>(visual), sizeof(*visual));
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(visual));
+            break;
+        }
+        case 21: {
+            X11_SYMBOL(XCreateColormap);
+            auto* visual = reinterpret_cast<Visual*>(reg(2));
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), visual, reg(3)) : None);
+            break;
+        }
+        case 22: {
+            X11_SYMBOL(XCreateWindow);
+            uint64_t stack[4];
+            const auto* args = guest_buffer(jit_ptr->GetSP(), sizeof(stack));
+            Window result = None;
+            if (function && display && args) {
+                std::memcpy(stack, args, sizeof(stack));
+                auto* attrs = reinterpret_cast<XSetWindowAttributes*>(guest_buffer(stack[3], sizeof(XSetWindowAttributes)));
+                if (attrs || !stack[2]) {
+                    result = function(display, reg(1), reg(2), reg(3), reg(4), reg(5), reg(6), reg(7),
+                                      stack[0], reinterpret_cast<Visual*>(stack[1]), stack[2], attrs);
+                }
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 23: {
+            X11_SYMBOL(XSelectInput);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2)) : 0);
+            break;
+        }
+        case 24: {
+            X11_SYMBOL(XSetWMProtocols);
+            const auto count = static_cast<int32_t>(reg(3));
+            auto* atoms = count > 0 ? reinterpret_cast<Atom*>(guest_buffer(reg(2), count * sizeof(Atom))) : nullptr;
+            jit_ptr->SetRegister(0, function && display && atoms ? function(display, reg(1), atoms, count) : 0);
+            break;
+        }
+        case 25: {
+            X11_SYMBOL(XSetClassHint);
+            const auto* guest = guest_buffer(reg(2), sizeof(XClassHint));
+            int result = 0;
+            if (function && display && guest) {
+                XClassHint hint;
+                std::memcpy(&hint, guest, sizeof(hint));
+                hint.res_name = reinterpret_cast<char*>(host_pointer(reinterpret_cast<uintptr_t>(hint.res_name)));
+                hint.res_class = reinterpret_cast<char*>(host_pointer(reinterpret_cast<uintptr_t>(hint.res_class)));
+                result = function(display, reg(1), &hint);
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 26: {
+            X11_SYMBOL(XSetWindowBackgroundPixmap);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2)) : 0);
+            break;
+        }
+        case 27: {
+            X11_SYMBOL(XChangeProperty);
+            const auto format = static_cast<int32_t>(reg(4));
+            const auto count = static_cast<int32_t>(reg(7));
+            const size_t item_size = format == 32 ? sizeof(long) : format == 16 ? 2 : format == 8 ? 1 : 0;
+            const auto* data = count > 0 && item_size ? guest_buffer(reg(6), count * item_size) : nullptr;
+            jit_ptr->SetRegister(0, function && display && item_size && (data || count == 0)
+                ? function(display, reg(1), reg(2), reg(3), format, reg(5), data, count) : 0);
+            break;
+        }
+        case 28: {
+            X11_SYMBOL(XSetTransientForHint);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2)) : 0);
+            break;
+        }
+        case 29: {
+            X11_SYMBOL(XAllocSizeHints);
+            auto* hints = function ? function() : nullptr;
+            if (hints) {
+                map_x11_result(hints);
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                address_space_.x11_free_buffers.emplace(reinterpret_cast<uintptr_t>(hints), sizeof(*hints));
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(hints));
+            break;
+        }
+        case 30: {
+            X11_SYMBOL(XSetWMSizeHints);
+            auto* hints = reinterpret_cast<XSizeHints*>(guest_buffer(reg(2), sizeof(XSizeHints)));
+            if (function && display && hints)
+                function(display, reg(1), hints, reg(3));
+            break;
+        }
+        case 31: {
+            X11_SYMBOL(XMapWindow);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 32: {
+            X11_SYMBOL(XDestroyWindow);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 33: {
+            X11_SYMBOL(XFlush);
+            jit_ptr->SetRegister(0, function && display ? function(display) : 0);
+            break;
+        }
+        case 34: {
+            X11_SYMBOL(XCreateIC);
+            // The backend supplies input style, client window, and focus window.
+            uint64_t stack[7];
+            const auto* args = guest_buffer(jit_ptr->GetSP(), sizeof(stack));
+            XIC context = nullptr;
+            if (function && args) {
+                std::memcpy(stack, args, sizeof(stack));
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_input_methods.count(argument) && !stack[6]) {
+                    context = function(reinterpret_cast<XIM>(argument),
+                        XNInputStyle, stack[1], XNClientWindow, stack[3], XNFocusWindow, stack[5], nullptr);
+                    if (context)
+                        address_space_.x11_input_contexts.emplace(reinterpret_cast<uintptr_t>(context), argument);
+                }
+            }
+            jit_ptr->SetRegister(0, reinterpret_cast<uintptr_t>(context));
+            break;
+        }
+        case 35: {
+            X11_SYMBOL(XDestroyIC);
+            if (function) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_input_contexts.erase(argument))
+                    function(reinterpret_cast<XIC>(argument));
+            }
+            break;
+        }
+        case 36: {
+            static void* cursor_library = dlopen("libXcursor.so.1", RTLD_NOW | RTLD_LOCAL);
+            static const auto load = cursor_library ? reinterpret_cast<decltype(&XcursorLibraryLoadCursor)>(
+                dlsym(cursor_library, "XcursorLibraryLoadCursor")) : nullptr;
+            const auto* name = reinterpret_cast<const char*>(host_pointer(reg(1)));
+            jit_ptr->SetRegister(0, load && display && name ? load(display, name) : None);
+            break;
+        }
+        case 37: {
+            X11_SYMBOL(XCreateBitmapFromData);
+            const auto width = static_cast<uint32_t>(reg(3));
+            const auto height = static_cast<uint32_t>(reg(4));
+            const size_t bytes = ((static_cast<size_t>(width) + 7) / 8) * height;
+            const auto* data = reinterpret_cast<const char*>(guest_buffer(reg(2), bytes));
+            jit_ptr->SetRegister(0, function && display && data
+                ? function(display, reg(1), data, width, height) : None);
+            break;
+        }
+        case 38: {
+            X11_SYMBOL(XCreatePixmapCursor);
+            auto* foreground = reinterpret_cast<XColor*>(guest_buffer(reg(3), sizeof(XColor)));
+            auto* background = reinterpret_cast<XColor*>(guest_buffer(reg(4), sizeof(XColor)));
+            jit_ptr->SetRegister(0, function && display && foreground && background
+                ? function(display, reg(1), reg(2), foreground, background, reg(5), reg(6)) : None);
+            break;
+        }
+        case 39: {
+            X11_SYMBOL(XFreeCursor);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 40: {
+            X11_SYMBOL(XDefineCursor);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2)) : 0);
+            break;
+        }
+        case 41: {
+            X11_SYMBOL(XStoreName);
+            const auto* name = reinterpret_cast<const char*>(host_pointer(reg(2)));
+            jit_ptr->SetRegister(0, function && display && name ? function(display, reg(1), name) : 0);
+            break;
+        }
+        case 42: {
+            X11_SYMBOL(XMoveResizeWindow);
+            jit_ptr->SetRegister(0, function && display
+                ? function(display, reg(1), reg(2), reg(3), reg(4), reg(5)) : 0);
+            break;
+        }
+        case 43: {
+            X11_SYMBOL(XPending);
+            jit_ptr->SetRegister(0, function && display ? function(display) : 0);
+            break;
+        }
+        case 44: {
+            X11_SYMBOL(XNextEvent);
+            auto* event = reinterpret_cast<XEvent*>(guest_buffer(reg(1), sizeof(XEvent)));
+            jit_ptr->SetRegister(0, function && display && event ? function(display, event) : 0);
+            break;
+        }
+        case 45: {
+            X11_SYMBOL(XFilterEvent);
+            auto* event = reinterpret_cast<XEvent*>(guest_buffer(argument, sizeof(XEvent)));
+            jit_ptr->SetRegister(0, function && event ? function(event, reg(1)) : False);
+            break;
+        }
+        case 46: {
+            X11_SYMBOL(XSync);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 47: {
+            X11_SYMBOL(XGetWindowProperty);
+            uint64_t stack[4];
+            const auto* arguments = guest_buffer(jit_ptr->GetSP(), sizeof(stack));
+            int status = BadValue;
+            if (function && display && arguments) {
+                std::memcpy(stack, arguments, sizeof(stack));
+                auto* type = reinterpret_cast<Atom*>(guest_buffer(reg(7), sizeof(Atom)));
+                auto* format = reinterpret_cast<int*>(guest_buffer(stack[0], sizeof(int)));
+                auto* items = reinterpret_cast<unsigned long*>(guest_buffer(stack[1], sizeof(unsigned long)));
+                auto* bytes_after = reinterpret_cast<unsigned long*>(guest_buffer(stack[2], sizeof(unsigned long)));
+                auto* output = reinterpret_cast<unsigned char**>(guest_buffer(stack[3], sizeof(unsigned char*)));
+                if (type && format && items && bytes_after && output) {
+                    status = function(display, reg(1), reg(2), reg(3), reg(4), reg(5), reg(6),
+                                      type, format, items, bytes_after, output);
+                    if (status == Success && *output) {
+                        const size_t stride = *format == 32 ? sizeof(long) : *format == 16 ? 2 : 1;
+                        const size_t size = *items * stride + 1;
+                        map_x11_result(*output, size);
+                        std::lock_guard<std::mutex> lock(address_space_.mutex);
+                        address_space_.x11_free_buffers.emplace(reinterpret_cast<uintptr_t>(*output), size);
+                    }
+                }
+            }
+            jit_ptr->SetRegister(0, status);
+            break;
+        }
+        case 48: {
+            X11_SYMBOL(XRaiseWindow);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 49: {
+            X11_SYMBOL(XLowerWindow);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 50: {
+            X11_SYMBOL(XUnmapWindow);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 51: {
+            X11_SYMBOL(XIconifyWindow);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2)) : 0);
+            break;
+        }
+        case 52: {
+            X11_SYMBOL(XRestackWindows);
+            const auto count = static_cast<int32_t>(reg(2));
+            auto* windows = count > 0 ? reinterpret_cast<Window*>(guest_buffer(reg(1), count * sizeof(Window))) : nullptr;
+            jit_ptr->SetRegister(0, function && display && windows ? function(display, windows, count) : 0);
+            break;
+        }
+        case 53: {
+            X11_SYMBOL(XCreateSimpleWindow);
+            uint64_t background;
+            const auto* source = guest_buffer(jit_ptr->GetSP(), sizeof(background));
+            Window result = None;
+            if (function && display && source) {
+                std::memcpy(&background, source, sizeof(background));
+                result = function(display, reg(1), reg(2), reg(3), reg(4), reg(5), reg(6), reg(7), background);
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 54: {
+            X11_SYMBOL(XSendEvent);
+            auto* event = reinterpret_cast<XEvent*>(guest_buffer(reg(4), sizeof(XEvent)));
+            jit_ptr->SetRegister(0, function && display && event
+                ? function(display, reg(1), reg(2), reg(3), event) : 0);
+            break;
+        }
+        case 55: {
+            X11_SYMBOL(XSetInputFocus);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2), reg(3)) : 0);
+            break;
+        }
+        case 56: {
+            X11_SYMBOL(XGetInputFocus);
+            auto* focus = reinterpret_cast<Window*>(guest_buffer(reg(1), sizeof(Window)));
+            auto* revert = reinterpret_cast<int*>(guest_buffer(reg(2), sizeof(int)));
+            jit_ptr->SetRegister(0, function && display && focus && revert ? function(display, focus, revert) : 0);
+            break;
+        }
+        case 57: {
+            X11_SYMBOL(XFreeColormap);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 58: {
+            X11_SYMBOL(XFreePixmap);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1)) : 0);
+            break;
+        }
+        case 59: {
+            X11_SYMBOL(XGetGeometry);
+            uint64_t depth;
+            const auto* argument = guest_buffer(jit_ptr->GetSP(), sizeof(depth));
+            Status status = 0;
+            if (function && display && argument) {
+                std::memcpy(&depth, argument, sizeof(depth));
+                auto* root = reinterpret_cast<Window*>(guest_buffer(reg(2), sizeof(Window)));
+                auto* x = reinterpret_cast<int*>(guest_buffer(reg(3), sizeof(int)));
+                auto* y = reinterpret_cast<int*>(guest_buffer(reg(4), sizeof(int)));
+                auto* width = reinterpret_cast<unsigned*>(guest_buffer(reg(5), sizeof(unsigned)));
+                auto* height = reinterpret_cast<unsigned*>(guest_buffer(reg(6), sizeof(unsigned)));
+                auto* border = reinterpret_cast<unsigned*>(guest_buffer(reg(7), sizeof(unsigned)));
+                auto* actualDepth = reinterpret_cast<unsigned*>(guest_buffer(depth, sizeof(unsigned)));
+                if (root && x && y && width && height && border && actualDepth)
+                    status = function(display, reg(1), root, x, y, width, height, border, actualDepth);
+            }
+            jit_ptr->SetRegister(0, status);
+            break;
+        }
+        case 60: {
+            X11_SYMBOL(XQueryTree);
+            auto* root = reinterpret_cast<Window*>(guest_buffer(reg(2), sizeof(Window)));
+            auto* parent = reinterpret_cast<Window*>(guest_buffer(reg(3), sizeof(Window)));
+            auto* children = reinterpret_cast<Window**>(guest_buffer(reg(4), sizeof(Window*)));
+            auto* count = reinterpret_cast<unsigned*>(guest_buffer(reg(5), sizeof(unsigned)));
+            Status status = 0;
+            if (function && display && root && parent && children && count) {
+                status = function(display, reg(1), root, parent, children, count);
+                if (status && *children) {
+                    const size_t size = *count * sizeof(Window);
+                    map_x11_result(*children, *count);
+                    std::lock_guard<std::mutex> lock(address_space_.mutex);
+                    address_space_.x11_free_buffers.emplace(reinterpret_cast<uintptr_t>(*children), size);
+                }
+            }
+            jit_ptr->SetRegister(0, status);
+            break;
+        }
+        case 61:
+        case 62: {
+            using SetFocus = decltype(&XSetICFocus);
+            static auto focus = library ? reinterpret_cast<SetFocus>(dlsym(library, "XSetICFocus")) : nullptr;
+            static auto unfocus = library ? reinterpret_cast<SetFocus>(dlsym(library, "XUnsetICFocus")) : nullptr;
+            const auto function = reg(16) == 61 ? focus : unfocus;
+            std::lock_guard<std::mutex> lock(address_space_.mutex);
+            if (function && address_space_.x11_input_contexts.count(argument))
+                function(reinterpret_cast<XIC>(argument));
+            break;
+        }
+        case 63: {
+            X11_SYMBOL(XQueryPointer);
+            uint64_t mask_address;
+            const auto* stack = guest_buffer(jit_ptr->GetSP(), sizeof(mask_address));
+            Bool result = False;
+            if (function && display && stack) {
+                std::memcpy(&mask_address, stack, sizeof(mask_address));
+                auto* root = reinterpret_cast<Window*>(guest_buffer(reg(2), sizeof(Window)));
+                auto* child = reinterpret_cast<Window*>(guest_buffer(reg(3), sizeof(Window)));
+                auto* root_x = reinterpret_cast<int*>(guest_buffer(reg(4), sizeof(int)));
+                auto* root_y = reinterpret_cast<int*>(guest_buffer(reg(5), sizeof(int)));
+                auto* window_x = reinterpret_cast<int*>(guest_buffer(reg(6), sizeof(int)));
+                auto* window_y = reinterpret_cast<int*>(guest_buffer(reg(7), sizeof(int)));
+                auto* mask = reinterpret_cast<unsigned*>(guest_buffer(mask_address, sizeof(unsigned)));
+                if (root && child && root_x && root_y && window_x && window_y && mask)
+                    result = function(display, reg(1), root, child, root_x, root_y, window_x, window_y, mask);
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 64: {
+            X11_SYMBOL(XLookupString);
+            auto* event = reinterpret_cast<XKeyEvent*>(guest_buffer(argument, sizeof(XKeyEvent)));
+            const auto count = static_cast<int32_t>(reg(2));
+            auto* buffer = count > 0 ? reinterpret_cast<char*>(guest_buffer(reg(1), count)) : nullptr;
+            auto* symbol = reinterpret_cast<KeySym*>(guest_buffer(reg(3), sizeof(KeySym)));
+            auto* compose = reinterpret_cast<XComposeStatus*>(guest_buffer(reg(4), sizeof(XComposeStatus)));
+            jit_ptr->SetRegister(0, function && event && buffer && (!reg(3) || symbol) && (!reg(4) || compose)
+                ? function(event, buffer, count, symbol, compose) : 0);
+            break;
+        }
+        case 65: {
+            X11_SYMBOL(Xutf8LookupString);
+            auto* event = reinterpret_cast<XKeyPressedEvent*>(guest_buffer(reg(1), sizeof(XKeyPressedEvent)));
+            const auto count = static_cast<int32_t>(reg(3));
+            auto* buffer = count > 0 ? reinterpret_cast<char*>(guest_buffer(reg(2), count)) : nullptr;
+            auto* symbol = reinterpret_cast<KeySym*>(guest_buffer(reg(4), sizeof(KeySym)));
+            auto* status = reinterpret_cast<Status*>(guest_buffer(reg(5), sizeof(Status)));
+            Status actualStatus;
+            int result = 0;
+            if (function && event && buffer && (!reg(4) || symbol) && (!reg(5) || status)) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                if (address_space_.x11_input_contexts.count(argument))
+                    result = function(reinterpret_cast<XIC>(argument), event, buffer, count, symbol,
+                                      status ? status : &actualStatus);
+            }
+            jit_ptr->SetRegister(0, result);
+            break;
+        }
+        case 66: {
+            X11_SYMBOL(XkbKeycodeToKeysym);
+            jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2), reg(3)) : NoSymbol);
+            break;
+        }
+#undef X11_SYMBOL
+        default:
+            jit_ptr->SetRegister(0, 0);
+            break;
+        }
+    }
+
+    void handle_egl_call() {
+        static void* library = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+        uint64_t result = 0;
+        const auto display = reinterpret_cast<EGLDisplay>(jit_ptr->GetRegister(0));
+        switch (jit_ptr->GetRegister(16)) {
+        case 0: {
+            static auto get_display = library
+                ? reinterpret_cast<decltype(&eglGetDisplay)>(dlsym(library, "eglGetDisplay")) : nullptr;
+            if (get_display)
+                result = reinterpret_cast<uintptr_t>(get_display(
+                    reinterpret_cast<EGLNativeDisplayType>(jit_ptr->GetRegister(0))));
+            break;
+        }
+        case 1: {
+            static auto initialize = library
+                ? reinterpret_cast<decltype(&eglInitialize)>(dlsym(library, "eglInitialize")) : nullptr;
+            if (initialize) {
+                const auto major = jit_ptr->GetRegister(1);
+                const auto minor = jit_ptr->GetRegister(2);
+                auto* host_major = reinterpret_cast<EGLint*>(guest_buffer(major, sizeof(EGLint)));
+                auto* host_minor = reinterpret_cast<EGLint*>(guest_buffer(minor, sizeof(EGLint)));
+                if ((!major || host_major) && (!minor || host_minor))
+                    result = initialize(display, host_major, host_minor);
+            }
+            break;
+        }
+        case 2: {
+            static auto choose_config = library
+                ? reinterpret_cast<decltype(&eglChooseConfig)>(dlsym(library, "eglChooseConfig")) : nullptr;
+            const auto attributes = jit_ptr->GetRegister(1);
+            const auto count = static_cast<EGLint>(jit_ptr->GetRegister(3));
+            auto* configs = count > 0 ? reinterpret_cast<EGLConfig*>(
+                guest_buffer(jit_ptr->GetRegister(2), static_cast<size_t>(count) * sizeof(EGLConfig))) : nullptr;
+            auto* matched = reinterpret_cast<EGLint*>(guest_buffer(jit_ptr->GetRegister(4), sizeof(EGLint)));
+            std::vector<EGLint> list;
+            if (attributes) {
+                for (size_t offset = 0; offset < 256; ++offset) {
+                    const auto* entry = guest_buffer(attributes + offset * sizeof(EGLint), sizeof(EGLint));
+                    if (!entry)
+                        break;
+                    EGLint value;
+                    std::memcpy(&value, entry, sizeof(value));
+                    list.push_back(value);
+                    if (offset % 2 == 0 && value == EGL_NONE)
+                        break;
+                }
+            }
+            if (choose_config && matched && count >= 0 && (!count || configs) &&
+                (!attributes || (list.size() % 2 && list.back() == EGL_NONE))) {
+                result = choose_config(display, attributes ? list.data() : nullptr, configs, count, matched);
+            }
+            break;
+        }
+        case 3: {
+            static auto bind_api = library
+                ? reinterpret_cast<decltype(&eglBindAPI)>(dlsym(library, "eglBindAPI")) : nullptr;
+            if (bind_api)
+                result = bind_api(static_cast<EGLenum>(jit_ptr->GetRegister(0)));
+            break;
+        }
+        case 4: {
+            static auto create = library ? reinterpret_cast<decltype(&eglCreateWindowSurface)>(
+                dlsym(library, "eglCreateWindowSurface")) : nullptr;
+            if (create && !jit_ptr->GetRegister(3)) {
+                result = reinterpret_cast<uintptr_t>(create(display,
+                    reinterpret_cast<EGLConfig>(jit_ptr->GetRegister(1)), jit_ptr->GetRegister(2), nullptr));
+            }
+            break;
+        }
+        case 5: {
+            static auto destroy = library ? reinterpret_cast<decltype(&eglDestroySurface)>(
+                dlsym(library, "eglDestroySurface")) : nullptr;
+            if (destroy)
+                result = destroy(display, reinterpret_cast<EGLSurface>(jit_ptr->GetRegister(1)));
+            break;
+        }
+        case 6: {
+            static auto create = library ? reinterpret_cast<decltype(&eglCreateContext)>(
+                dlsym(library, "eglCreateContext")) : nullptr;
+            if (create && !jit_ptr->GetRegister(3)) {
+                result = reinterpret_cast<uintptr_t>(create(display,
+                    reinterpret_cast<EGLConfig>(jit_ptr->GetRegister(1)),
+                    reinterpret_cast<EGLContext>(jit_ptr->GetRegister(2)), nullptr));
+            }
+            break;
+        }
+        case 7: {
+            static auto destroy = library ? reinterpret_cast<decltype(&eglDestroyContext)>(
+                dlsym(library, "eglDestroyContext")) : nullptr;
+            if (destroy)
+                result = destroy(display, reinterpret_cast<EGLContext>(jit_ptr->GetRegister(1)));
+            break;
+        }
+        case 8: {
+            static auto make_current = library ? reinterpret_cast<decltype(&eglMakeCurrent)>(
+                dlsym(library, "eglMakeCurrent")) : nullptr;
+            if (make_current) {
+                result = make_current(display, reinterpret_cast<EGLSurface>(jit_ptr->GetRegister(1)),
+                    reinterpret_cast<EGLSurface>(jit_ptr->GetRegister(2)),
+                    reinterpret_cast<EGLContext>(jit_ptr->GetRegister(3)));
+            }
+            break;
+        }
+        case 9: {
+            static auto swap = library ? reinterpret_cast<decltype(&eglSwapBuffers)>(
+                dlsym(library, "eglSwapBuffers")) : nullptr;
+            if (swap)
+                result = swap(display, reinterpret_cast<EGLSurface>(jit_ptr->GetRegister(1)));
+            break;
+        }
+        case 10: {
+            static auto interval = library ? reinterpret_cast<decltype(&eglSwapInterval)>(
+                dlsym(library, "eglSwapInterval")) : nullptr;
+            if (interval)
+                result = interval(display, static_cast<EGLint>(jit_ptr->GetRegister(1)));
+            break;
+        }
+        }
+        jit_ptr->SetRegister(0, result);
+    }
+
+    template<class T>
+    T* font_output(unsigned reg) const {
+        return reinterpret_cast<T*>(guest_buffer(jit_ptr->GetRegister(reg), sizeof(T)));
+    }
+
+    void map_font_string(const char* string) {
+        if (string)
+            add_mapping(reinterpret_cast<uintptr_t>(string), std::strlen(string) + 1,
+                        reinterpret_cast<uint8_t*>(const_cast<char*>(string)));
+    }
+
+    void map_font_face(FT_Face face) {
+        add_mapping(reinterpret_cast<uintptr_t>(face), sizeof(*face), reinterpret_cast<uint8_t*>(face));
+        if (face->glyph)
+            add_mapping(reinterpret_cast<uintptr_t>(face->glyph), sizeof(*face->glyph),
+                        reinterpret_cast<uint8_t*>(face->glyph));
+        map_font_string(face->family_name);
+        map_font_string(face->style_name);
+        if (face->num_charmaps > 0) {
+            add_mapping(reinterpret_cast<uintptr_t>(face->charmaps),
+                        face->num_charmaps * sizeof(FT_CharMap), reinterpret_cast<uint8_t*>(face->charmaps));
+            for (int index = 0; index < face->num_charmaps; ++index) {
+                const auto item = face->charmaps[index];
+                add_mapping(reinterpret_cast<uintptr_t>(item), sizeof(*item), reinterpret_cast<uint8_t*>(item));
+            }
+        }
+    }
+
+    void forget_font_bitmap(FT_GlyphSlot slot) {
+        std::pair<uint64_t, size_t> bitmap;
+        {
+            std::lock_guard<std::mutex> lock(address_space_.mutex);
+            const auto entry = address_space_.font_bitmaps.find(slot);
+            if (entry == address_space_.font_bitmaps.end())
+                return;
+            bitmap = entry->second;
+            address_space_.font_bitmaps.erase(entry);
+        }
+        remove_mapping(bitmap.first, bitmap.second);
+    }
+
+    void forget_font_pattern_strings(FcPattern* pattern) {
+        std::vector<std::unique_ptr<std::string>> strings;
+        {
+            std::lock_guard<std::mutex> lock(address_space_.mutex);
+            const auto entry = address_space_.font_pattern_strings.find(pattern);
+            if (entry == address_space_.font_pattern_strings.end())
+                return;
+            strings = std::move(entry->second);
+            address_space_.font_pattern_strings.erase(entry);
+        }
+        for (const auto& value : strings)
+            remove_mapping(reinterpret_cast<uintptr_t>(value->data()), value->size() + 1);
+    }
+
+    void handle_font_call() {
+        static void* fontconfig = dlopen("libfontconfig.so.1", RTLD_NOW | RTLD_LOCAL);
+        static void* freetype = dlopen("libfreetype.so.6", RTLD_NOW | RTLD_LOCAL);
+        const auto reg = [&](unsigned index) { return jit_ptr->GetRegister(index); };
+        const auto string = [&](unsigned index) { return reinterpret_cast<const char*>(host_pointer(reg(index))); };
+        const auto chars = [&](unsigned index) { return reinterpret_cast<const FcChar8*>(string(index)); };
+        const auto operation = reg(16);
+        auto* config = reinterpret_cast<FcConfig*>(reg(0));
+        auto* pattern = reinterpret_cast<FcPattern*>(reg(0));
+        uint64_t result = 0;
+#define FONT_SYMBOL(lib, symbol) \
+        static const auto function = lib ? reinterpret_cast<decltype(&symbol)>(dlsym(lib, #symbol)) : nullptr
+        switch (operation) {
+        case 0: {
+            FONT_SYMBOL(fontconfig, FcInitLoadConfigAndFonts);
+            if (function)
+                result = reinterpret_cast<uintptr_t>(function());
+            break;
+        }
+        case 1: {
+            FONT_SYMBOL(fontconfig, FcNameParse);
+            if (function && chars(0))
+                result = reinterpret_cast<uintptr_t>(function(chars(0)));
+            break;
+        }
+        case 2: {
+            FONT_SYMBOL(fontconfig, FcConfigSubstitute);
+            if (function && reg(1))
+                result = function(config, reinterpret_cast<FcPattern*>(reg(1)), static_cast<FcMatchKind>(reg(2)));
+            break;
+        }
+        case 3: {
+            FONT_SYMBOL(fontconfig, FcDefaultSubstitute);
+            if (function && pattern)
+                function(pattern);
+            break;
+        }
+        case 4: {
+            FONT_SYMBOL(fontconfig, FcFontMatch);
+            auto* match = font_output<FcResult>(2);
+            if (function && reg(1) && match)
+                result = reinterpret_cast<uintptr_t>(function(config, reinterpret_cast<FcPattern*>(reg(1)), match));
+            break;
+        }
+        case 5: {
+            FONT_SYMBOL(fontconfig, FcPatternDestroy);
+            if (function && pattern) {
+                forget_font_pattern_strings(pattern);
+                function(pattern);
+            }
+            break;
+        }
+        case 6: {
+            FONT_SYMBOL(fontconfig, FcPatternGetString);
+            auto* output = font_output<FcChar8*>(3);
+            result = FcResultNoMatch;
+            if (function && pattern && string(1) && output) {
+                FcChar8* value = nullptr;
+                result = function(pattern, string(1), reg(2), &value);
+                if (result == FcResultMatch) {
+                    auto copy = std::make_unique<std::string>(reinterpret_cast<const char*>(value));
+                    if (std::strcmp(string(1), FC_FILE) == 0 && !copy->empty() && copy->front() == '/')
+                        copy->insert(0, "/Volumes/SystemRoot");
+                    *output = reinterpret_cast<FcChar8*>(copy->data());
+                    map_font_string(copy->data());
+                    std::lock_guard<std::mutex> lock(address_space_.mutex);
+                    address_space_.font_pattern_strings[pattern].push_back(std::move(copy));
+                }
+            }
+            break;
+        }
+        case 7: {
+            FONT_SYMBOL(fontconfig, FcPatternGetInteger);
+            auto* output = font_output<int>(3);
+            result = function && pattern && string(1) && output
+                ? function(pattern, string(1), reg(2), output) : FcResultNoMatch;
+            break;
+        }
+        case 8: {
+            FONT_SYMBOL(fontconfig, FcPatternCreate);
+            if (function)
+                result = reinterpret_cast<uintptr_t>(function());
+            break;
+        }
+        case 9: {
+            FONT_SYMBOL(fontconfig, FcPatternAddString);
+            if (function && pattern && string(1) && chars(2))
+                result = function(pattern, string(1), chars(2));
+            break;
+        }
+        case 10: {
+            FONT_SYMBOL(fontconfig, FcPatternAddInteger);
+            if (function && pattern && string(1))
+                result = function(pattern, string(1), reg(2));
+            break;
+        }
+        case 11:
+        case 12: {
+            using AddFont = decltype(&FcConfigAppFontAddDir);
+            static const auto directory = fontconfig ? reinterpret_cast<AddFont>(dlsym(fontconfig, "FcConfigAppFontAddDir")) : nullptr;
+            static const auto file = fontconfig ? reinterpret_cast<AddFont>(dlsym(fontconfig, "FcConfigAppFontAddFile")) : nullptr;
+            const auto function = operation == 11 ? directory : file;
+            if (function && chars(1)) {
+                const auto path = guest_path(reg(1));
+                if (path)
+                    result = function(config, reinterpret_cast<const FcChar8*>(path->c_str()));
+            }
+            break;
+        }
+        case 13: {
+            FONT_SYMBOL(freetype, FT_Init_FreeType);
+            auto* output = font_output<FT_Library>(0);
+            result = function && output ? function(output) : 6;
+            break;
+        }
+        case 14: {
+            FONT_SYMBOL(freetype, FT_New_Face);
+            const auto path = guest_path(reg(1));
+            auto* output = font_output<FT_Face>(3);
+            result = function && path && output
+                ? function(reinterpret_cast<FT_Library>(reg(0)), path->c_str(), reg(2), output) : 6;
+            if (result == 0)
+                map_font_face(*output);
+            break;
+        }
+        case 15: {
+            FONT_SYMBOL(freetype, FT_Select_Charmap);
+            auto* face = reinterpret_cast<FT_Face>(reg(0));
+            result = function && face ? function(face, static_cast<FT_Encoding>(reg(1))) : 6;
+            break;
+        }
+        case 16: {
+            FONT_SYMBOL(freetype, FT_Done_Face);
+            auto* face = reinterpret_cast<FT_Face>(reg(0));
+            if (!function || !face) {
+                result = 6;
+                break;
+            }
+            if (face->glyph) {
+                forget_font_bitmap(face->glyph);
+                remove_mapping(reinterpret_cast<uintptr_t>(face->glyph), sizeof(*face->glyph));
+            }
+            for (int index = 0; index < face->num_charmaps; ++index)
+                remove_mapping(reinterpret_cast<uintptr_t>(face->charmaps[index]), sizeof(FT_CharMapRec));
+            remove_mapping(reinterpret_cast<uintptr_t>(face->charmaps), face->num_charmaps * sizeof(FT_CharMap));
+            if (face->family_name)
+                remove_mapping(reinterpret_cast<uintptr_t>(face->family_name), std::strlen(face->family_name) + 1);
+            if (face->style_name)
+                remove_mapping(reinterpret_cast<uintptr_t>(face->style_name), std::strlen(face->style_name) + 1);
+            remove_mapping(reg(0), sizeof(*face));
+            result = function(face);
+            break;
+        }
+        case 17: {
+            FONT_SYMBOL(freetype, FT_Set_Char_Size);
+            result = function && reg(0) ? function(reinterpret_cast<FT_Face>(reg(0)), reg(1), reg(2), reg(3), reg(4)) : 6;
+            break;
+        }
+        case 18: {
+            FONT_SYMBOL(freetype, FT_Load_Glyph);
+            auto* face = reinterpret_cast<FT_Face>(reg(0));
+            result = 6;
+            if (function && face) {
+                forget_font_bitmap(face->glyph);
+                result = function(face, reg(1), reg(2));
+            }
+            break;
+        }
+        case 19: {
+            FONT_SYMBOL(freetype, FT_Get_Char_Index);
+            if (function && reg(0))
+                result = function(reinterpret_cast<FT_Face>(reg(0)), reg(1));
+            break;
+        }
+        case 20: {
+            FONT_SYMBOL(freetype, FT_Get_Name_Index);
+            if (function && reg(0) && string(1))
+                result = function(reinterpret_cast<FT_Face>(reg(0)), string(1));
+            break;
+        }
+        case 21: {
+            FONT_SYMBOL(freetype, FT_Get_Glyph_Name);
+            auto* output = guest_buffer(reg(2), reg(3));
+            result = function && reg(0) && output
+                ? function(reinterpret_cast<FT_Face>(reg(0)), reg(1), output, reg(3)) : 6;
+            break;
+        }
+        case 22: {
+            FONT_SYMBOL(freetype, FT_Render_Glyph);
+            auto* slot = reinterpret_cast<FT_GlyphSlot>(reg(0));
+            result = 6;
+            if (function && slot) {
+                forget_font_bitmap(slot);
+                result = function(slot, static_cast<FT_Render_Mode>(reg(1)));
+                const auto& bitmap = slot->bitmap;
+                if (result == 0 && bitmap.buffer && bitmap.rows && bitmap.pitch) {
+                    const int64_t pitch = bitmap.pitch;
+                    auto* base = pitch < 0 ? bitmap.buffer + pitch * (bitmap.rows - 1) : bitmap.buffer;
+                    const size_t bytes = (pitch < 0 ? -pitch : pitch) * bitmap.rows;
+                    add_mapping(reinterpret_cast<uintptr_t>(base), bytes, base);
+                    std::lock_guard<std::mutex> lock(address_space_.mutex);
+                    address_space_.font_bitmaps[slot] = {reinterpret_cast<uintptr_t>(base), bytes};
+                }
+            }
+            break;
+        }
+        case 23: {
+            FONT_SYMBOL(freetype, FT_Load_Sfnt_Table);
+            auto* length = font_output<FT_ULong>(4);
+            auto* output = length ? guest_buffer(reg(3), *length) : nullptr;
+            result = function && reg(0) && length && (!reg(3) || output)
+                ? function(reinterpret_cast<FT_Face>(reg(0)), reg(1), reg(2), output, length) : 6;
+            break;
+        }
+        case 24: {
+            FONT_SYMBOL(freetype, FT_New_Memory_Face);
+            auto* output = font_output<FT_Face>(4);
+            const auto* data = guest_buffer(reg(1), reg(2));
+            result = function && reg(0) && data && output
+                ? function(reinterpret_cast<FT_Library>(reg(0)), data, reg(2), reg(3), output) : 6;
+            if (result == 0)
+                map_font_face(*output);
+            break;
+        }
+        case 25: {
+            FONT_SYMBOL(freetype, FT_Set_Pixel_Sizes);
+            result = function && reg(0) ? function(reinterpret_cast<FT_Face>(reg(0)), reg(1), reg(2)) : 6;
+            break;
+        }
+        case 26: {
+            static const auto create = fontconfig ? reinterpret_cast<decltype(&FcObjectSetCreate)>(
+                dlsym(fontconfig, "FcObjectSetCreate")) : nullptr;
+            static const auto add = fontconfig ? reinterpret_cast<decltype(&FcObjectSetAdd)>(
+                dlsym(fontconfig, "FcObjectSetAdd")) : nullptr;
+            static const auto destroy = fontconfig ? reinterpret_cast<decltype(&FcObjectSetDestroy)>(
+                dlsym(fontconfig, "FcObjectSetDestroy")) : nullptr;
+            if (!create || !add || !destroy)
+                break;
+            auto* object_set = create();
+            if (!object_set)
+                break;
+            uint64_t argument = reg(0);
+            uint64_t next = jit_ptr->GetSP();
+            // Darwin ARM64 passes the unnamed arguments starting at SP.
+            for (unsigned index = 0; index < 256; ++index) {
+                if (!argument) {
+                    result = reinterpret_cast<uintptr_t>(object_set);
+                    break;
+                }
+                const auto* property = reinterpret_cast<const char*>(host_pointer(argument));
+                const auto* slot = guest_buffer(next, sizeof(argument));
+                if (!property || !slot || !add(object_set, property))
+                    break;
+                std::memcpy(&argument, slot, sizeof(argument));
+                next += sizeof(argument);
+            }
+            if (!result)
+                destroy(object_set);
+            break;
+        }
+        case 27: {
+            FONT_SYMBOL(fontconfig, FcObjectSetDestroy);
+            if (function && reg(0))
+                function(reinterpret_cast<FcObjectSet*>(reg(0)));
+            break;
+        }
+        case 28: {
+            FONT_SYMBOL(fontconfig, FcFontList);
+            if (function && reg(1) && reg(2)) {
+                auto* set = function(config, reinterpret_cast<FcPattern*>(reg(1)),
+                                     reinterpret_cast<FcObjectSet*>(reg(2)));
+                if (set) {
+                    result = reinterpret_cast<uintptr_t>(set);
+                    add_mapping(result, sizeof(*set), reinterpret_cast<uint8_t*>(set));
+                    if (set->nfont > 0) {
+                        add_mapping(reinterpret_cast<uintptr_t>(set->fonts), set->nfont * sizeof(FcPattern*),
+                                    reinterpret_cast<uint8_t*>(set->fonts));
+                    }
+                }
+            }
+            break;
+        }
+        case 29: {
+            FONT_SYMBOL(fontconfig, FcFontSetDestroy);
+            auto* set = reinterpret_cast<FcFontSet*>(reg(0));
+            if (function && set) {
+                for (int index = 0; index < set->nfont; ++index)
+                    forget_font_pattern_strings(set->fonts[index]);
+                if (set->nfont > 0)
+                    remove_mapping(reinterpret_cast<uintptr_t>(set->fonts), set->nfont * sizeof(FcPattern*));
+                remove_mapping(reg(0), sizeof(*set));
+                function(set);
+            }
+            break;
+        }
+        case 30: {
+            FONT_SYMBOL(fontconfig, FcNameUnparse);
+            if (function && pattern) {
+                auto* name = function(pattern);
+                map_font_string(reinterpret_cast<const char*>(name));
+                result = reinterpret_cast<uintptr_t>(name);
+            }
+            break;
+        }
+        case 31: {
+            FONT_SYMBOL(fontconfig, FcStrFree);
+            auto* value = reinterpret_cast<FcChar8*>(reg(0));
+            if (function && value) {
+                remove_mapping(reg(0), std::strlen(reinterpret_cast<const char*>(value)) + 1);
+                function(value);
+            }
+            break;
+        }
+        }
+#undef FONT_SYMBOL
+        jit_ptr->SetRegister(0, result);
+    }
+
+    bool decode_tiff() {
+        static void* library = dlopen("libtiff.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (!library)
+            return false;
+        static const auto open = reinterpret_cast<decltype(&TIFFClientOpen)>(dlsym(library, "TIFFClientOpen"));
+        static const auto close = reinterpret_cast<decltype(&TIFFClose)>(dlsym(library, "TIFFClose"));
+        static const auto set_directory = reinterpret_cast<decltype(&TIFFSetDirectory)>(dlsym(library, "TIFFSetDirectory"));
+        static const auto get_field = reinterpret_cast<decltype(&TIFFGetField)>(dlsym(library, "TIFFGetField"));
+        static const auto read_image = reinterpret_cast<decltype(&TIFFReadRGBAImageOriented)>(
+            dlsym(library, "TIFFReadRGBAImageOriented"));
+        if (!open || !close || !set_directory || !get_field || !read_image)
+            return false;
+
+        const auto length = jit_ptr->GetRegister(1);
+        const auto width = static_cast<uint32_t>(jit_ptr->GetRegister(4));
+        const auto height = static_cast<uint32_t>(jit_ptr->GetRegister(5));
+        const size_t pixels = static_cast<uint64_t>(width) * height;
+        if (!pixels || pixels > std::numeric_limits<size_t>::max() / sizeof(uint32_t))
+            return false;
+        const auto* input = guest_buffer(jit_ptr->GetRegister(0), length);
+        auto* output = reinterpret_cast<uint32_t*>(guest_buffer(jit_ptr->GetRegister(3), pixels * sizeof(uint32_t)));
+        if (!input || !output)
+            return false;
+
+        struct Memory {
+            const uint8_t* bytes;
+            uint64_t length;
+            uint64_t offset;
+        } memory{input, length, 0};
+        const auto read = [](thandle_t handle, void* buffer, tmsize_t count) -> tmsize_t {
+            auto& data = *static_cast<Memory*>(handle);
+            if (count < 0)
+                return -1;
+            const auto available = std::min<uint64_t>(count, data.length - data.offset);
+            std::memcpy(buffer, data.bytes + data.offset, available);
+            data.offset += available;
+            return available;
+        };
+        const auto seek = [](thandle_t handle, toff_t offset, int whence) -> toff_t {
+            auto& data = *static_cast<Memory*>(handle);
+            const auto delta = static_cast<int64_t>(offset);
+            const auto base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? data.offset : data.length;
+            if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END)
+                return static_cast<toff_t>(-1);
+            const auto position = static_cast<__int128_t>(base) + delta;
+            if (position < 0 || position > data.length)
+                return static_cast<toff_t>(-1);
+            data.offset = static_cast<uint64_t>(position);
+            return data.offset;
+        };
+        TIFF* image = open("Onyx2D", "r", &memory, read,
+                           [](thandle_t, void*, tmsize_t) -> tmsize_t { return -1; },
+                           seek, [](thandle_t) -> int { return 0; },
+                           [](thandle_t handle) -> toff_t { return static_cast<Memory*>(handle)->length; },
+                           [](thandle_t, void**, toff_t*) -> int { return 0; },
+                           [](thandle_t, void*, toff_t) {});
+        if (!image)
+            return false;
+        uint32_t actual_width = 0;
+        uint32_t actual_height = 0;
+        const bool decoded = set_directory(image, jit_ptr->GetRegister(2)) &&
+            get_field(image, TIFFTAG_IMAGEWIDTH, &actual_width) &&
+            get_field(image, TIFFTAG_IMAGELENGTH, &actual_height) &&
+            width == actual_width && height == actual_height &&
+            read_image(image, width, height, output, ORIENTATION_TOPLEFT, 1);
+        close(image);
+        return decoded;
+    }
+
+    void handle_gl_call() {
+        static void* library = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
+        const auto reg = [&](unsigned index) { return jit_ptr->GetRegister(index); };
+#define GL_SYMBOL(symbol) \
+        static const auto function = library ? reinterpret_cast<decltype(&symbol)>(dlsym(library, #symbol)) : nullptr
+#define GL_VOID(operation, symbol, arguments) \
+        case operation: { \
+            GL_SYMBOL(symbol); \
+            if (function) \
+                function arguments; \
+            break; \
+        }
+        switch (reg(16)) {
+        GL_VOID(0, glAlphaFunc, (reg(0), read_float_register<float>(0)))
+        GL_VOID(1, glBindTexture, (reg(0), reg(1)))
+        GL_VOID(2, glBlendFunc, (reg(0), reg(1)))
+        GL_VOID(3, glClear, (reg(0)))
+        GL_VOID(4, glClearColor, (read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2), read_float_register<float>(3)))
+        GL_VOID(5, glColor4f, (read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2), read_float_register<float>(3)))
+        GL_VOID(6, glCopyTexImage2D, (reg(0), reg(1), reg(2), reg(3), reg(4), reg(5), reg(6), reg(7)))
+        GL_VOID(7, glDepthFunc, (reg(0)))
+        GL_VOID(8, glDisable, (reg(0)))
+        GL_VOID(9, glDrawArrays, (reg(0), reg(1), reg(2)))
+        GL_VOID(10, glDrawBuffer, (reg(0)))
+        GL_VOID(11, glEnable, (reg(0)))
+        GL_VOID(12, glEnableClientState, (reg(0)))
+        GL_VOID(13, glFlush, ())
+        GL_VOID(14, glLoadIdentity, ())
+        GL_VOID(15, glMatrixMode, (reg(0)))
+        GL_VOID(16, glOrtho, (read_float_register<double>(0), read_float_register<double>(1), read_float_register<double>(2), read_float_register<double>(3), read_float_register<double>(4), read_float_register<double>(5)))
+        GL_VOID(17, glPixelStorei, (reg(0), reg(1)))
+        GL_VOID(18, glPopMatrix, ())
+        GL_VOID(19, glPushMatrix, ())
+        GL_VOID(20, glReadBuffer, (reg(0)))
+        GL_VOID(21, glRotatef, (read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2), read_float_register<float>(3)))
+        GL_VOID(22, glScalef, (read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2)))
+        GL_VOID(23, glShadeModel, (reg(0)))
+        GL_VOID(24, glTexEnvf, (reg(0), reg(1), read_float_register<float>(0)))
+        GL_VOID(25, glTexParameteri, (reg(0), reg(1), reg(2)))
+        GL_VOID(26, glTranslatef, (read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2)))
+        GL_VOID(27, glViewport, (reg(0), reg(1), reg(2), reg(3)))
+        case 28:
+        case 29: {
+            const auto count = static_cast<GLsizei>(reg(0));
+            auto* names = count > 0 ? reinterpret_cast<GLuint*>(guest_buffer(reg(1), count * sizeof(GLuint))) : nullptr;
+            if (!names)
+                break;
+            if (reg(16) == 28) {
+                GL_SYMBOL(glGenTextures);
+                if (function)
+                    function(count, names);
+            } else {
+                GL_SYMBOL(glDeleteTextures);
+                if (function)
+                    function(count, names);
+            }
+            break;
+        }
+        case 30: {
+            GL_SYMBOL(glIsTexture);
+            jit_ptr->SetRegister(0, function ? function(reg(0)) : GL_FALSE);
+            break;
+        }
+        case 31: {
+            GL_SYMBOL(glGetError);
+            jit_ptr->SetRegister(0, function ? function() : GL_INVALID_OPERATION);
+            break;
+        }
+        case 32:
+        case 33: {
+            auto* pointer = host_pointer(reg(3));
+            if (reg(3) && !pointer)
+                break;
+            if (reg(16) == 32) {
+                GL_SYMBOL(glVertexPointer);
+                if (function)
+                    function(reg(0), reg(1), reg(2), pointer);
+            } else {
+                GL_SYMBOL(glTexCoordPointer);
+                if (function)
+                    function(reg(0), reg(1), reg(2), pointer);
+            }
+            break;
+        }
+        case 34: {
+            GL_SYMBOL(glTexImage2D);
+            const auto width = static_cast<GLsizei>(reg(3));
+            const auto height = static_cast<GLsizei>(reg(4));
+            const auto format = static_cast<GLenum>(reg(6));
+            const auto type = static_cast<GLenum>(reg(7));
+            uint64_t pixels = 0;
+            const auto* source = guest_buffer(jit_ptr->GetSP(), sizeof(pixels));
+            if (!function || !source || width < 0 || height < 0)
+                break;
+            std::memcpy(&pixels, source, sizeof(pixels));
+            const uint64_t bytes = static_cast<uint64_t>(width) * height * 4;
+            const bool rgba32 = (format == GL_BGRA || format == GL_RGBA) &&
+                (type == GL_UNSIGNED_INT_8_8_8_8_REV || type == GL_UNSIGNED_BYTE);
+            const auto* data = rgba32 ? guest_buffer(pixels, bytes) : nullptr;
+            if (!pixels || data)
+                function(reg(0), reg(1), reg(2), width, height, reg(5), format, type, data);
+            break;
+        }
+        }
+#undef GL_VOID
+#undef GL_SYMBOL
+    }
+
+#endif
+
+    void dump_guest_stack() {
+        fprintf(stderr, "arm64 JIT: guest LR 0x%lx\n",
+                static_cast<unsigned long>(jit_ptr->GetRegister(30)));
+        uint64_t frame = jit_ptr->GetRegister(29);
+        for (unsigned depth = 0; frame && depth < 24; ++depth) {
+            uint64_t record[2];
+            const auto* bytes = guest_buffer(frame, sizeof(record));
+            if (!bytes || (frame & 15))
+                break;
+            std::memcpy(record, bytes, sizeof(record));
+            fprintf(stderr, "arm64 JIT: guest frame %u return address 0x%lx\n", depth,
+                    static_cast<unsigned long>(record[1]));
+            if (record[0] <= frame)
+                break;
+            frame = record[0];
+        }
+    }
+
+    template <typename T>
+    T read_float_register(unsigned index) {
+        const auto value = jit_ptr->GetVector(index);
+        T result;
+        std::memcpy(&result, value.data(), sizeof(result));
+        return result;
+    }
+
+    template <typename T>
+    void write_float_register(unsigned index, T result) {
+        Vector value{};
+        std::memcpy(value.data(), &result, sizeof(result));
+        jit_ptr->SetVector(index, value);
+    }
+
+    void handle_libm_call();
+    int create_guest_thread(const uint64_t* args);
+
+    static uint64_t page_round(uint64_t size) {
+        return (size + 4095) & ~uint64_t{4095};
+    }
+
+    bool is_identity_mapping(uint64_t start, uint64_t size) const {
+        if (!size || start + size < start)
+            return false;
+        const auto end = start + size;
+        std::lock_guard<std::mutex> lock(address_space_.mutex);
+        while (start < end) {
+            const auto current = start;
+            for (const auto& mapping : address_space_.mappings) {
+                if (mapping.guest_start <= start && start < mapping.guest_end &&
+                    reinterpret_cast<uintptr_t>(mapping.host_ptr) == mapping.guest_start) {
+                    start = mapping.guest_end;
+                    break;
+                }
+            }
+            if (start == current)
+                return false;
+        }
+        return true;
+    }
+
+    void remove_mapping(uint64_t start, uint64_t size) {
+        const auto end = start + size;
+        std::lock_guard<std::mutex> lock(address_space_.mutex);
+        for (size_t i = 0; i < address_space_.mappings.size();) {
+            const auto mapping = address_space_.mappings[i];
+            if (mapping.guest_end <= start || mapping.guest_start >= end) {
+                ++i;
+                continue;
+            }
+            address_space_.mappings.erase(address_space_.mappings.begin() + i);
+            if (mapping.guest_start < start)
+                address_space_.mappings.push_back({mapping.guest_start, start, mapping.host_ptr});
+            if (mapping.guest_end > end)
+                address_space_.mappings.push_back({end, mapping.guest_end, mapping.host_ptr + (end - mapping.guest_start)});
+        }
+    }
+
+    std::optional<std::string> guest_path(uint64_t address) const {
+        const auto* path = reinterpret_cast<const char*>(host_pointer(address));
+        if (!path)
+            return std::nullopt;
+        constexpr std::string_view system_root = "/Volumes/SystemRoot";
+        const std::string_view guest(path);
+        if (guest == system_root)
+            return std::string("/");
+        if (guest.compare(0, system_root.size() + 1, "/Volumes/SystemRoot/") == 0)
+            return std::string(guest.substr(system_root.size()));
+        return path[0] == '/' ? root_path + path : std::string(path);
+    }
+
+    template <typename T>
+    static uint64_t atomic_update(uint8_t* target, uint64_t value, uint64_t desired, unsigned op) {
+        auto* pointer = reinterpret_cast<T*>(target);
+        T old = static_cast<T>(value);
+        switch (op) {
+        case 0: return __atomic_fetch_add(pointer, old, __ATOMIC_SEQ_CST);
+        case 1: return __atomic_fetch_and(pointer, static_cast<T>(~old), __ATOMIC_SEQ_CST);
+        case 2: return __atomic_fetch_xor(pointer, old, __ATOMIC_SEQ_CST);
+        case 3: return __atomic_fetch_or(pointer, old, __ATOMIC_SEQ_CST);
+        case 8: return __atomic_exchange_n(pointer, old, __ATOMIC_SEQ_CST);
+        default:
+            __atomic_compare_exchange_n(pointer, &old, static_cast<T>(desired),
+                                        false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+            return old;
+        }
+    }
+
+    bool emulate_lse_atomic(uint32_t instruction) {
+        const bool cas = (instruction & 0x3fa07c00u) == 0x08a07c00u;
+        const unsigned op = cas ? 16 : (instruction >> 12) & 15;
+        if (!cas && ((instruction & 0x3f200c00u) != 0x38200000u || (op > 3 && op != 8)))
+            return false;
+
+        const unsigned width = 1u << (instruction >> 30);
+        const unsigned address_reg = (instruction >> 5) & 31;
+        const unsigned source_reg = (instruction >> 16) & 31;
+        const unsigned target_reg = instruction & 31;
+        const uint64_t address = address_reg == 31 ? jit_ptr->GetSP() : jit_ptr->GetRegister(address_reg);
+        auto* target = host_pointer(address);
+        if (!target || (address & (width - 1)) ||
+            host_pointer(address + width - 1) != target + width - 1)
+            return false;
+
+        const uint64_t value = source_reg == 31 ? 0 : jit_ptr->GetRegister(source_reg);
+        const uint64_t desired = cas && target_reg != 31 ? jit_ptr->GetRegister(target_reg) : 0;
+        uint64_t old;
+        switch (width) {
+        case 1: old = atomic_update<uint8_t>(target, value, desired, op); break;
+        case 2: old = atomic_update<uint16_t>(target, value, desired, op); break;
+        case 4: old = atomic_update<uint32_t>(target, value, desired, op); break;
+        default: old = atomic_update<uint64_t>(target, value, desired, op); break;
+        }
+        const unsigned result_reg = cas ? source_reg : target_reg;
+        if (result_reg != 31)
+            jit_ptr->SetRegister(result_reg, old);
+        return true;
+    }
+
+#if defined(__x86_64__)
+    __attribute__((target("cx16")))
+    static __uint128_t compare_exchange_pair(uint8_t *address, __uint128_t expected,
+                                            __uint128_t desired) {
+        return __sync_val_compare_and_swap(reinterpret_cast<__uint128_t*>(address),
+                                           expected, desired);
+    }
+#endif
+
+    bool emulate_casp(uint32_t instruction) {
+        if ((instruction & 0xbfa07c00u) != 0x08207c00u)
+            return false;
+        const unsigned source = (instruction >> 16) & 31;
+        const unsigned base = (instruction >> 5) & 31;
+        const unsigned target = instruction & 31;
+        if ((source | target) & 1)
+            return false;
+
+        const bool wide = instruction & (1u << 30);
+        const unsigned width = wide ? 16 : 8;
+        const uint64_t address = base == 31 ? jit_ptr->GetSP() : jit_ptr->GetRegister(base);
+        auto* buffer = guest_buffer(address, width);
+        if (!buffer || (address & (width - 1)))
+            return false;
+
+        const uint64_t source_hi = source == 30 ? 0 : jit_ptr->GetRegister(source + 1);
+        const uint64_t target_hi = target == 30 ? 0 : jit_ptr->GetRegister(target + 1);
+        uint64_t observed_low, observed_high;
+        if (wide) {
+#if defined(__x86_64__)
+            const auto expected = (static_cast<__uint128_t>(source_hi) << 64) |
+                                  jit_ptr->GetRegister(source);
+            const auto desired = (static_cast<__uint128_t>(target_hi) << 64) |
+                                 jit_ptr->GetRegister(target);
+            const auto observed = compare_exchange_pair(buffer, expected, desired);
+            observed_low = static_cast<uint64_t>(observed);
+            observed_high = static_cast<uint64_t>(observed >> 64);
+#else
+            return false;
+#endif
+        } else {
+            const auto expected = (source_hi << 32) | static_cast<uint32_t>(jit_ptr->GetRegister(source));
+            const auto desired = (target_hi << 32) | static_cast<uint32_t>(jit_ptr->GetRegister(target));
+            const auto observed = __sync_val_compare_and_swap(reinterpret_cast<uint64_t*>(buffer),
+                                                              expected, desired);
+            observed_low = static_cast<uint32_t>(observed);
+            observed_high = observed >> 32;
+        }
+        jit_ptr->SetRegister(source, observed_low);
+        if (source != 30)
+            jit_ptr->SetRegister(source + 1, observed_high);
+        return true;
+    }
+
+    bool emulate_rcpc_access(uint32_t instruction) {
+        const bool unscaled = (instruction & 0x3f200c00u) == 0x19000000u;
+        // LDAPR and the unscaled acquire/release instructions.
+        if (!unscaled && (instruction & 0x3ffffc00u) != 0x38bfc000u)
+            return false;
+        const unsigned width = 1u << (instruction >> 30);
+        const unsigned operation = unscaled ? (instruction >> 22) & 3 : 1;
+        if ((operation == 2 && width == 8) || (operation == 3 && width > 2))
+            return false;
+        const unsigned base = (instruction >> 5) & 31;
+        const unsigned target = instruction & 31;
+        uint64_t address = base == 31 ? jit_ptr->GetSP() : jit_ptr->GetRegister(base);
+        if (unscaled) {
+            const int offset = (instruction >> 12) & 0x1ff;
+            address += (offset ^ 0x100) - 0x100;
+        }
+        auto* buffer = guest_buffer(address, width);
+        if (!buffer || (address & (width - 1))) {
+            fprintf(stderr, "arm64 JIT: invalid acquire/release address 0x%lx (width %u)\n",
+                    static_cast<unsigned long>(address), width);
+            return false;
+        }
+
+        if (operation == 0) {
+            const uint64_t value = target == 31 ? 0 : jit_ptr->GetRegister(target);
+            switch (width) {
+            case 1: __atomic_store_n(buffer, static_cast<uint8_t>(value), __ATOMIC_RELEASE); break;
+            case 2: __atomic_store_n(reinterpret_cast<uint16_t*>(buffer), static_cast<uint16_t>(value), __ATOMIC_RELEASE); break;
+            case 4: __atomic_store_n(reinterpret_cast<uint32_t*>(buffer), static_cast<uint32_t>(value), __ATOMIC_RELEASE); break;
+            default: __atomic_store_n(reinterpret_cast<uint64_t*>(buffer), value, __ATOMIC_RELEASE); break;
+            }
+            return true;
+        }
+
+        uint64_t result;
+        switch (width) {
+        case 1: result = __atomic_load_n(buffer, __ATOMIC_ACQUIRE); break;
+        case 2: result = __atomic_load_n(reinterpret_cast<uint16_t*>(buffer), __ATOMIC_ACQUIRE); break;
+        case 4: result = __atomic_load_n(reinterpret_cast<uint32_t*>(buffer), __ATOMIC_ACQUIRE); break;
+        default: result = __atomic_load_n(reinterpret_cast<uint64_t*>(buffer), __ATOMIC_ACQUIRE); break;
+        }
+        if (operation >= 2) {
+            const uint64_t sign_bit = uint64_t{1} << (width * 8 - 1);
+            result = (result ^ sign_bit) - sign_bit;
+            if (operation == 3)
+                result = static_cast<uint32_t>(result);
+        }
+        if (target != 31)
+            jit_ptr->SetRegister(target, result);
+        return true;
+    }
+
     uint8_t* checked_ptr(uint64_t vaddr) {
         auto* p = host_pointer(vaddr);
         if (!p) {
@@ -450,8 +2337,32 @@ private:
     }
 
     uint8_t* handle_page_fault(uint64_t vaddr);
+    void handle_platform_syscall() {
+        switch (jit_ptr->GetRegister(3)) {
+        case 2: // thread_set_cthread_self
+            tpidrro_el0 = jit_ptr->GetRegister(0);
+            break;
+        case 3: // thread_get_cthread_self
+            jit_ptr->SetRegister(0, tpidrro_el0);
+            break;
+        default:
+            fprintf(stderr, "arm64 JIT: unsupported platform syscall %lu\n",
+                    static_cast<unsigned long>(jit_ptr->GetRegister(3)));
+            break;
+        }
+    }
+    long handle_kqueue_call();
+
+    uint8_t* guest_buffer(uint64_t address, size_t size) const {
+        auto* buffer = host_pointer(address);
+        if (!buffer || !size || address + size < address ||
+            host_pointer(address + size - 1) != buffer + size - 1)
+            return nullptr;
+        return buffer;
+    }
+
     void handle_mach_trap();
-    void handle_unix_syscall();
+    void handle_unix_syscall(bool darwin_abi);
 
     // ----- Mach trap implementations -----
     void mach_msg_trap();
@@ -459,7 +2370,6 @@ private:
     void mach_thread_self();
     void mach_task_self();
     void mach_host_self();
-    void vm_allocate_trap();
     void vm_deallocate_trap();
     void vm_protect_trap();
     void vm_map_trap();
@@ -475,20 +2385,13 @@ private:
     void semaphore_wait_signal_trap();
     void bootstrap_register_trap();
 
-    // ----- Darling-specific IPC -----
-    	    int dserver_socket_fd = -1;
-    	    bool connect_darlingserver();
-    	    bool send_mach_message_to_server(const uint8_t* msg, size_t size);
-    	    bool recv_mach_message_from_server(uint8_t* msg, size_t* size);
-	
     	    // Dummy config for placeholder JIT construction
     	    static Dynarmic::A64::UserConfig dummy_config() {
     	        Dynarmic::A64::UserConfig cfg;
     	        return cfg;
     	    }
 
-    std::vector<Mapping> mappings_;
-    mutable std::mutex mu_;
+    GuestAddressSpace& address_space_;
     uint64_t ticks_left_ = ~0ULL;
     Dynarmic::HaltReason halt_reason_ = static_cast<Dynarmic::HaltReason>(0);
     uint64_t entry_pc_ = 0;
@@ -499,11 +2402,11 @@ private:
 // arm64_jit_context
 // ============================================================================
 struct arm64_jit_context {
-    Arm64JitCallbacks callbacks;
+    std::shared_ptr<GuestAddressSpace> address_space = std::make_shared<GuestAddressSpace>();
+    Arm64JitCallbacks callbacks{*address_space};
     std::unique_ptr<Dynarmic::A64::Jit> jit;
+    uint8_t commpage[4096]{};
 
-    arm64_jit_context()
-        : callbacks(), jit(nullptr) {}
 };
 
 // ============================================================================
@@ -511,9 +2414,16 @@ struct arm64_jit_context {
 // ============================================================================
 
 // Remap a data page from file if it's backed by one of the loaded segments.
+extern "C" int mldr_arm64_s2c_reply(const dserver_s2c_call_t* call, size_t size,
+                                     int fd, const dserver_s2c_replyhdr_t* header, void* reply) {
+    return active_guest_syscall
+        ? active_guest_syscall->s2c_reply(*call, size, fd, *header, reply) : -ENOSYS;
+}
+
 uint8_t* Arm64JitCallbacks::handle_page_fault(uint64_t vaddr) {
-    // Check if this is within one of our mapped segments
-    for (const auto& m : mappings_) {
+    std::lock_guard<std::mutex> lock(address_space_.mutex);
+    // Another guest thread may have mapped this page after the failed lookup.
+    for (const auto& m : address_space_.mappings) {
         if (vaddr >= m.guest_start && vaddr < m.guest_end) {
             return m.host_ptr + (vaddr - m.guest_start);
         }
@@ -532,23 +2442,267 @@ uint8_t* Arm64JitCallbacks::handle_page_fault(uint64_t vaddr) {
         report_fault("page fault (OOM)", vaddr);
     }
 
-    std::lock_guard<std::mutex> lk(mu_);
-    mappings_.push_back({page_start, page_end, host});
+    address_space_.mappings.push_back({page_start, page_end, host});
     return host + (vaddr - page_start);
+}
+
+// The guest kqueue implementation uses Linux event and timer descriptors.
+// Return negative Darwin errno for POSIX failures and RPC status for dserver calls.
+long Arm64JitCallbacks::handle_kqueue_call() {
+    const auto op = jit_ptr->GetRegister(16);
+    uint64_t args[5];
+    for (unsigned i = 0; i < 5; ++i)
+        args[i] = jit_ptr->GetRegister(i);
+    const auto fd = static_cast<int>(args[0]);
+    long result;
+    switch (op) {
+    case ARM64_KQ_EPOLL_CREATE:
+        result = epoll_create(fd);
+        break;
+    case ARM64_KQ_EPOLL_CTL: {
+        auto* event = reinterpret_cast<epoll_event*>(guest_buffer(args[3], sizeof(epoll_event)));
+        if (!event && args[1] != EPOLL_CTL_DEL)
+            return -14;
+        result = epoll_ctl(fd, args[1], args[2], event);
+        break;
+    }
+    case ARM64_KQ_EPOLL_WAIT: {
+        const auto count = static_cast<int>(args[2]);
+        if (count <= 0)
+            return -22;
+        auto* events = reinterpret_cast<epoll_event*>(guest_buffer(args[1], count * sizeof(epoll_event)));
+        if (!events)
+            return -14;
+        result = epoll_wait(fd, events, count, args[3]);
+        break;
+    }
+    case ARM64_KQ_EVENTFD:
+        result = eventfd(static_cast<unsigned>(args[0]), args[1]);
+        break;
+    case ARM64_KQ_EVENTFD_WRITE:
+        result = eventfd_write(fd, args[1]);
+        break;
+    case ARM64_KQ_INOTIFY_INIT:
+        result = inotify_init();
+        break;
+    case ARM64_KQ_INOTIFY_ADD_WATCH: {
+        const auto path = guest_path(args[1]);
+        if (!path)
+            return -14;
+        result = inotify_add_watch(fd, path->c_str(), args[2]);
+        break;
+    }
+    case ARM64_KQ_SIGNALFD: {
+        // Darwin's sigset_t is a 32-bit mask with the BSD signal numbering.
+        static constexpr int signals[] = {
+            0, SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, 0, SIGFPE,
+            SIGKILL, SIGBUS, SIGSEGV, SIGSYS, SIGPIPE, SIGALRM, SIGTERM, SIGURG,
+            SIGSTOP, SIGTSTP, SIGCONT, SIGCHLD, SIGTTIN, SIGTTOU, SIGIO,
+            SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGWINCH, 0, SIGUSR1, SIGUSR2,
+        };
+        auto* buffer = guest_buffer(args[1], sizeof(uint32_t));
+        if (!buffer)
+            return -14;
+        uint32_t mask;
+        std::memcpy(&mask, buffer, sizeof(mask));
+        sigset_t linux_mask;
+        sigemptyset(&linux_mask);
+        for (unsigned i = 1; i < sizeof(signals) / sizeof(*signals); ++i) {
+            if (signals[i] && (mask & (1u << (i - 1))))
+                sigaddset(&linux_mask, signals[i]);
+        }
+        int flags = 0;
+        if (args[2] & 0x4) flags |= SFD_NONBLOCK;
+        if (args[2] & 0x01000000) flags |= SFD_CLOEXEC;
+        result = signalfd(fd, &linux_mask, flags);
+        break;
+    }
+    case ARM64_KQ_TIMERFD_CREATE:
+        result = timerfd_create(fd, args[1]);
+        break;
+    case ARM64_KQ_TIMERFD_SETTIME: {
+        auto* value = reinterpret_cast<const itimerspec*>(guest_buffer(args[2], sizeof(itimerspec)));
+        auto* previous = reinterpret_cast<itimerspec*>(guest_buffer(args[3], sizeof(itimerspec)));
+        if (!value || (args[3] && !previous))
+            return -14;
+        result = timerfd_settime(fd, args[1], value, previous);
+        break;
+    }
+    case ARM64_KQ_CLOSE:
+        result = close(fd);
+        break;
+    case ARM64_KQ_DUP:
+        result = dup(fd);
+        break;
+    case ARM64_KQ_MACH_PORT_OPEN: {
+        auto* buffer = guest_buffer(args[1], args[2]);
+        auto* output = guest_buffer(args[4], sizeof(int));
+        if (!output || (args[2] && !buffer))
+            return -14;
+        int socket;
+        const int status = dserver_rpc_kqchan_mach_port_open(args[0], buffer, args[2], args[3], &socket);
+        if (status == 0)
+            std::memcpy(output, &socket, sizeof(socket));
+        return status;
+    }
+    case ARM64_KQ_PROC_OPEN: {
+        auto* output = guest_buffer(args[2], sizeof(int));
+        if (!output)
+            return -14;
+        int socket;
+        const int status = dserver_rpc_kqchan_proc_open(args[0], args[1], &socket);
+        if (status == 0)
+            std::memcpy(output, &socket, sizeof(socket));
+        return status;
+    }
+    default:
+        return -78;
+    }
+    if (result >= 0)
+        return result;
+    switch (errno) {
+    case EAGAIN: return -35;
+    case ENOTSUP: return -45;
+    case ENOSYS: return -78;
+    default: return -errno;
+    }
+}
+
+void Arm64JitCallbacks::handle_libm_call() {
+    fenv_t host_env;
+    feholdexcept(&host_env);
+    const int saved_errno = errno;
+    constexpr int rounding_modes[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
+    fesetround(rounding_modes[(jit_ptr->GetFpcr() >> 22) & 3]);
+    switch (jit_ptr->GetRegister(16)) {
+#define LIBM_UNARY(name, type) \
+    case ARM64_LIBM_##name: \
+        write_float_register(0, ::name(read_float_register<type>(0))); \
+        break;
+    ARM64_LIBM_UNARY(LIBM_UNARY)
+#undef LIBM_UNARY
+#define LIBM_BINARY(name, type) \
+    case ARM64_LIBM_##name: \
+        write_float_register(0, ::name(read_float_register<type>(0), read_float_register<type>(1))); \
+        break;
+    ARM64_LIBM_BINARY(LIBM_BINARY)
+#undef LIBM_BINARY
+#define LIBM_SCALE(name, type) \
+    case ARM64_LIBM_##name: \
+        write_float_register(0, ::name(read_float_register<type>(0), static_cast<int32_t>(jit_ptr->GetRegister(0)))); \
+        break;
+    ARM64_LIBM_SCALE(LIBM_SCALE)
+#undef LIBM_SCALE
+#define LIBM_SPLIT_EXPONENT(name, type) \
+    case ARM64_LIBM_##name: { \
+        int exponent; \
+        write_float_register(0, ::name(read_float_register<type>(0), &exponent)); \
+        jit_ptr->SetRegister(0, static_cast<uint32_t>(exponent)); \
+        break; \
+    }
+    ARM64_LIBM_SPLIT_EXPONENT(LIBM_SPLIT_EXPONENT)
+#undef LIBM_SPLIT_EXPONENT
+    case ARM64_LIBM_modff: {
+        float integral;
+        write_float_register(0, ::modff(read_float_register<float>(0), &integral));
+        write_float_register(1, integral);
+        break;
+    }
+    default:
+        fprintf(stderr, "arm64 JIT: unknown libm operation %llu\n",
+                static_cast<unsigned long long>(jit_ptr->GetRegister(16)));
+        _exit(1);
+    }
+    const auto exceptions = fetestexcept(FE_ALL_EXCEPT);
+    uint32_t fpsr = jit_ptr->GetFpsr();
+    if (exceptions & FE_INVALID) fpsr |= 0x01;
+    if (exceptions & FE_DIVBYZERO) fpsr |= 0x02;
+    if (exceptions & FE_OVERFLOW) fpsr |= 0x04;
+    if (exceptions & FE_UNDERFLOW) fpsr |= 0x08;
+    if (exceptions & FE_INEXACT) fpsr |= 0x10;
+    jit_ptr->SetFpsr(fpsr);
+    fesetenv(&host_env);
+    errno = saved_errno;
 }
 
 // ---------------------------------------------------------------------------
 // Mach trap dispatch
 // ---------------------------------------------------------------------------
 void Arm64JitCallbacks::handle_mach_trap() {
-    // x0 = mach trap number
-    int64_t trap_num = (int64_t)jit_ptr->GetRegister(0);
-    // x1..x7 = arguments
-    uint64_t args[7];
-    for (int i = 0; i < 7; i++)
-        args[i] = jit_ptr->GetRegister(i + 1);
+    const int32_t trap_num = static_cast<int32_t>(jit_ptr->GetRegister(16));
 
     switch (trap_num) {
+    case MACH_TRAP_PORT_ALLOCATE: {
+        auto* name = reinterpret_cast<uint32_t*>(
+                guest_buffer(jit_ptr->GetRegister(2), sizeof(uint32_t)));
+        const int result = name ? dserver_rpc_mach_port_allocate(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1), name) : 4;
+        jit_ptr->SetRegister(0, static_cast<uint32_t>(result));
+        break;
+    }
+    case MACH_TRAP_PORT_DEALLOCATE:
+        jit_ptr->SetRegister(0, dserver_rpc_mach_port_deallocate(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1)));
+        break;
+    case MACH_TRAP_PORT_INSERT_RIGHT:
+        jit_ptr->SetRegister(0, static_cast<uint32_t>(dserver_rpc_mach_port_insert_right(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1),
+                jit_ptr->GetRegister(2), jit_ptr->GetRegister(3))));
+        break;
+    case MACH_TRAP_PORT_MOD_REFS:
+        jit_ptr->SetRegister(0, dserver_rpc_mach_port_mod_refs(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1),
+                jit_ptr->GetRegister(2), jit_ptr->GetRegister(3)));
+        break;
+    case -20: // mach_port_move_member
+        jit_ptr->SetRegister(0, dserver_rpc_mach_port_move_member(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1), jit_ptr->GetRegister(2)));
+        break;
+    case -22: // mach_port_insert_member
+        jit_ptr->SetRegister(0, dserver_rpc_mach_port_insert_member(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1), jit_ptr->GetRegister(2)));
+        break;
+    case -23: // mach_port_extract_member
+        jit_ptr->SetRegister(0, dserver_rpc_mach_port_extract_member(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1), jit_ptr->GetRegister(2)));
+        break;
+    case -24: { // mach_port_construct
+        constexpr size_t options_size = 24;
+        void* options = guest_buffer(jit_ptr->GetRegister(1), options_size);
+        auto* name = reinterpret_cast<uint32_t*>(
+                guest_buffer(jit_ptr->GetRegister(3), sizeof(uint32_t)));
+        const int result = options && name ? dserver_rpc_mach_port_construct(
+                jit_ptr->GetRegister(0), options, jit_ptr->GetRegister(2), name) : 4;
+        jit_ptr->SetRegister(0, static_cast<uint32_t>(result));
+        break;
+    }
+    case -25: // mach_port_destruct
+        jit_ptr->SetRegister(0, dserver_rpc_mach_port_destruct(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1),
+                jit_ptr->GetRegister(2), jit_ptr->GetRegister(3)));
+        break;
+    case -91: { // mk_timer_create
+        uint32_t name = 0;
+        const int status = dserver_rpc_mk_timer_create(&name);
+        jit_ptr->SetRegister(0, status == 0 ? name : 0);
+        break;
+    }
+    case -92: // mk_timer_destroy
+        jit_ptr->SetRegister(0, dserver_rpc_mk_timer_destroy(jit_ptr->GetRegister(0)));
+        break;
+    case -93: // mk_timer_arm
+        jit_ptr->SetRegister(0, dserver_rpc_mk_timer_arm(
+                jit_ptr->GetRegister(0), jit_ptr->GetRegister(1)));
+        break;
+    case -94: { // mk_timer_cancel
+        const uint64_t address = jit_ptr->GetRegister(1);
+        auto* result_time = reinterpret_cast<uint64_t*>(guest_buffer(address, sizeof(uint64_t)));
+        const int status = address && !result_time ? 4 :
+            dserver_rpc_mk_timer_cancel(jit_ptr->GetRegister(0), result_time);
+        jit_ptr->SetRegister(0, static_cast<uint32_t>(status));
+        break;
+    }
+    case MACH_TRAP_MSG_OVERWRITE:
     case MACH_TRAP_MSG:
         mach_msg_trap();
         break;
@@ -564,21 +2718,27 @@ void Arm64JitCallbacks::handle_mach_trap() {
     case MACH_TRAP_HOST_SELF:
         mach_host_self();
         break;
-    case MACH_TRAP_VM_ALLOCATE:
-        vm_allocate_trap();
-        break;
     case MACH_TRAP_VM_DEALLOCATE:
         vm_deallocate_trap();
         break;
     case MACH_TRAP_VM_PROTECT:
         vm_protect_trap();
         break;
+    case MACH_TRAP_VM_ALLOCATE:
     case MACH_TRAP_VM_MAP:
         vm_map_trap();
         break;
     case MACH_TRAP_MACH_TIME:
         mach_absolute_time_trap();
         break;
+    case MACH_TRAP_TIMEBASE_INFO: {
+        const uint32_t timebase[]{1, 1}; // mach_absolute_time returns nanoseconds.
+        auto* output = guest_buffer(jit_ptr->GetRegister(0), sizeof(timebase));
+        if (output)
+            std::memcpy(output, timebase, sizeof(timebase));
+        jit_ptr->SetRegister(0, output ? 0 : 4); // KERN_INVALID_ARGUMENT
+        break;
+    }
     case MACH_TRAP_SWITCH:
         thread_switch_trap();
         break;
@@ -594,25 +2754,16 @@ void Arm64JitCallbacks::handle_mach_trap() {
     case MACH_TRAP_SEMAPHORE_WAIT_SIGNAL:
         semaphore_wait_signal_trap();
         break;
-    case MACH_TRAP_TASK_GET_SPECIAL_PORT:
-        task_get_special_port_trap();
-        break;
-    case MACH_TRAP_TASK_SET_SPECIAL_PORT:
-        task_set_special_port_trap();
-        break;
     case MACH_TRAP_PID_FOR_TASK:
         pid_for_task_trap();
         break;
     case MACH_TRAP_TASK_NAME_FOR_PID:
         task_name_for_pid_trap();
         break;
-    case MACH_TRAP_BOOTSTRAP_REGISTER:
-        bootstrap_register_trap();
-        break;
     default:
         fprintf(stderr, "arm64 JIT: unhandled mach trap %lld (0x%llx)\n",
                 (long long)trap_num, (long long)trap_num);
-        jit_ptr->SetRegister(0, 0); // KERN_SUCCESS for unknown
+        jit_ptr->SetRegister(0, 46); // KERN_NOT_SUPPORTED
         jit_ptr->SetRegister(1, 0);
         break;
     }
@@ -621,27 +2772,188 @@ void Arm64JitCallbacks::handle_mach_trap() {
 // ---------------------------------------------------------------------------
 // Unix syscall dispatch
 // ---------------------------------------------------------------------------
-void Arm64JitCallbacks::handle_unix_syscall() {
-    int64_t syscall_num = (int64_t)jit_ptr->GetRegister(16); // x16 = syscall number
-    uint64_t a[7];
-    for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i); // x0..x6 = args
+int Arm64JitCallbacks::create_guest_thread(const uint64_t* args) {
+    constexpr uint32_t custom_stack = 0x01000000;
+    constexpr uint32_t suspended = 0x20000000;
+    constexpr uint32_t tsd_base_set = 0x10000000;
+    const auto stack = args[2];
+    const auto self = args[3];
+    const auto flags = static_cast<uint32_t>(args[4]);
+    auto space = address_space_.shared_from_this();
+    if (!space->thread_entry || !(flags & custom_stack) || (flags & suspended) ||
+        (stack & 15) || stack < 16 || !guest_buffer(stack - 16, 16))
+        return EINVAL;
+    auto* port_slot = guest_buffer(self + space->tsd_offset + space->thread_port_offset, sizeof(uint32_t));
+    if (!self || !port_slot || !guest_buffer(self + space->tsd_offset, sizeof(uint64_t)))
+        return EFAULT;
 
-    // Default: set x0=ret, x1=errno (0=success)
+    std::promise<int> started;
+    auto status = started.get_future();
+    size_t processor = 1;
+    {
+        std::lock_guard<std::mutex> lock(space->mutex);
+        while (processor < space->processor_count && space->workers.test(processor))
+            ++processor;
+        if (processor == space->processor_count)
+            return EAGAIN;
+        space->workers.set(processor);
+    }
+    const auto function = args[0];
+    const auto argument = args[1];
+    try {
+        std::thread([space, processor, stack, self, function, argument, flags, port_slot,
+                     root = root_path, started = std::move(started)]() mutable {
+            Arm64JitCallbacks child(*space);
+            child.root_path = std::move(root);
+            child.tpidrro_el0 = self + space->tsd_offset;
+            const int fd = __mldr_create_rpc_socket();
+            __mldr_worker_rpc_socket_fd = fd;
+            int stack_marker;
+            const bool checked_in = fd >= 0 && dserver_rpc_checkin(false, &stack_marker, -1) == 0;
+            uint32_t port = 0;
+            if (!checked_in || dserver_rpc_thread_self_trap(&port) < 0 || !port ||
+                dserver_rpc_set_thread_handles(self, child.tpidrro_el0 + space->dispatch_offset) < 0) {
+                started.set_value(EAGAIN);
+            } else {
+                std::memcpy(port_slot, &port, sizeof(port));
+                Dynarmic::A64::UserConfig config;
+                config.callbacks = &child;
+                config.processor_id = processor;
+                config.global_monitor = &space->monitor;
+                config.tpidrro_el0 = &child.tpidrro_el0;
+                config.tpidr_el0 = &child.tpidr_el0;
+                config.enable_cycle_counting = false;
+                config.code_cache_size = 32ULL * 1024 * 1024;
+                Dynarmic::A64::Jit jit(config);
+                child.jit_ptr = &jit;
+                jit.SetPC(space->thread_entry);
+                jit.SetSP(stack);
+                jit.SetRegister(0, self);
+                jit.SetRegister(1, port);
+                jit.SetRegister(2, function);
+                jit.SetRegister(3, argument);
+                jit.SetRegister(4, stack);
+                jit.SetRegister(5, flags | tsd_base_set);
+                started.set_value(0);
+                if (jit.Run() != Dynarmic::HaltReason::UserDefined1)
+                    _exit(1);
+            }
+            if (checked_in)
+                dserver_rpc_checkout(-1, false);
+            if (fd >= 0)
+                __mldr_close_rpc_socket(fd);
+            space->monitor.ClearProcessor(processor);
+            std::lock_guard<std::mutex> lock(space->mutex);
+            space->workers.reset(processor);
+        }).detach();
+    } catch (const std::system_error&) {
+        std::lock_guard<std::mutex> lock(space->mutex);
+        space->workers.reset(processor);
+        return EAGAIN;
+    }
+    return status.get();
+}
+
+void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
+    const unsigned first_arg = darwin_abi && jit_ptr->GetRegister(16) == 0 ? 1 : 0;
+    const int32_t syscall_num = static_cast<int32_t>(jit_ptr->GetRegister(first_arg ? 0 : 16));
+    uint64_t a[8];
+    for (unsigned i = 0; i < 8; ++i)
+        a[i] = jit_ptr->GetRegister(i + first_arg);
+
     auto set_result = [&](uint64_t ret, uint64_t err) {
-        jit_ptr->SetRegister(0, ret);
-        jit_ptr->SetRegister(1, err);
+        if (darwin_abi) {
+            constexpr uint32_t carry = 1u << 29;
+            jit_ptr->SetPstate((jit_ptr->GetPstate() & ~carry) | (err ? carry : 0));
+            jit_ptr->SetRegister(0, err ? err : ret);
+        } else {
+            jit_ptr->SetRegister(0, ret);
+            jit_ptr->SetRegister(1, err);
+        }
     };
     auto set_error = [&](int bsd_err) {
-        jit_ptr->SetRegister(0, (uint64_t)-1);
-        jit_ptr->SetRegister(1, (uint64_t)bsd_err);
+        set_result(static_cast<uint64_t>(-1), bsd_err);
     };
 
     switch (syscall_num) {
+    case 220: // getattrlist
+        set_error(45); // ENOTSUP lets callers such as realpath fall back to lstat.
+        break;
+    case 327: // issetugid
+        set_result(getuid() != geteuid() || getgid() != getegid(), 0);
+        break;
+    case 478: // bsdthread_ctl
+        if (a[0] == 0x800) // BSDTHREAD_CTL_QOS_MAX_PARALLELISM
+            set_result(1, 0);
+        else
+            set_error(EINVAL);
+        break;
+    case 367: // workq_open
+        set_result(0, 0);
+        break;
+    case 368: // workq_kernreturn
+        if (a[0] == 0x400) { // WQOPS_SETUP_DISPATCH
+            // The native Darling backend accepts this registration as well.
+            if (a[2] < sizeof(uint64_t) || !guest_buffer(a[1], a[2]))
+                set_error(EINVAL);
+            else
+                set_result(0, 0);
+        } else {
+            set_error(45); // ENOTSUP
+        }
+        break;
+    case 360: { // bsdthread_create
+        const int error = create_guest_thread(a);
+        set_result(a[3], error);
+        break;
+    }
+    case 361: { // bsdthread_terminate
+        if (__mldr_worker_rpc_socket_fd < 0) {
+            set_error(EINVAL);
+            break;
+        }
+        const auto length = page_round(a[1]);
+        if (length && is_identity_mapping(a[0], length) &&
+            munmap(reinterpret_cast<void*>(a[0]), length) == 0)
+            remove_mapping(a[0], length);
+        if (a[3])
+            dserver_rpc_semaphore_signal(a[3]);
+        jit_ptr->HaltExecution(Dynarmic::HaltReason::UserDefined1);
+        break;
+    }
+    case 366: { // bsdthread_register
+        // Read the common prefix of the versioned, packed registration data.
+        constexpr size_t dispatch_offset = 8;
+        constexpr size_t tsd_offset = 24;
+        constexpr size_t port_offset = 32;
+        const auto* registration = guest_buffer(a[3], port_offset + sizeof(uint32_t));
+        const auto* self_slot = guest_buffer(tpidrro_el0 & ~7ULL, sizeof(uint64_t));
+        if (!registration || !self_slot || a[4] < port_offset + sizeof(uint32_t)) {
+            set_error(EINVAL);
+            break;
+        }
+        uint64_t self;
+        uint64_t queue_offset;
+        uint32_t tsd;
+        std::memcpy(&self, self_slot, sizeof(self));
+        std::memcpy(&queue_offset, registration + dispatch_offset, sizeof(queue_offset));
+        std::memcpy(&tsd, registration + tsd_offset, sizeof(tsd));
+        if (!self || dserver_rpc_set_thread_handles(self, self + tsd + queue_offset) < 0) {
+            set_error(EINVAL);
+            break;
+        }
+        address_space_.thread_entry = a[0];
+        address_space_.tsd_offset = tsd;
+        address_space_.dispatch_offset = queue_offset;
+        std::memcpy(&address_space_.thread_port_offset, registration + port_offset, sizeof(uint32_t));
+        set_result(0, 0);
+        break;
+    }
     case SYS_exit: {
         _exit((int)a[0]); // unreachable
         break;
     }
+    case 396: // read_nocancel
     case SYS_read: {
         uint8_t* buf = host_pointer(a[1]);
         if (!buf) { set_error(14); break; } // EFAULT
@@ -649,6 +2961,15 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
+    case DARWIN_SYS_pread_nocancel:
+    case SYS_pread: {
+        auto* buffer = host_pointer(a[1]);
+        if (!buffer && a[2]) { set_error(14); break; }
+        const ssize_t n = pread(static_cast<int>(a[0]), buffer, a[2], a[3]);
+        set_result(n, n < 0 ? errno : 0);
+        break;
+    }
+    case 397: // write_nocancel
     case SYS_write: {
         uint8_t* buf = host_pointer(a[1]);
         if (!buf) { set_error(14); break; } // EFAULT
@@ -656,13 +2977,15 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
+    case 398: // open_nocancel
     case SYS_open: {
-        char* path = (char*)host_pointer(a[0]);
+        const auto path = guest_path(a[0]);
         if (!path) { set_error(14); break; }
-        int fd = open(path, (int)a[1], (mode_t)a[2]);
+        int fd = open(path->c_str(), (int)a[1], (mode_t)a[2]);
         set_result((fd < 0) ? (uint64_t)-1 : (uint64_t)fd, (fd < 0) ? (uint64_t)errno : 0);
         break;
     }
+    case 399: // close_nocancel
     case SYS_close: {
         int r = close((int)a[0]);
         set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
@@ -686,52 +3009,161 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
-    case SYS_mmap: {
-        // Darwin mmap: mmap(addr, len, prot, flags, fd, offset)
-        // On arm64 Darwin, the offset is shifted (PAGE_SHIFT=12)
-        uint64_t addr = a[0];
-        uint64_t len = a[1];
-        int prot = (int)a[2];
-        int flags = (int)a[3];
-        int fd = (int)a[4];
-        off_t offset = (off_t)a[5] << 12; // Darwin passes offset in pages
-        
-        // Translate Darwin prot to Linux prot
-        int linux_prot = 0;
-        if (prot & 0x1) linux_prot |= PROT_READ;
-        if (prot & 0x2) linux_prot |= PROT_WRITE;
-        if (prot & 0x4) linux_prot |= PROT_EXEC;
-        
-        // Translate flags
-        int linux_flags = 0;
-        if (flags & 0x1) linux_flags |= MAP_SHARED;
-        if (flags & 0x2) linux_flags |= MAP_PRIVATE;
-        if (flags & 0x1000) linux_flags |= MAP_FIXED;
-        if (flags & 0x100) linux_flags |= MAP_ANONYMOUS;
-        
-        // If MAP_FIXED is set, the addr is a hint; otherwise kernel picks
-        void* result = mmap((void*)(uintptr_t)(addr ? addr : 0),
-                           (size_t)len, linux_prot,
-                           linux_flags ? linux_flags : (MAP_PRIVATE | MAP_ANONYMOUS),
-                           fd, offset);
-        if (result == MAP_FAILED) {
-            set_error(12); // ENOMEM
-        } else {
-            // Register mapping
-            if (len > 0 && linux_flags & MAP_FIXED) {
-                std::lock_guard<std::mutex> lk(mu_);
-                mappings_.push_back({addr, addr + len, (uint8_t*)result});
-            }
-            set_result((uint64_t)(uintptr_t)result, 0);
+    case 345: // statfs64
+    case 346: { // fstatfs64
+        struct GuestStatFs {
+            uint32_t block_size;
+            int32_t io_size;
+            uint64_t blocks, free_blocks, available_blocks, files, free_files;
+            int32_t fsid[2];
+            uint32_t owner, type, flags, subtype;
+            char type_name[16];
+            char mounted_on[1024];
+            char mounted_from[1024];
+            uint32_t extended_flags, reserved[7];
+        };
+        static_assert(sizeof(GuestStatFs) == 2168);
+        auto* output = guest_buffer(a[1], sizeof(GuestStatFs));
+        if (!output) {
+            set_error(EFAULT);
+            break;
         }
+        struct statfs fs;
+        int result;
+        if (syscall_num == 345) {
+            const auto path = guest_path(a[0]);
+            if (!path) {
+                set_error(EFAULT);
+                break;
+            }
+            result = statfs(path->c_str(), &fs);
+        } else {
+            result = fstatfs(a[0], &fs);
+        }
+        if (result < 0) {
+            set_error(errno);
+            break;
+        }
+        GuestStatFs guest{};
+        guest.block_size = fs.f_bsize;
+        guest.io_size = fs.f_bsize;
+        guest.blocks = fs.f_blocks;
+        guest.free_blocks = fs.f_bfree;
+        guest.available_blocks = fs.f_bavail;
+        guest.files = fs.f_files;
+        guest.free_files = fs.f_ffree;
+        static_assert(sizeof(guest.fsid) == sizeof(fs.f_fsid));
+        std::memcpy(guest.fsid, &fs.f_fsid, sizeof(guest.fsid));
+        guest.type = fs.f_type;
+        if (fs.f_flags & ST_RDONLY) guest.flags |= 0x1;
+        if (fs.f_flags & ST_SYNCHRONOUS) guest.flags |= 0x2;
+        if (fs.f_flags & ST_NOEXEC) guest.flags |= 0x4;
+        if (fs.f_flags & ST_NOSUID) guest.flags |= 0x8;
+        if (fs.f_flags & ST_NODEV) guest.flags |= 0x10;
+        std::memcpy(output, &guest, sizeof(guest));
+        set_result(0, 0);
+        break;
+    }
+    case 344: { // getdirentries64
+        struct __attribute__((packed)) GuestDirentHeader {
+            uint64_t inode, next_offset;
+            uint16_t length, name_length;
+            uint8_t type;
+        };
+        auto* output = guest_buffer(a[1], a[2]);
+        auto* position = a[3] ? guest_buffer(a[3], sizeof(uint64_t)) : nullptr;
+        if ((a[2] && !output) || (a[3] && !position)) {
+            set_error(EFAULT);
+            break;
+        }
+        const int fd = a[0];
+        const auto initial_offset = lseek(fd, 0, SEEK_CUR);
+        if (initial_offset < 0) {
+            set_error(errno);
+            break;
+        }
+        alignas(struct dirent64) char input[4096];
+        const auto bytes = getdents64(fd, input, sizeof(input));
+        if (bytes < 0) {
+            set_error(errno);
+            break;
+        }
+        uint64_t next_offset = initial_offset;
+        size_t written = 0;
+        size_t offset = 0;
+        while (offset < static_cast<size_t>(bytes)) {
+            const auto* entry = reinterpret_cast<const struct dirent64*>(input + offset);
+            const auto name_length = std::strlen(entry->d_name);
+            const auto length = (sizeof(GuestDirentHeader) + name_length + 1 + 3) & ~size_t{3};
+            if (length > a[2] - written)
+                break;
+            const GuestDirentHeader header{
+                entry->d_ino, static_cast<uint64_t>(entry->d_off),
+                static_cast<uint16_t>(length), static_cast<uint16_t>(name_length),
+                entry->d_type,
+            };
+            auto* record = output + written;
+            std::memset(record, 0, length);
+            std::memcpy(record, &header, sizeof(header));
+            std::memcpy(record + sizeof(header), entry->d_name, name_length);
+            next_offset = entry->d_off;
+            offset += entry->d_reclen;
+            written += length;
+        }
+        if (offset < static_cast<size_t>(bytes)) {
+            if (lseek(fd, next_offset, SEEK_SET) < 0) {
+                set_error(errno);
+                break;
+            }
+            if (!written) {
+                set_error(EINVAL);
+                break;
+            }
+        }
+        if (position) {
+            const uint64_t start = initial_offset;
+            std::memcpy(position, &start, sizeof(start));
+        }
+        set_result(written, 0);
+        break;
+    }
+    case SYS_mmap: {
+        constexpr int darwin_map_fixed = 0x0010;
+        constexpr int darwin_map_anon = 0x1000;
+        const auto address = a[0];
+        const auto size = a[1];
+        const auto prot = static_cast<int>(a[2]);
+        const auto flags = static_cast<int>(a[3]);
+        const auto fd = static_cast<int>(a[4]);
+        const auto offset = static_cast<off_t>(a[5]);
+        int linux_flags = flags & 0x3; // MAP_SHARED and MAP_PRIVATE have the same values.
+        if (flags & darwin_map_anon)
+            linux_flags |= MAP_ANONYMOUS;
+        if (flags & darwin_map_fixed) {
+            if (!is_identity_mapping(address, size)) { set_error(22); break; }
+            linux_flags |= MAP_FIXED;
+        }
+        void* result = mmap(reinterpret_cast<void*>(address), size, prot & 7,
+                            linux_flags, fd, offset);
+        if (result == MAP_FAILED) {
+            set_error(errno);
+            break;
+        }
+        if (!(linux_flags & MAP_FIXED))
+            add_mapping(reinterpret_cast<uintptr_t>(result), page_round(size), static_cast<uint8_t*>(result));
+        set_result(reinterpret_cast<uintptr_t>(result), 0);
         break;
     }
     case SYS_munmap: {
-        int r = munmap((void*)(uintptr_t)a[0], (size_t)a[1]);
-        set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
+        const auto length = page_round(a[1]);
+        if (!is_identity_mapping(a[0], length)) { set_error(22); break; }
+        if (munmap(reinterpret_cast<void*>(a[0]), length) < 0) { set_error(errno); break; }
+        remove_mapping(a[0], length);
+        set_result(0, 0);
         break;
     }
     case SYS_mprotect: {
+        if (!is_identity_mapping(a[0], a[1])) { set_error(22); break; }
         int linux_prot = 0;
         if (a[2] & 0x1) linux_prot |= PROT_READ;
         if (a[2] & 0x2) linux_prot |= PROT_WRITE;
@@ -740,7 +3172,15 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
+    case 406: // fcntl_nocancel
     case SYS_fcntl: {
+        constexpr int darwin_f_check_lv = 98;
+        if (a[1] == darwin_f_check_lv) {
+            // Match the native Darling fcntl implementation.
+            const int r = fcntl(static_cast<int>(a[0]), F_GETFD);
+            set_result(0, r < 0 ? errno : 0);
+            break;
+        }
         int r = fcntl((int)a[0], (int)a[1], (long)a[2]);
         set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
         break;
@@ -790,6 +3230,133 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
+    case 54: { // Darwin ioctl
+        constexpr uint64_t darwin_fionbio = 0x8004667e;
+        if (a[1] != darwin_fionbio) {
+            set_error(25); // ENOTTY
+            break;
+        }
+        auto* value = guest_buffer(a[2], sizeof(int));
+        if (!value) {
+            set_error(EFAULT);
+            break;
+        }
+        const int result = ioctl(a[0], FIONBIO, value);
+        set_result(result, result < 0 ? errno : 0);
+        break;
+    }
+    case 29: // recvfrom
+    case 133: { // sendto
+        if (a[4] || a[3]) {
+            set_error(45); // ENOTSUP
+            break;
+        }
+        auto* buffer = guest_buffer(a[1], a[2]);
+        if (a[2] && !buffer) {
+            set_error(EFAULT);
+            break;
+        }
+        const auto result = syscall_num == 133 ? send(a[0], buffer, a[2], 0)
+                                               : recv(a[0], buffer, a[2], 0);
+        set_result(result, result < 0 ? (errno == EAGAIN ? 35 : errno) : 0);
+        break;
+    }
+    case 135: { // socketpair
+        auto* output = guest_buffer(a[3], 2 * sizeof(int));
+        if (!output) {
+            set_error(EFAULT);
+            break;
+        }
+        if (a[0] != AF_UNIX) {
+            set_error(47); // EAFNOSUPPORT
+            break;
+        }
+        int pair[2];
+        const int result = socketpair(AF_UNIX, a[1], a[2], pair);
+        if (result == 0)
+            std::memcpy(output, pair, sizeof(pair));
+        set_result(result, result < 0 ? errno : 0);
+        break;
+    }
+    case SYS_select:
+    case 407: { // select_nocancel
+        const auto count = static_cast<int32_t>(a[0]);
+        if (count < 0 || count > 1024 * 1024) {
+            set_error(EINVAL);
+            break;
+        }
+        const size_t guest_bytes = ((count + 31) / 32) * sizeof(uint32_t);
+        const size_t host_words = (guest_bytes + sizeof(unsigned long) - 1) / sizeof(unsigned long);
+        std::vector<unsigned long> sets[3];
+        uint8_t* guest_sets[3] = {};
+        bool valid = true;
+        for (unsigned index = 0; index < 3; ++index) {
+            if (!a[index + 1] || !guest_bytes)
+                continue;
+            guest_sets[index] = guest_buffer(a[index + 1], guest_bytes);
+            if (!guest_sets[index]) {
+                valid = false;
+                break;
+            }
+            sets[index].resize(host_words);
+            std::memcpy(sets[index].data(), guest_sets[index], guest_bytes);
+        }
+
+        timeval timeout{};
+        if (a[4]) {
+            struct GuestTimeval {
+                int64_t seconds;
+                int32_t microseconds;
+                int32_t padding;
+            } value;
+            const auto* input = guest_buffer(a[4], sizeof(value));
+            if (input) {
+                std::memcpy(&value, input, sizeof(value));
+                timeout = {value.seconds, value.microseconds};
+            } else {
+                valid = false;
+            }
+        }
+        if (!valid) {
+            set_error(EFAULT);
+            break;
+        }
+        const long result = syscall(__NR_select, count, sets[0].data(), sets[1].data(),
+                                    sets[2].data(), a[4] ? &timeout : nullptr);
+        if (result >= 0) {
+            for (unsigned index = 0; index < 3; ++index) {
+                if (guest_sets[index])
+                    std::memcpy(guest_sets[index], sets[index].data(), guest_bytes);
+            }
+        }
+        set_result(result, result < 0 ? errno : 0);
+        break;
+    }
+    case SYS_getsockopt: {
+        constexpr uint64_t darwin_sol_socket = 0xffff;
+        constexpr uint64_t darwin_so_type = 0x1008;
+        if (a[1] != darwin_sol_socket || a[2] != darwin_so_type) {
+            set_error(42); // ENOPROTOOPT
+            break;
+        }
+        auto* size = guest_buffer(a[4], sizeof(socklen_t));
+        if (!size) {
+            set_error(EFAULT);
+            break;
+        }
+        socklen_t length;
+        std::memcpy(&length, size, sizeof(length));
+        auto* output = guest_buffer(a[3], std::min<size_t>(length, sizeof(int)));
+        if (length && !output) {
+            set_error(EFAULT);
+            break;
+        }
+        const int result = getsockopt(a[0], SOL_SOCKET, SO_TYPE, output, &length);
+        if (result == 0)
+            std::memcpy(size, &length, sizeof(length));
+        set_result(result, result < 0 ? errno : 0);
+        break;
+    }
     case SYS_socket: {
         int r = socket((int)a[0], (int)a[1], (int)a[2]);
         set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
@@ -828,61 +3395,64 @@ void Arm64JitCallbacks::handle_unix_syscall() {
     }
     case SYS_stat:
     case SYS_fstat:
-    case SYS_lstat: {
-        // On arm64 Darwin, stat/fstat/lstat use the same numbers.
-        // The _64 variants shared numbers with other syscalls.
-        char* path = nullptr;
-        int fd = -1;
-        bool use_fd = (syscall_num == SYS_fstat);
-        
-        // struct stat on Darwin is different from Linux. We handle the common case.
-        struct stat buf;
-        int r;
-        if (use_fd) {
-            r = fstat((int)a[0], &buf);
+    case SYS_lstat:
+    case DARWIN_SYS_stat64:
+    case DARWIN_SYS_fstat64:
+    case DARWIN_SYS_lstat64: {
+        struct stat host_stat;
+        int result;
+        if (syscall_num == SYS_fstat || syscall_num == DARWIN_SYS_fstat64) {
+            result = fstat(static_cast<int>(a[0]), &host_stat);
         } else {
-            path = (char*)host_pointer(a[0]);
+            const auto path = guest_path(a[0]);
             if (!path) { set_error(14); break; }
-            if (syscall_num == SYS_lstat)
-                r = lstat(path, &buf);
-            else
-                r = stat(path, &buf);
+            result = syscall_num == SYS_lstat || syscall_num == DARWIN_SYS_lstat64
+                ? lstat(path->c_str(), &host_stat) : stat(path->c_str(), &host_stat);
         }
-        
-        if (r == 0 && a[1] != 0) {
-            uint8_t* host_buf = host_pointer(a[1]);
-            if (host_buf) {
-                // Darwin struct stat is larger; fill what we can
-                // For now just map st_ino, st_mode, st_nlink, st_uid, st_gid, st_size
-                struct darwin_stat {
-                    uint32_t dev;      // 0
-                    uint32_t mode;     // 4
-                    uint64_t nlink;    // 8
-                    uint64_t ino;      // 16
-                    uint32_t uid;      // 24
-                    uint32_t gid;      // 28
-                    uint32_t rdev;     // 32
-                    uint32_t pad0;
-                    int64_t  size;     // 40
-                    int64_t  blksize;  // 48
-                    int64_t  blocks;   // 56
-                    // ... more fields
-                } ds;
-                memset(&ds, 0, sizeof(ds));
-                ds.dev = (uint32_t)buf.st_dev;
-                ds.mode = (uint32_t)buf.st_mode;
-                ds.nlink = (uint64_t)buf.st_nlink;
-                ds.ino = (uint64_t)buf.st_ino;
-                ds.uid = (uint32_t)buf.st_uid;
-                ds.gid = (uint32_t)buf.st_gid;
-                ds.rdev = (uint32_t)buf.st_rdev;
-                ds.size = (int64_t)buf.st_size;
-                ds.blksize = (int64_t)buf.st_blksize;
-                ds.blocks = (int64_t)buf.st_blocks;
-                memcpy(host_buf, &ds, sizeof(ds));
-            }
+        if (result < 0) { set_error(errno); break; }
+
+        struct DarwinStat64 {
+            int32_t device;
+            uint16_t mode;
+            uint16_t links;
+            uint64_t inode;
+            uint32_t uid;
+            uint32_t gid;
+            int32_t special_device;
+            timespec access_time;
+            timespec modification_time;
+            timespec change_time;
+            timespec birth_time;
+            int64_t size;
+            int64_t blocks;
+            int32_t block_size;
+            uint32_t flags;
+            uint32_t generation;
+            int32_t spare;
+            int64_t reserved[2];
+        } guest_stat{};
+        static_assert(sizeof(DarwinStat64) == 144);
+        guest_stat.device = host_stat.st_dev;
+        guest_stat.mode = host_stat.st_mode;
+        guest_stat.links = host_stat.st_nlink;
+        guest_stat.inode = host_stat.st_ino;
+        guest_stat.uid = host_stat.st_uid;
+        guest_stat.gid = host_stat.st_gid;
+        guest_stat.special_device = host_stat.st_rdev;
+        guest_stat.access_time = host_stat.st_atim;
+        guest_stat.modification_time = host_stat.st_mtim;
+        guest_stat.change_time = host_stat.st_ctim;
+        guest_stat.size = host_stat.st_size;
+        guest_stat.blocks = host_stat.st_blocks;
+        guest_stat.block_size = host_stat.st_blksize;
+
+        auto* output = host_pointer(a[1]);
+        if (!output || host_pointer(a[1] + sizeof(guest_stat) - 1) != output + sizeof(guest_stat) - 1) {
+            set_error(14);
+            break;
         }
-        set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
+        std::memcpy(output, &guest_stat, sizeof(guest_stat));
+        set_result(0, 0);
         break;
     }
     case SYS_getcwd: {
@@ -918,6 +3488,18 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         if (!path) { set_error(14); break; }
         int r = rmdir(path);
         set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
+        break;
+    }
+    case 58: { // Darwin readlink
+        const auto path = guest_path(a[0]);
+        const auto size = static_cast<uint32_t>(a[2]);
+        auto* buffer = guest_buffer(a[1], size);
+        if (!size || !path || !buffer) {
+            set_error(size ? EFAULT : EINVAL);
+            break;
+        }
+        const auto result = readlink(path->c_str(), reinterpret_cast<char*>(buffer), size);
+        set_result(result, result < 0 ? errno : 0);
         break;
     }
     case SYS_readlink: {
@@ -960,20 +3542,29 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
-    case SYS_getegid: {
-        set_result(getegid(), 0);
-        break;
-    }
-    case SYS_geteuid: {
-        set_result(geteuid(), 0);
-        break;
-    }
-    case SYS_getgid: {
-        set_result(getgid(), 0);
-        break;
-    }
-    case SYS_getuid: {
-        set_result(getuid(), 0);
+    case SYS_getegid:
+    case SYS_getgid:
+    case SYS_geteuid:
+    case SYS_getuid:
+    case 286: { // gettid, the Darwin per-thread credential query
+        const bool thread_credentials = syscall_num == 286;
+        auto* uid_output = thread_credentials ? guest_buffer(a[0], sizeof(int32_t)) : nullptr;
+        auto* gid_output = thread_credentials ? guest_buffer(a[1], sizeof(int32_t)) : nullptr;
+        if (thread_credentials && ((a[0] && !uid_output) || (a[1] && !gid_output))) {
+            set_error(EFAULT);
+            break;
+        }
+        int32_t uid, gid;
+        if (dserver_rpc_uidgid(-1, -1, &uid, &gid) < 0) {
+            set_error(EIO);
+            break;
+        }
+        if (uid_output)
+            std::memcpy(uid_output, &uid, sizeof(uid));
+        if (gid_output)
+            std::memcpy(gid_output, &gid, sizeof(gid));
+        const bool query_gid = syscall_num == SYS_getgid || syscall_num == SYS_getegid;
+        set_result(thread_credentials ? 0 : static_cast<uint32_t>(query_gid ? gid : uid), 0);
         break;
     }
     case SYS_kill: {
@@ -982,29 +3573,48 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         break;
     }
     case SYS_access: {
-        char* path = (char*)host_pointer(a[0]);
+        const auto path = guest_path(a[0]);
         if (!path) { set_error(14); break; }
-        int r = access(path, (int)a[1]);
+        int r = access(path->c_str(), (int)a[1]);
         set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
-    case SYS_getrlimit: {
-        struct rlimit rl;
-        int r = getrlimit((int)a[0], &rl);
-        if (r == 0 && a[1] != 0) {
-            uint8_t* host_rl = host_pointer(a[1]);
-            if (host_rl) memcpy(host_rl, &rl, sizeof(rl));
-        }
-        set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
-        break;
-    }
+    case SYS_getrlimit:
     case SYS_setrlimit: {
-        uint8_t* host_rl = host_pointer(a[1]);
-        if (!host_rl) { set_error(14); break; }
-        struct rlimit rl;
-        memcpy(&rl, host_rl, sizeof(rl));
-        int r = setrlimit((int)a[0], &rl);
-        set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
+        constexpr uint64_t darwin_infinity = INT64_MAX;
+        constexpr int resources[] = {
+            RLIMIT_CPU, RLIMIT_FSIZE, RLIMIT_DATA, RLIMIT_STACK, RLIMIT_CORE,
+            RLIMIT_AS, RLIMIT_MEMLOCK, RLIMIT_NPROC, RLIMIT_NOFILE,
+        };
+        const auto resource = a[0] & ~uint64_t{0x1000}; // _RLIMIT_POSIX_FLAG
+        if (resource >= sizeof(resources) / sizeof(resources[0])) {
+            set_error(EINVAL);
+            break;
+        }
+        uint64_t guest_limits[2];
+        auto* output = guest_buffer(a[1], sizeof(guest_limits));
+        if (!output) {
+            set_error(EFAULT);
+            break;
+        }
+        int result;
+        if (syscall_num == SYS_getrlimit) {
+            struct rlimit limits;
+            result = getrlimit(resources[resource], &limits);
+            if (!result) {
+                guest_limits[0] = limits.rlim_cur == RLIM_INFINITY ? darwin_infinity : limits.rlim_cur;
+                guest_limits[1] = limits.rlim_max == RLIM_INFINITY ? darwin_infinity : limits.rlim_max;
+                std::memcpy(output, guest_limits, sizeof(guest_limits));
+            }
+        } else {
+            std::memcpy(guest_limits, output, sizeof(guest_limits));
+            const struct rlimit limits{
+                guest_limits[0] == darwin_infinity ? RLIM_INFINITY : guest_limits[0],
+                guest_limits[1] == darwin_infinity ? RLIM_INFINITY : guest_limits[1],
+            };
+            result = setrlimit(resources[resource], &limits);
+        }
+        set_result(0, result < 0 ? errno : 0);
         break;
     }
     case SYS_sysctl: {
@@ -1034,37 +3644,158 @@ void Arm64JitCallbacks::handle_unix_syscall() {
         }
         break;
     }
-    case SYS_gettid: {
-        pid_t tid = (pid_t)syscall(SYS_gettid);
+    case 489: // mremap_encrypted
+        if (a[2] != 0)
+            set_error(45); // ENOTSUP: no guest decryption provider
+        else if ((a[0] & 4095) || a[0] + a[1] < a[0])
+            set_error(22);
+        else
+            set_result(0, 0); // LC_ENCRYPTION_INFO declares unencrypted contents.
+        break;
+    case DARWIN_SYS_getentropy: {
+        const auto size = static_cast<size_t>(a[1]);
+        if (size > 256) { set_error(5); break; } // EIO
+        uint8_t* buffer = host_pointer(a[0]);
+        if (size && (!buffer || !host_pointer(a[0] + size - 1))) { set_error(14); break; }
+        if (size && getentropy(buffer, size) != 0) { set_error(errno); break; }
+        set_result(0, 0);
+        break;
+    }
+    case DARWIN_SYS_thread_selfid: {
+        pid_t tid = gettid();
         set_result((uint64_t)tid, 0);
         break;
     }
-    case SYS_writev: {
-        uint8_t* host_iov = host_pointer(a[1]);
-        if (!host_iov || (int)a[2] <= 0) { set_error(14); break; }
-        int iovcnt = (int)a[2];
-        struct iovec* iov = (struct iovec*)alloca(iovcnt * sizeof(struct iovec));
-        for (int i = 0; i < iovcnt; i++) {
-            uint8_t* iov_base = host_pointer(*(uint64_t*)(host_iov + i * 16));
-            iov[i].iov_base = iov_base;
-            iov[i].iov_len = *(uint64_t*)(host_iov + i * 16 + 8);
+    case SYS_psynch_mutexwait:
+    case SYS_psynch_mutexdrop: {
+        const auto mutex = reinterpret_cast<uintptr_t>(host_pointer(a[0]));
+        if (!mutex) {
+            set_error(EFAULT);
+            break;
         }
-        ssize_t r = writev((int)a[0], iov, iovcnt);
-        set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
+        uint32_t value = 0;
+        const int status = syscall_num == SYS_psynch_mutexwait
+            ? dserver_rpc_psynch_mutexwait(mutex, a[1], a[2], a[3], a[4], &value)
+            : dserver_rpc_psynch_mutexdrop(mutex, a[1], a[2], a[3], a[4], &value);
+        if (status < 0) {
+            set_error(status == -EINTR ? 4 : EIO);
+        } else {
+            set_result(status ? static_cast<uint32_t>(status) : value, 0);
+        }
         break;
     }
-    case SYS_readv: {
-        uint8_t* host_iov = host_pointer(a[1]);
-        if (!host_iov || (int)a[2] <= 0) { set_error(14); break; }
-        int iovcnt = (int)a[2];
-        struct iovec* iov = (struct iovec*)alloca(iovcnt * sizeof(struct iovec));
-        for (int i = 0; i < iovcnt; i++) {
-            uint8_t* iov_base = host_pointer(*(uint64_t*)(host_iov + i * 16));
-            iov[i].iov_base = iov_base;
-            iov[i].iov_len = *(uint64_t*)(host_iov + i * 16 + 8);
+    case 303: // psynch_cvbroad
+    case 304: // psynch_cvsignal
+    case 305: // psynch_cvwait
+    case 312: { // psynch_cvclrprepost
+        const auto cv = reinterpret_cast<uintptr_t>(host_pointer(a[0]));
+        const unsigned mutex_arg = syscall_num == 305 ? 3 : 4;
+        const auto mutex = syscall_num == 312 ? 0 :
+            reinterpret_cast<uintptr_t>(host_pointer(a[mutex_arg]));
+        if (!cv || (syscall_num != 312 && a[mutex_arg] && !mutex)) {
+            set_error(EFAULT);
+            break;
         }
-        ssize_t r = readv((int)a[0], iov, iovcnt);
-        set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
+        uint32_t value = 0;
+        int status;
+        switch (syscall_num) {
+        case 303:
+            status = dserver_rpc_psynch_cvbroad(cv, a[1], a[2], a[3], mutex, a[5], a[6], &value);
+            break;
+        case 304:
+            status = dserver_rpc_psynch_cvsignal(cv, a[1], a[2], a[3], mutex, a[5], a[6], a[7], &value);
+            break;
+        case 305:
+            status = dserver_rpc_psynch_cvwait(cv, a[1], a[2], mutex, a[4], a[5], a[6], a[7], &value);
+            break;
+        default:
+            status = dserver_rpc_psynch_cvclrprepost(cv, a[1], a[2], a[3], a[4], a[5], a[6], &value);
+            break;
+        }
+        if (status < 0) {
+            set_error(status == -EINTR ? 4 : EIO);
+        } else {
+            set_result(status ? static_cast<uint32_t>(status) : value, 0);
+        }
+        break;
+    }
+    case 515: // ulock_wait
+    case 516: { // ulock_wake
+        constexpr uint32_t no_errno = 0x01000000;
+        constexpr uint32_t wake_all = 0x00000100;
+        constexpr uint32_t wake_thread = 0x00000200;
+        const auto operation = static_cast<uint32_t>(a[0]);
+        const auto opcode = operation & 0xff;
+        auto* address = guest_buffer(a[1], sizeof(uint32_t));
+        int error = 0;
+        uint64_t result = 0;
+        if (opcode != 1 && opcode != 2) {
+            error = EINVAL;
+        } else if (!address) {
+            error = EFAULT;
+        } else if (syscall_num == 515) {
+            const auto timeout = static_cast<uint32_t>(a[3]);
+            const timespec interval{timeout / 1000000, (timeout % 1000000) * 1000};
+            const long status = syscall(__NR_futex, address, FUTEX_WAIT_PRIVATE,
+                                        static_cast<uint32_t>(a[2]), timeout ? &interval : nullptr);
+            if (status == 0 || errno == EAGAIN) {
+                result = 1;
+            } else {
+                error = errno == ETIMEDOUT ? 60 : errno;
+            }
+        } else {
+            // Match Darling's native fallback for a wake directed at a specific thread.
+            const int count = operation & (wake_all | wake_thread) ? std::numeric_limits<int>::max() : 1;
+            if (syscall(__NR_futex, address, FUTEX_WAKE_PRIVATE, count) < 0)
+                error = errno;
+        }
+        if (error && (operation & no_errno))
+            set_result(static_cast<uint64_t>(-error), 0);
+        else
+            set_result(result, error);
+        break;
+    }
+    case 333: { // pthread_canceled
+        const int result = dserver_rpc_pthread_canceled(static_cast<int32_t>(a[0]));
+        set_result(result, result < 0 ? -result : 0);
+        break;
+    }
+    case SYS_writev:
+    case SYS_readv:
+    case 411: // readv_nocancel
+    case 412: { // writev_nocancel
+        struct GuestIovec {
+            uint64_t base;
+            uint64_t size;
+        };
+        constexpr unsigned max_vectors = 1024;
+        const auto count = static_cast<uint32_t>(a[2]);
+        if (count > max_vectors) {
+            set_error(EINVAL);
+            break;
+        }
+        const auto* input = guest_buffer(a[1], count * sizeof(GuestIovec));
+        if (count && !input) {
+            set_error(EFAULT);
+            break;
+        }
+        struct iovec vectors[max_vectors];
+        unsigned index = 0;
+        for (; index < count; ++index) {
+            GuestIovec entry;
+            std::memcpy(&entry, input + index * sizeof(entry), sizeof(entry));
+            auto* buffer = guest_buffer(entry.base, entry.size);
+            if (entry.size && !buffer)
+                break;
+            vectors[index] = {buffer, static_cast<size_t>(entry.size)};
+        }
+        if (index != count) {
+            set_error(EFAULT);
+            break;
+        }
+        const bool writing = syscall_num == SYS_writev || syscall_num == 412;
+        const auto result = writing ? writev(a[0], vectors, count) : readv(a[0], vectors, count);
+        set_result(result, result < 0 ? errno : 0);
         break;
     }
     case SYS_madvise: {
@@ -1093,133 +3824,71 @@ void Arm64JitCallbacks::handle_unix_syscall() {
 // mach_msg trap - the core of all Mach IPC
 // In Darwin arm64: mach_msg(msg, option, send_size, rcv_size, rcv_name, timeout, notify)
 void Arm64JitCallbacks::mach_msg_trap() {
-    uint64_t a[7];
-    for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
-
-    uint8_t* msg = host_pointer(a[0]);  // msg buffer
-    uint32_t option = (uint32_t)a[1];
-    uint32_t send_size = (uint32_t)a[2];
-    uint32_t rcv_size = (uint32_t)a[3];
-    uint32_t rcv_name = (uint32_t)a[4];  // receive port name
-    uint64_t timeout = a[5];
-    uint32_t notify = (uint32_t)a[6];
-
-    if (!msg) {
-        fprintf(stderr, "arm64 JIT: mach_msg: null msg buffer\n");
-        jit_ptr->SetRegister(0, (uint64_t)-1); // KERN_INVALID_ARGUMENT
-        jit_ptr->SetRegister(1, 0);
-        return;
+    const bool overwrite = static_cast<int32_t>(jit_ptr->GetRegister(16)) == MACH_TRAP_MSG_OVERWRITE;
+    auto* msg = host_pointer(jit_ptr->GetRegister(0));
+    auto* receive_msg = overwrite ? host_pointer(jit_ptr->GetRegister(7)) : msg;
+    const int32_t option = jit_ptr->GetRegister(1);
+    int result;
+    do {
+        result = dserver_rpc_mach_msg_overwrite(msg, option, jit_ptr->GetRegister(2),
+                jit_ptr->GetRegister(3), jit_ptr->GetRegister(4), jit_ptr->GetRegister(5),
+                jit_ptr->GetRegister(6), receive_msg);
+    } while (result == -EINTR && !(option & (0x40 | 0x400)));
+    if (result == -EINTR)
+        result = (option & 0x1) && (option & 0x40) ? 0x10000007 : 0x10004005;
+    else if (result < 0) {
+        fprintf(stderr, "arm64 JIT: mach_msg RPC failed: %d\n", result);
+        result = 0x10000003; // MACH_SEND_INVALID_DEST
     }
-
-    // Parse basic Mach message header
-    // mach_msg_header_t is: msgh_bits(4) + msgh_size(4) + msgh_remote_port(4) + msgh_local_port(4) + msgh_voucher_port(4) + msgh_id(4)
-    uint32_t msgh_bits = *(uint32_t*)msg;
-    uint32_t msgh_size = *(uint32_t*)(msg + 4);
-    uint32_t msgh_remote_port = *(uint32_t*)(msg + 8);
-    uint32_t msgh_local_port = *(uint32_t*)(msg + 12);
-    uint32_t msgh_id = *(uint32_t*)(msg + 20);
-
-    // Determine if send or receive
-    if (option & 0x1) {  // MACH_SEND_MSG
-        // Sending a message
-        if (connect_darlingserver()) {
-            // Forward to darlingserver via the RPC socket
-            send_mach_message_to_server(msg, msgh_size);
-        } else {
-            fprintf(stderr, "arm64 JIT: mach_msg: cannot connect to darlingserver\n");
-            jit_ptr->SetRegister(0, (uint64_t)-1);
-            jit_ptr->SetRegister(1, 0);
-            return;
-        }
-    } else {
-        // Receive mode - just return success immediately
-        // In a full implementation we'd block until a message arrives
-        // For bootstrap, return MACH_RCV_TIMED_OUT
-        jit_ptr->SetRegister(0, (uint64_t)0x2000003); // MACH_RCV_TIMED_OUT
-        jit_ptr->SetRegister(1, 0);
-        return;
-    }
-
-    // On success, fill in the reply
-    jit_ptr->SetRegister(0, 0); // MACH_MSG_SUCCESS
-    jit_ptr->SetRegister(1, 0);
+    jit_ptr->SetRegister(0, static_cast<uint32_t>(result));
 }
 
 void Arm64JitCallbacks::mach_reply_port() {
-    // Allocate a new Mach port. For the JIT, we use a simple counter.
-    static uint32_t next_port = 100;
-    uint32_t port = __sync_fetch_and_add(&next_port, 1);
-    jit_ptr->SetRegister(0, (uint64_t)port);
-    jit_ptr->SetRegister(1, 0);
+    uint32_t port = 0;
+    dserver_rpc_mach_reply_port(&port);
+    jit_ptr->SetRegister(0, port);
 }
 
 void Arm64JitCallbacks::mach_thread_self() {
-    // Return a fake thread port
-    static uint32_t thread_port = 10;
-    jit_ptr->SetRegister(0, (uint64_t)thread_port);
-    jit_ptr->SetRegister(1, 0);
+    uint32_t port = 0;
+    dserver_rpc_thread_self_trap(&port);
+    jit_ptr->SetRegister(0, port);
 }
 
 void Arm64JitCallbacks::mach_task_self() {
-    // Return a fake task port
-    static uint32_t task_port = 20;
-    jit_ptr->SetRegister(0, (uint64_t)task_port);
-    jit_ptr->SetRegister(1, 0);
+    uint32_t port = 0;
+    dserver_rpc_task_self_trap(&port);
+    jit_ptr->SetRegister(0, port);
 }
 
 void Arm64JitCallbacks::mach_host_self() {
-    // Return a fake host port
-    static uint32_t host_port = 30;
-    jit_ptr->SetRegister(0, (uint64_t)host_port);
-    jit_ptr->SetRegister(1, 0);
-}
-
-void Arm64JitCallbacks::vm_allocate_trap() {
-    uint64_t a[7];
-    for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
-
-    // vm_allocate(task, addr, size, flags)
-    // a[0]=task, a[1]=*addr (pointer to result address), a[2]=size, a[3]=flags
-    uint64_t size = a[2];
-    uint64_t flags = a[3];
-
-    // Round up to page
-    size = (size + 4095) & ~4095ULL;
-
-    uint8_t* host = (uint8_t*)mmap(NULL, size, PROT_READ | PROT_WRITE,
-                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (host == MAP_FAILED) {
-        jit_ptr->SetRegister(0, (uint64_t)3); // KERN_RESOURCE_SHORTAGE
-        jit_ptr->SetRegister(1, 0);
-        return;
-    }
-
-    // Write the allocated address back to the guest
-    uint8_t* addr_ptr = host_pointer(a[1]);
-    if (addr_ptr) {
-        uint64_t guest_addr = (uint64_t)(uintptr_t)host;
-        memcpy(addr_ptr, &guest_addr, sizeof(guest_addr));
-        
-        std::lock_guard<std::mutex> lk(mu_);
-        mappings_.push_back({guest_addr, guest_addr + size, host});
-    }
-
-    jit_ptr->SetRegister(0, 0); // KERN_SUCCESS
-    jit_ptr->SetRegister(1, 0);
+    uint32_t port = 0;
+    dserver_rpc_host_self_trap(&port);
+    jit_ptr->SetRegister(0, port);
 }
 
 void Arm64JitCallbacks::vm_deallocate_trap() {
     uint64_t a[7];
     for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
+        a[i] = jit_ptr->GetRegister(i);
 
     // vm_deallocate(task, addr, size)
     uint64_t addr = a[1];
     uint64_t size = a[2];
 
-    munmap((void*)(uintptr_t)addr, size);
+    const auto start = addr & ~uint64_t{4095};
+    if (size > UINT64_MAX - (addr - start) - 4095) {
+        jit_ptr->SetRegister(0, 4); // KERN_INVALID_ARGUMENT
+        return;
+    }
+    const auto length = page_round(size + (addr - start));
+    if (length && (!is_identity_mapping(start, length) ||
+                   munmap(reinterpret_cast<void*>(start), length) != 0)) {
+        jit_ptr->SetRegister(0, 4); // KERN_INVALID_ARGUMENT
+        return;
+    }
+    if (length)
+        remove_mapping(start, length);
     jit_ptr->SetRegister(0, 0); // KERN_SUCCESS
     jit_ptr->SetRegister(1, 0);
 }
@@ -1227,7 +3896,7 @@ void Arm64JitCallbacks::vm_deallocate_trap() {
 void Arm64JitCallbacks::vm_protect_trap() {
     uint64_t a[7];
     for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
+        a[i] = jit_ptr->GetRegister(i);
 
     // vm_protect(task, addr, size, set_max, new_protection)
     uint64_t addr = a[1];
@@ -1245,8 +3914,54 @@ void Arm64JitCallbacks::vm_protect_trap() {
 }
 
 void Arm64JitCallbacks::vm_map_trap() {
-    // Complex trap - stub that falls back to vm_allocate
-    vm_allocate_trap();
+    auto* output = guest_buffer(jit_ptr->GetRegister(1), sizeof(uint64_t));
+    const auto size = jit_ptr->GetRegister(2);
+    const bool allocate = static_cast<int32_t>(jit_ptr->GetRegister(16)) == MACH_TRAP_VM_ALLOCATE;
+    const auto mask = allocate ? 0 : jit_ptr->GetRegister(3);
+    const auto flags = jit_ptr->GetRegister(allocate ? 3 : 4);
+    const auto protection = allocate ? PROT_READ | PROT_WRITE : jit_ptr->GetRegister(5) & 7;
+    const auto alignment = mask + 1;
+    if (!output || !size || size > UINT64_MAX - 4095 || !alignment || (mask & alignment)) {
+        jit_ptr->SetRegister(0, 4); // KERN_INVALID_ARGUMENT
+        return;
+    }
+
+    uint64_t hint;
+    std::memcpy(&hint, output, sizeof(hint));
+    const auto length = page_round(size);
+    const bool anywhere = (flags & 1) != 0; // VM_FLAGS_ANYWHERE
+    const auto padding = anywhere && alignment > 4096 ? alignment - 4096 : 0;
+    if (length > UINT64_MAX - padding || (!anywhere && (hint & (mask | 4095)))) {
+        jit_ptr->SetRegister(0, 4); // KERN_INVALID_ARGUMENT
+        return;
+    }
+    int map_flags = MAP_ANONYMOUS | MAP_PRIVATE;
+    if (!anywhere)
+        map_flags |= MAP_FIXED_NOREPLACE;
+
+    const auto mapped_length = length + padding;
+    void* mapping = mmap(reinterpret_cast<void*>(hint), mapped_length, protection,
+                         map_flags, -1, 0);
+    if (mapping == MAP_FAILED) {
+        jit_ptr->SetRegister(0, 3); // KERN_NO_SPACE
+        return;
+    }
+    const auto base = reinterpret_cast<uintptr_t>(mapping);
+    if (!anywhere && base != hint) {
+        munmap(mapping, mapped_length);
+        jit_ptr->SetRegister(0, 3); // KERN_NO_SPACE
+        return;
+    }
+    const auto aligned = (base + mask) & ~mask;
+    const auto leading = aligned - base;
+    const auto trailing = padding - leading;
+    if (leading)
+        munmap(mapping, leading);
+    if (trailing)
+        munmap(reinterpret_cast<void*>(aligned + length), trailing);
+    add_mapping(aligned, length, reinterpret_cast<uint8_t*>(aligned));
+    std::memcpy(output, &aligned, sizeof(aligned));
+    jit_ptr->SetRegister(0, 0);
 }
 
 void Arm64JitCallbacks::mach_absolute_time_trap() {
@@ -1267,7 +3982,7 @@ void Arm64JitCallbacks::thread_switch_trap() {
 void Arm64JitCallbacks::task_get_special_port_trap() {
     uint64_t a[7];
     for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
+        a[i] = jit_ptr->GetRegister(i);
 
     // task_get_special_port(task, which, *port)
     // which=1 -> TASK_KERNEL_PORT, which=2->TASK_HOST_PORT
@@ -1292,7 +4007,7 @@ void Arm64JitCallbacks::task_set_special_port_trap() {
 void Arm64JitCallbacks::pid_for_task_trap() {
     uint64_t a[7];
     for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
+        a[i] = jit_ptr->GetRegister(i);
 
     uint32_t pid = (uint32_t)getpid();
     uint8_t* pid_ptr = host_pointer(a[1]);
@@ -1307,7 +4022,7 @@ void Arm64JitCallbacks::pid_for_task_trap() {
 void Arm64JitCallbacks::task_name_for_pid_trap() {
     uint64_t a[7];
     for (int i = 0; i < 7; i++)
-        a[i] = jit_ptr->GetRegister(i + 1);
+        a[i] = jit_ptr->GetRegister(i);
 
     // Use a dummy port
     uint32_t* port_out = (uint32_t*)host_pointer(a[2]);
@@ -1343,61 +4058,6 @@ void Arm64JitCallbacks::bootstrap_register_trap() {
 }
 
 // ============================================================================
-// darlingserver communication (stub)
-// ============================================================================
-bool Arm64JitCallbacks::connect_darlingserver() {
-    if (dserver_socket_fd != -1)
-        return true;
-
-    // Try to connect to darlingserver via the abstract Unix socket.
-    // The socket path should have been passed via __mldr_sockpath env var.
-    const char* sockpath = getenv("__mldr_sockpath");
-    if (!sockpath) {
-        // Try the default abstract socket name used by darlingserver
-        sockpath = "\0darlingserver";
-    }
-
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    size_t pathlen = strlen(sockpath);
-    if (sockpath[0] == '\0') {
-        // Abstract socket
-        memcpy(addr.sun_path, sockpath, pathlen + 1);
-        pathlen++; // include null for abstract
-    } else {
-        memcpy(addr.sun_path, sockpath, pathlen);
-    }
-    
-    dserver_socket_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-    if (dserver_socket_fd < 0)
-        return false;
-
-    if (connect(dserver_socket_fd, (struct sockaddr*)&addr,
-                sizeof(sa_family_t) + pathlen) < 0) {
-        close(dserver_socket_fd);
-        dserver_socket_fd = -1;
-        return false;
-    }
-
-    return true;
-}
-
-bool Arm64JitCallbacks::send_mach_message_to_server(const uint8_t* msg, size_t size) {
-    if (dserver_socket_fd < 0) return false;
-    ssize_t sent = send(dserver_socket_fd, msg, size, 0);
-    return sent == (ssize_t)size;
-}
-
-bool Arm64JitCallbacks::recv_mach_message_from_server(uint8_t* msg, size_t* size) {
-    if (dserver_socket_fd < 0) return false;
-    ssize_t r = recv(dserver_socket_fd, msg, *size, 0);
-    if (r < 0) return false;
-    *size = (size_t)r;
-    return true;
-}
-
-// ============================================================================
 // arm64_jit_create / run / destroy
 // ============================================================================
 
@@ -1418,21 +4078,39 @@ struct arm64_jit_context* arm64_jit_create(const struct arm64_load_info* info) {
             reinterpret_cast<uint8_t*>(seg.host_base));
     }
 
+    // XNU ARM64 commpage fields used during libsyscall startup.
+    constexpr uint64_t commpage_address = 0x0000000fffffc000ULL;
+    ctx->commpage[0x01e] = 3;  // layout version
+    ctx->commpage[0x022] = 1;  // configured CPUs
+    ctx->commpage[0x025] = 12; // guest VM page shift
+    ctx->commpage[0x034] = 1;  // active CPUs
+    ctx->commpage[0x035] = 1;  // physical CPUs
+    ctx->commpage[0x036] = 1;  // logical CPUs
+    ctx->commpage[0x037] = 12; // kernel VM page shift
+    ctx->callbacks.add_mapping(commpage_address, sizeof(ctx->commpage), ctx->commpage);
+
     // Register stack
     if (info->stack_host_addr && info->stack_alloc_size > 0) {
-        ctx->callbacks.add_mapping(info->stack_top - info->stack_alloc_size,
+        ctx->callbacks.add_mapping(reinterpret_cast<uintptr_t>(info->stack_host_addr),
                                    info->stack_alloc_size,
                                    info->stack_host_addr);
     }
 
-    // Backing variable for TPIDRRO_EL0 (thread pointer)
-    static uint64_t tpidrro_el0_val = 0;
+    for (char** strings : {info->argv, info->envp}) {
+        for (char** item = strings; item && *item; ++item) {
+            auto* host = reinterpret_cast<uint8_t*>(*item);
+            ctx->callbacks.add_mapping(reinterpret_cast<uintptr_t>(host), std::strlen(*item) + 1, host);
+        }
+    }
 
     Dynarmic::A64::UserConfig config;
     config.callbacks = &ctx->callbacks;
+    config.global_monitor = &ctx->address_space->monitor;
+    ctx->callbacks.root_path = info->root_path ? info->root_path : "";
     config.unsafe_optimizations = true;
     config.code_cache_size = 256ULL * 1024 * 1024;
-    config.tpidrro_el0 = &tpidrro_el0_val;
+    config.tpidrro_el0 = &ctx->callbacks.tpidrro_el0;
+    config.tpidr_el0 = &ctx->callbacks.tpidr_el0;
     config.enable_cycle_counting = false;
 
     ctx->callbacks.set_entry(info->entry_point, info->stack_top);
@@ -1466,7 +4144,7 @@ bool arm64_jit_run(struct arm64_jit_context* ctx) {
 
     fprintf(stderr, "arm64 JIT: execution finished (halt_reason=%d)\n",
             static_cast<int>(ctx->callbacks.halt_reason()));
-    return true;
+    return ctx->callbacks.halt_reason() == static_cast<Dynarmic::HaltReason>(0);
 }
 
 void arm64_jit_destroy(struct arm64_jit_context* ctx) { delete ctx; }

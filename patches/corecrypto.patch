@@ -1,0 +1,20 @@
+Firox changes to src/external/corecrypto
+Upstream: https://github.com/darlinghq/darling-corecrypto.git @ 875f1cd9e75b0029d872b88ce8a77da276c00c84
+Apply inside src/external/corecrypto (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 364bc1778db1654464b7d621a68bdb6865614105..98ad6fbbfbb73a4c1443a9f010174e821c6f34db 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -99,6 +99,11 @@ if (DARLING)
+ 	)
+ 
+ 	add_darling_static_library(corecrypto_static FAT SOURCES $<TARGET_OBJECTS:corecrypto_obj>)
++	if (BUILD_TARGET_ARM64)
++		add_darling_static_library(corecrypto_static_arm64 ARM64_ONLY SOURCES ${corecrypto_sources})
++		add_darling_arm64_library(corecrypto_arm64_firstpass ${corecrypto_sources})
++		target_link_options(corecrypto_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	endif ()
+ 
+ 	install(TARGETS corecrypto DESTINATION libexec/darling/usr/lib/system)
+ else()

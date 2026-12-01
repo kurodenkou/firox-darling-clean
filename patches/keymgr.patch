@@ -1,0 +1,20 @@
+Firox changes to src/external/keymgr
+Upstream: https://github.com/darlinghq/darling-keymgr.git @ 43b4230aec2e9018b0ffd3069b8b23a34ba257fb
+Apply inside src/external/keymgr (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7fdd98c3ad24921abf2b217a84c257cd509091a7..139e1b4b49d00e11c3bb6d0ea07e09efea704b23 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -12,6 +12,11 @@ set(keymgr_sources
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libkeymgr.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(keymgr_arm64_firstpass ${keymgr_sources})
++	target_link_options(keymgr_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
++
+ add_circular(keymgr FAT
+ 	SOURCES
+ 		 ${keymgr_sources}

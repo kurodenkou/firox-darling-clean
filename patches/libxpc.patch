@@ -1,0 +1,48 @@
+Firox changes to src/external/libxpc
+Upstream: https://github.com/darlinghq/darling-libxpc.git @ 394e033333d3c253a12f08a99090c113b0917d00
+Apply inside src/external/libxpc (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a604b7fc63f0020f92f982fabe841f39393113ed..2cf5f0be28c2f72a688dba833cf95d72a4fb760c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -2,7 +2,7 @@ project(xpc)
+ 
+ cmake_minimum_required(VERSION 3.12)
+ 
+-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3 -nostdinc -fblocks -fvisibility=hidden")
++set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -nostdinc -fblocks -fvisibility=hidden")
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D__DARWIN_UNIX03 -fPIC")
+ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -nostdlib")
+ 
+@@ -69,8 +69,30 @@ set(xpc_sources
+ )
+ 
+ add_darling_object_library(xpc_obj ${xpc_sources})
++target_compile_options(xpc_obj PRIVATE -msse -msse2 -msse3)
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libxpc.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(xpc_arm64_firstpass ${xpc_sources})
++	target_link_options(xpc_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-upward_library,$<TARGET_FILE:objc_arm64_firstpass>")
++	add_dependencies(xpc_arm64_firstpass objc_arm64_firstpass)
++	set(xpc_arm64_aliases "")
++	foreach(source IN LISTS xpc_sources)
++		file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${source}" declarations
++			REGEX "^XPC_(CLASS_SYMBOL_DECL|WRAPPER_CLASS_IMPL)\\([a-z_0-9]+[,)]")
++		foreach(declaration IN LISTS declarations)
++			string(REGEX REPLACE "^XPC_[A-Z_]+\\(([a-z_0-9]+)[,)].*$" "\\1" type "${declaration}")
++			string(APPEND xpc_arm64_aliases "_OBJC_CLASS_$_OS_xpc_${type} __xpc_type_${type}\n")
++		endforeach ()
++	endforeach ()
++	file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/xpc-arm64.aliases" CONTENT "${xpc_arm64_aliases}")
++	set_property(TARGET xpc_arm64_firstpass APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/xpc-arm64.aliases")
++	target_link_options(xpc_arm64_firstpass PRIVATE
++		"-Wl,-alias_list,${CMAKE_CURRENT_BINARY_DIR}/xpc-arm64.aliases")
++endif ()
++
+ add_circular(xpc
+ 	FAT
+ 	OBJECTS

@@ -1,0 +1,39 @@
+Firox changes to src/external/commoncrypto
+Upstream: https://github.com/darlinghq/darling-commoncrypto.git @ 2434540f41a5f94f149cfddd67da244961b716e5
+Apply inside src/external/commoncrypto (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 39d4cfb62b1c8e2098c00b7e6f8aba24c549f525..9f41c45f79496e0586046cb7bc33d50c95a5bc2c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -23,9 +23,7 @@ set(DYLIB_CURRENT_VERSION "60092.50.5")
+ set(DYLIB_COMPATIBILITY_VERSION "1.0.0")
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libcommonCrypto.dylib")
+-add_circular(commonCrypto FAT
+-	SOURCES
+-
++set(commoncrypto_sources
+ 	libcn/adler32.c
+ 	libcn/crc16-a.c
+ 	libcn/crc16-b.c
+@@ -78,6 +76,10 @@ add_circular(commonCrypto FAT
+ 	libcn/CommonBaseXX.c
+ 	libcn/CommonBuffering.c
+ 	lib/CommonCollabKeyGen.c
++)
++
++add_circular(commonCrypto FAT
++	SOURCES ${commoncrypto_sources}
+ 
+ 	SIBLINGS
+ 		system_dyld
+@@ -100,3 +102,8 @@ target_link_options(commonCrypto PRIVATE
+ )
+ 
+ install(TARGETS commonCrypto DESTINATION libexec/darling/usr/lib/system)
++
++if (BUILD_TARGET_ARM64)
++    add_darling_arm64_library(commonCrypto_arm64 ${commoncrypto_sources})
++    target_link_libraries(commonCrypto_arm64 system_arm64 corecrypto_arm64_firstpass)
++endif ()

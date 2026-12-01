@@ -1,0 +1,57 @@
+Firox changes to src/external/objc4
+Upstream: https://github.com/darlinghq/darling-objc4.git @ 1a12df76d12bfc9fdfffadb290f7742763568765
+Apply inside src/external/objc4 (tools/firox-patches apply does it for every patch).
+
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index be9456abc2715c7a484675a03273d8f03dbbeb4c..99e17779bc1ea95fa238d00bdbbd6ce9073de05f 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -74,9 +74,25 @@ set(objc_SRCS
+ 	Messengers.subproj/objc-msg-x86_64.S
+ )
+ 
++if (BUILD_TARGET_ARM64)
++	add_library(objc_arm64_obj OBJECT ${objc_SRCS})
++	target_compile_options(objc_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
++endif ()
++
+ set(DYLIB_INSTALL_NAME "/usr/lib/libobjc.A.dylib")
+ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "228.0.0")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(objc_arm64_firstpass $<TARGET_OBJECTS:objc_arm64_obj>)
++	target_link_libraries(objc_arm64_firstpass PRIVATE cxx_arm64_firstpass cxxabi_arm64_firstpass)
++	target_link_options(objc_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		-Wl,-sectalign,__DATA,__objc_data,0x1000
++		-Wl,-rename_section,__DATA,__mod_init_func,__DATA,__objc_init_func
++		"-Wl,-interposable_list,${CMAKE_CURRENT_SOURCE_DIR}/../interposable.txt"
++		"-Wl,-unexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/../unexported_symbols")
++endif ()
++
+ add_circular(objc FAT
+ 	SOURCES ${objc_SRCS}
+ 	SIBLINGS system_c system_malloc system_dyld system_blocks unwind system_m macho platform system_kernel system_pthread compiler_rt libdispatch_shared
+diff --git a/runtime/isa.h b/runtime/isa.h
+index 8b552c2f3737bbfb6272895a80cfac47e8d725dd..bdfbf41218df5ea1dca438456cb0df22954f91f3 100644
+--- a/runtime/isa.h
++++ b/runtime/isa.h
+@@ -54,7 +54,7 @@
+     // uintptr_t lock : 2;        // lock for atomic property, @synch
+     // uintptr_t extraBytes : 1;  // allocated with extra bytes
+ 
+-# if __arm64__
++# if __arm64__ && (!defined(DARLING) || __has_feature(ptrauth_calls))
+ // ARM64 simulators have a larger address space, so use the ARM64e
+ // scheme even when simulators build for ARM64-not-e.
+ #   if __has_feature(ptrauth_calls) || TARGET_OS_SIMULATOR
+@@ -90,7 +90,8 @@
+ #     define RC_HALF  (1ULL<<18)
+ #   endif
+ 
+-# elif __x86_64__
++// Darling's ARM64 guest mappings use host virtual addresses.
++# elif __x86_64__ || (__arm64__ && defined(DARLING))
+ #   define ISA_MASK        0x00007ffffffffff8ULL
+ #   define ISA_MAGIC_MASK  0x001f800000000001ULL
+ #   define ISA_MAGIC_VALUE 0x001d800000000001ULL

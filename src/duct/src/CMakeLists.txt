@@ -14,6 +14,11 @@ SET(duct_sources
 	sa_dst_compare.c os_log.c)
 
 set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_duct.dylib")
+if (BUILD_TARGET_ARM64)
+	add_darling_arm64_library(system_duct_arm64_firstpass ${duct_sources})
+	target_link_options(system_duct_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()
+
 add_circular(system_duct FAT
 	SOURCES
 		${duct_sources}

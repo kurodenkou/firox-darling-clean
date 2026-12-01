@@ -1,0 +1,47 @@
+Firox changes to src/external/libcxx
+Upstream: https://github.com/darlinghq/darling-libcxx.git @ c47677d3ba33bdabbfb07e75f531831579355a2d
+Apply inside src/external/libcxx (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 55144f764bdb44c4f313f045a5d4ae255f033576..34eda06321d2b7206f278bf9e66515e6ef4c362f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -49,6 +49,11 @@ set(cxx_sources
+ 	src/vector.cpp
+ )
+ 
++if (BUILD_TARGET_ARM64)
++	add_library(cxx_arm64_obj OBJECT ${cxx_sources})
++	target_compile_options(cxx_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
++endif ()
++
+ add_darling_object_library(cxx_obj ${cxx_sources})
+ make_fat(cxx_obj)
+ 
+@@ -56,6 +61,26 @@ set(DYLIB_INSTALL_NAME "/usr/lib/libc++.1.dylib")
+ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "1.0.0")
+ 
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(cxx_arm64_firstpass $<TARGET_OBJECTS:cxx_arm64_obj>)
++	target_link_options(cxx_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-reexport_library,$<TARGET_FILE:cxxabi_arm64_firstpass>"
++		"-Wl,-unexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/libc++unexp.exp"
++		"-Wl,-force_symbols_not_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/notweak.exp"
++		"-Wl,-force_symbols_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/weak.exp")
++	add_dependencies(cxx_arm64_firstpass cxxabi_arm64_firstpass)
++
++	add_darling_arm64_library(cxx_arm64 $<TARGET_OBJECTS:cxx_arm64_obj>)
++	target_link_libraries(cxx_arm64 PRIVATE system_arm64_firstpass)
++	target_link_options(cxx_arm64 PRIVATE
++		"-Wl,-reexport_library,$<TARGET_FILE:cxxabi_arm64_firstpass>"
++		"-Wl,-unexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/libc++unexp.exp"
++		"-Wl,-force_symbols_not_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/notweak.exp"
++		"-Wl,-force_symbols_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/weak.exp")
++	add_dependencies(cxx_arm64 cxxabi_arm64_firstpass)
++endif ()
++
+ add_darling_library(cxx SHARED $<TARGET_OBJECTS:cxx_obj>)
+ make_fat(cxx)
+ target_link_libraries(cxx PRIVATE system cxxabi)

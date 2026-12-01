@@ -52,6 +52,9 @@ struct arm64_load_info {
     uint8_t*  stack_host_addr;        // host pointer to the stack allocation
     uint64_t  stack_alloc_size;       // size of the stack allocation
 
+    const char* root_path;
+    char** argv;
+    char** envp;
     struct arm64_segment_mapping* segments;
     int                          nsegments;
 

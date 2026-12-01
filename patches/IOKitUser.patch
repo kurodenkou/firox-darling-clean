@@ -1,0 +1,31 @@
+Firox changes to src/external/IOKitUser
+Upstream: https://github.com/darlinghq/darling-iokituser.git @ 534684e6748dffbd875c6cd1942477a52b66a077
+Apply inside src/external/IOKitUser (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 76bf73390daa010adb9a9db2c0280387b5a51df1..6d866eb93b42114fb245f228d4b20e7a5a4c1046 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,8 +14,6 @@ add_compile_definitions(
+ 	DISPATCH_MACH_SPI=1
+ 	OS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE=1
+ 
+-	# not in Xcode build files, but seems necessary to us
+-	_DARWIN_NO_64_BIT_INODE=1
+ 	PRIVATE
+ )
+ 
+@@ -197,3 +195,13 @@ add_framework(IOKit CURRENT_VERSION FAT
+ add_dependencies(IOKit
+ 	iokit_generate_mig
+ )
++
++# The Intel build uses the legacy inode ABI.
++target_compile_definitions(IOKit PRIVATE _DARWIN_NO_64_BIT_INODE=1)
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/IOKit.framework/Versions/${FRAMEWORK_VERSION}/IOKit")
++	add_darling_arm64_library(IOKit_arm64_firstpass ${iokit_sources})
++	target_link_options(IOKit_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	add_dependencies(IOKit_arm64_firstpass iokit_generate_mig)
++endif ()

@@ -1,0 +1,130 @@
+Firox changes to src/external/security
+Upstream: https://github.com/darlinghq/darling-security.git @ 3cfffcf2c5b5900169c964facdf42cc05c23005c
+Apply inside src/external/security (tools/firox-patches apply does it for every patch).
+
+diff --git a/OSX/CMakeLists.txt b/OSX/CMakeLists.txt
+index 6d257decbcc453d959e50046c09142d2625b53e1..f42a1ee9a346e2e401d89547a2b83a802ecccff8 100644
+--- a/OSX/CMakeLists.txt
++++ b/OSX/CMakeLists.txt
+@@ -62,6 +62,20 @@ set(EXP_IN_FLAGS ${EXP_IN_FLAGS} ${DirOpts})
+ set (security_objects "")
+ set (generate-security-exp-depends "")
+ 
++set(security_modern_sources
++	sec/Security/SecSharedCredential.m
++	../Analytics/Clients/SOSAnalytics.m
++	../Analytics/NSDate+SFAnalytics.m
++	../Analytics/SFAnalytics.m
++	../Analytics/SFAnalyticsActivityTracker.m
++	../Analytics/SFAnalyticsMultiSampler.m
++	../Analytics/SFAnalyticsSampler.m
++	../Analytics/SFAnalyticsSQLiteStore.m
++	../Analytics/SQLite/SFObjCType.m
++	../Analytics/SQLite/SFSQLite.m
++	../Analytics/SQLite/SFSQLiteStatement.m
++)
++
+ if (BUILD_TARGET_64BIT)
+ 	add_custom_command(
+ 		OUTPUT
+@@ -73,21 +87,10 @@ if (BUILD_TARGET_64BIT)
+ 			${CMAKE_C_COMPILER} -E -Xpreprocessor -P -x objective-c -target ${APPLE_TARGET_TRIPLET_64BIT} ${EXP_IN_FLAGS} ${CMAKE_CURRENT_SOURCE_DIR}/../Security.exp-in -o ${CMAKE_CURRENT_BINARY_DIR}/Security.${APPLE_ARCH_64BIT}.exp
+ 	)
+ 
+-	# can't be called `Security_x86_64`; add_separated_framework already uses that
++	# add_separated_framework already uses the name Security_x86_64.
+ 	add_darling_object_library(Security_x86_64_only_stuff
+ 		64BIT_ONLY
+-
+-		sec/Security/SecSharedCredential.m
+-		../Analytics/Clients/SOSAnalytics.m
+-		../Analytics/NSDate+SFAnalytics.m
+-		../Analytics/SFAnalytics.m
+-		../Analytics/SFAnalyticsActivityTracker.m
+-		../Analytics/SFAnalyticsMultiSampler.m
+-		../Analytics/SFAnalyticsSampler.m
+-		../Analytics/SFAnalyticsSQLiteStore.m
+-		../Analytics/SQLite/SFObjCType.m
+-		../Analytics/SQLite/SFSQLite.m
+-		../Analytics/SQLite/SFSQLiteStatement.m
++		${security_modern_sources}
+ 	)
+ 
+ 	target_include_directories(Security_x86_64_only_stuff PRIVATE
+@@ -141,11 +144,7 @@ generate_sdk_framework(Security
+     HEADER "../darling/include/macOS/Security"
+ )
+ 
+-add_separated_framework(Security
+-	CURRENT_VERSION
+-	VERSION ${FRAMEWORK_VERSION}
+-
+-	SOURCES
++set(security_sources
+ 		lib/dummy.cpp
+ 		sec/Security/SecFramework.c
+ 		sec/Security/SecSharedCredential.c
+@@ -184,13 +183,9 @@ add_separated_framework(Security
+ 		../protocol/SecProtocolTypes.m
+ 
+ 		../darling/src/version.c
++)
+ 
+-	OBJECTS
+-		${security_objects}
+-
+-	# coretls_cfhelpers depends on some symbols in Security provided through static libraries
+-	# it probably only depends on a subset of these, but just in case, link all of our static libraries strongly (i.e. in the firstpass)
+-	STRONG_DEPENDENCIES
++set(security_static_libraries
+ 		security_asn1
+ 		SecItemShimOSX
+ 		SecOtrOSX
+@@ -226,6 +221,20 @@ add_separated_framework(Security
+ 		security_utilities
+ 		securityd_client
+ 		utilities
++)
++
++add_separated_framework(Security
++	CURRENT_VERSION
++	VERSION ${FRAMEWORK_VERSION}
++
++	SOURCES ${security_sources}
++
++	OBJECTS
++		${security_objects}
++
++	# coretls_cfhelpers depends on some symbols in Security provided through static libraries
++	# it probably only depends on a subset of these, but just in case, link all of our static libraries strongly (i.e. in the firstpass)
++	STRONG_DEPENDENCIES ${security_static_libraries}
+ 
+ 	DEPENDENCIES
+ 		# try to stick to the order in xcodeproj as much as possible
+@@ -356,3 +365,26 @@ set_target_properties(csparser PROPERTIES
+ 	PREFIX ""
+ 	SUFFIX ".bundle"
+ )
++
++if (BUILD_TARGET_ARM64)
++    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Security.framework/Versions/${FRAMEWORK_VERSION}/Security")
++    add_darling_arm64_library(Security_arm64_firstpass ${security_sources} ${security_modern_sources})
++    target_include_directories(Security_arm64_firstpass PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
++    set(arm64_security_exports "${CMAKE_CURRENT_BINARY_DIR}/Security.arm64.exp")
++    add_custom_command(
++        OUTPUT "${arm64_security_exports}"
++        DEPENDS ../Security.exp-in ../CSSMOID.exp-in
++        COMMAND "${CMAKE_C_COMPILER}" -E -Xpreprocessor -P -x objective-c
++            -target ${APPLE_TARGET_TRIPLET_ARM64} ${EXP_IN_FLAGS}
++            "${CMAKE_CURRENT_SOURCE_DIR}/../Security.exp-in" -o "${arm64_security_exports}"
++        VERBATIM
++    )
++    add_custom_target(generate-security-arm64-exports DEPENDS "${arm64_security_exports}")
++    add_dependencies(Security_arm64_firstpass generate-security-arm64-exports)
++    set_property(TARGET Security_arm64_firstpass APPEND PROPERTY LINK_DEPENDS "${arm64_security_exports}")
++    target_link_options(Security_arm64_firstpass PRIVATE
++        -Wl,-flat_namespace -Wl,-undefined,suppress
++        "-Wl,-exported_symbols_list,${arm64_security_exports}"
++    )
++    target_link_libraries(Security_arm64_firstpass PRIVATE ${security_static_libraries} DER aks pam_arm64 commonCrypto_arm64)
++endif ()

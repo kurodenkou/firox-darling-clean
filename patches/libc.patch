@@ -2,16 +2,132 @@ Firox changes to src/external/libc
 Upstream: https://github.com/darlinghq/darling-Libc.git @ 5a38c8dabf9e76b39407c24bc13134e33e5594e6
 Apply inside src/external/libc (tools/firox-patches apply does it for every patch).
 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1598e6be644ad973f4faeeb0330bcabf1a8ddb85..8c839f6abac768c3e311278bce7888dfef4daf43 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -150,6 +150,16 @@ make_fat(
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_c.dylib")
++if (BUILD_TARGET_ARM64)
++	set(libc_arm64_objects
++		libc-db libc-compat libc-emulated libc-gdtoa libc-gen libc-gen_cancelable libc-gen_extsn
++		libc-os libc-uuid libc-util libc-string libc-stdtime libc-sys
++		libc-stdlib libc-stdlib_extsn libc-stdlib_cancelable libc-stdio libc-stdio_extsn
++		libc-secure libc-regex libc-posix1e libc-nls libc-net libc-net_cancelable
++		libc-locale libc-darwin
++	)
++endif ()
++
+ add_circular(system_c FAT OBJECTS
+ 	$<TARGET_OBJECTS:libc-db>
+ 	$<TARGET_OBJECTS:libc-compat>
+@@ -226,22 +236,45 @@ add_circular(system_c FAT OBJECTS
+ install(TARGETS system_c DESTINATION libexec/darling/usr/lib/system)
+ 
+ include(darling_static_lib)
+-add_darling_static_library(libc_static SOURCES
+-	$<TARGET_OBJECTS:libc-gen_dyld>
+-	$<TARGET_OBJECTS:libc-stdlib_dyld>
+-	$<TARGET_OBJECTS:libc-string_dyld>
+-	$<TARGET_OBJECTS:libc-sys_dyld>
+-	$<TARGET_OBJECTS:libc-locale>
+-	$<TARGET_OBJECTS:libc-stdio>
+-	$<TARGET_OBJECTS:libc-stdtime>
+-	$<TARGET_OBJECTS:libc-string>
+-	$<TARGET_OBJECTS:libc-gdtoa_dyld>
+-	$<TARGET_OBJECTS:libc-secure>
+-	$<TARGET_OBJECTS:libc-uuid>
+-	$<TARGET_OBJECTS:libc-os>
+-	$<TARGET_OBJECTS:libc-stdio_extsn>
+-	$<TARGET_OBJECTS:libc-darwin>
+-	)
++set(libc_dyld_objects
++	libc-gen_dyld
++	libc-stdlib_dyld
++	libc-string_dyld
++	libc-sys_dyld
++	libc-locale
++	libc-stdio
++	libc-stdtime
++	libc-string
++	libc-gdtoa_dyld
++	libc-secure
++	libc-uuid
++	libc-os
++	libc-stdio_extsn
++	libc-darwin
++)
++set(libc_dyld_sources)
++foreach(object_target IN LISTS libc_dyld_objects)
++	list(APPEND libc_dyld_sources $<TARGET_OBJECTS:${object_target}>)
++	if (BUILD_TARGET_ARM64)
++		set_property(TARGET ${object_target} APPEND_STRING PROPERTY COMPILE_FLAGS " -arch ${APPLE_ARCH_ARM64}")
++	endif ()
++endforeach ()
++if (BUILD_TARGET_ARM64)
++	set(libc_arm64_sources)
++	foreach(object_target IN LISTS libc_arm64_objects)
++		list(APPEND libc_arm64_sources $<TARGET_OBJECTS:${object_target}>)
++		if (NOT object_target IN_LIST libc_dyld_objects)
++			set_property(TARGET ${object_target} APPEND_STRING PROPERTY COMPILE_FLAGS " -arch ${APPLE_ARCH_ARM64}")
++		endif ()
++	endforeach ()
++	add_darling_arm64_library(system_c_arm64_firstpass ${libc_arm64_sources})
++	target_link_libraries(system_c_arm64_firstpass PRIVATE platform_arm64_firstpass)
++	target_link_options(system_c_arm64_firstpass PRIVATE
++		-Wl,-undefined,dynamic_lookup -Wl,-not_for_dyld_shared_cache
++		"-Wl,-alias_list,${CMAKE_CURRENT_SOURCE_DIR}/xcodescripts/alias.list")
++endif ()
++
++add_darling_static_library(libc_static SOURCES ${libc_dyld_sources})
+ add_dependencies(libc_static ranlib ${APPLE_TARGET_TRIPLET_PRIMARY}-ar)
+ set_target_properties(libc_static PROPERTIES COMPILE_FLAGS "-ffunction-sections")
+ 
 diff --git a/fbsdcompat/machine/atomic.h b/fbsdcompat/machine/atomic.h
-index f87a3c54ed882657862e21a48e45c97cf0b781c7..e0b9acbb73617e61b49239bc6352641e280d2d02 100644
+index f87a3c54ed882657862e21a48e45c97cf0b781c7..cbbd600ef6af3c1fbc6a797e69290cd4198f507f 100644
 --- a/fbsdcompat/machine/atomic.h
 +++ b/fbsdcompat/machine/atomic.h
-@@ -23,3 +23,8 @@
+@@ -23,3 +23,13 @@
  /*
   * This file left intentionally blank.
   */
 +
 +#ifndef _BSD_MACHINE_ATOMIC_
 +#define _BSD_MACHINE_ATOMIC_
++#define _MACHINE_ATOMIC_H
++#if defined(__arm64__) || defined(__arm__)
++#include <arm/atomic.h>
++#else
 +#include "i386/atomic.h"
 +#endif
++#endif
+diff --git a/libdarwin/CMakeLists.txt b/libdarwin/CMakeLists.txt
+index a2a99c56dd55bf5100d529d556355d3ee3067c71..01282cecd66a37e9969815f9a71dd44de9d2bfa1 100644
+--- a/libdarwin/CMakeLists.txt
++++ b/libdarwin/CMakeLists.txt
+@@ -11,8 +11,7 @@ add_compile_definitions(
+ include_directories("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/h")
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_darwin.dylib")
+-add_circular(system_darwin FAT
+-	SOURCES
++set(libdarwin_sources
+ 		bsd.c
+ 		ctl.c
+ 		dirstat_collection.c
+@@ -25,6 +24,13 @@ add_circular(system_darwin FAT
+ 		stdlib.c
+ 		string.c
+ 		variant.c
++)
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_darwin_arm64_firstpass ${libdarwin_sources})
++	target_link_options(system_darwin_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
++add_circular(system_darwin FAT
++	SOURCES ${libdarwin_sources}
+ 	SIBLINGS
+ 		macho
+ 		system_dyld

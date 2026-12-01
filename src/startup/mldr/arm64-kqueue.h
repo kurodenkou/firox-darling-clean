@@ -1,0 +1,22 @@
+#ifndef MLDR_ARM64_KQUEUE_H
+#define MLDR_ARM64_KQUEUE_H
+
+// Private SVC #0x82 operations for Darling's guest kqueue implementation.
+enum arm64_kqueue_operation {
+    ARM64_KQ_EPOLL_CREATE,
+    ARM64_KQ_EPOLL_CTL,
+    ARM64_KQ_EPOLL_WAIT,
+    ARM64_KQ_EVENTFD,
+    ARM64_KQ_EVENTFD_WRITE,
+    ARM64_KQ_INOTIFY_INIT,
+    ARM64_KQ_INOTIFY_ADD_WATCH,
+    ARM64_KQ_SIGNALFD,
+    ARM64_KQ_TIMERFD_CREATE,
+    ARM64_KQ_TIMERFD_SETTIME,
+    ARM64_KQ_CLOSE,
+    ARM64_KQ_DUP,
+    ARM64_KQ_MACH_PORT_OPEN,
+    ARM64_KQ_PROC_OPEN,
+};
+
+#endif

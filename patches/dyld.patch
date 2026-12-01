@@ -1,0 +1,280 @@
+Firox changes to src/external/dyld
+Upstream: https://github.com/darlinghq/darling-dyld.git @ 63f667cf06d7ed59553adebb0c8d70a117135ac9
+Apply inside src/external/dyld (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..8be7a41c2ca4e8d84e26a02d7e432b2df0d61c7a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -27,8 +27,7 @@ include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libdyld.dylib")
+-add_circular(system_dyld FAT
+-	SOURCES
++set(libdyld_sources
+ 	src/dyldAPIsInLibSystem.cpp
+ 	src/dyld_stub_binder.S
+ 	src/dyldLibSystemGlue.c
+@@ -59,6 +58,20 @@ add_circular(system_dyld FAT
+ 	dyld3/PathOverrides.cpp
+ 	dyld3/RootsChecker.cpp
+ 	dyld3/Tracing.cpp
++)
++
++if (BUILD_TARGET_ARM64)
++	add_library(system_dyld_arm64_obj OBJECT ${libdyld_sources})
++	target_compile_options(system_dyld_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64} -fno-exceptions -fno-rtti)
++	target_compile_definitions(system_dyld_arm64_obj PRIVATE BUILDING_LIBDYLD=1 PRIVATE=1)
++	add_darling_arm64_library(system_dyld_arm64_firstpass
++		$<TARGET_OBJECTS:system_dyld_arm64_obj>)
++	target_link_options(system_dyld_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress -Wl,-current_version,421.1.0)
++endif ()
++
++add_circular(system_dyld FAT
++	SOURCES ${libdyld_sources}
+ 
+ 	UPWARD
+ 		system_c
+@@ -82,7 +95,7 @@ set_property(TARGET system_dyld APPEND_STRING PROPERTY
+ 
+ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS_SAVED} -nostdlib")
+ 
+-add_executable(system_loader
++set(dyld_sources
+ 	src/dyldStartup.S
+ 	src/dyld2.cpp
+ 	src/dyldAPIs.cpp
+@@ -124,12 +137,17 @@ add_executable(system_loader
+ 	version.c # Too make the .exp file work
+ )
+ 
+-use_ld64(system_loader)
++function(configure_system_loader target output)
++	add_executable(${target} ${dyld_sources})
++	use_ld64(${target})
++	set_target_properties(${target} PROPERTIES OUTPUT_NAME "${output}")
++	set_property(TARGET ${target} APPEND_STRING PROPERTY
++		COMPILE_FLAGS " -DBUILDING_DYLD=1 -DPRIVATE=1 -gfull -fPIC -fno-stack-check")
++	set_property(TARGET ${target} APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-dylinker -Wl,-dead_strip -Wl,-data_const -nostdlib -Wl,-e,__dyld_start -Wl,-fixup_chains -Wl,-image_base,0x1fe00000 -Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/dyld.exp")
++endfunction()
++
++configure_system_loader(system_loader dyld)
+ dsym(system_loader)
+-set_target_properties(system_loader PROPERTIES OUTPUT_NAME "dyld")
+-set_property(TARGET system_loader APPEND_STRING PROPERTY
+-	COMPILE_FLAGS " -DBUILDING_DYLD=1 -DPRIVATE=1 -gfull -fPIC -fno-stack-check")
+-set_property(TARGET system_loader APPEND_STRING PROPERTY LINK_FLAGS " -Wl,-dylinker -Wl,-dead_strip -Wl,-data_const -nostdlib -Wl,-e,__dyld_start -Wl,-fixup_chains -Wl,-image_base,0x1fe00000 -Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/dyld.exp")
+ target_link_libraries(system_loader libc_static system_blocks_static
+ 	cxx_static
+ 	unwind_static system_m_static cxxabi_static
+@@ -149,6 +167,19 @@ endif (BUILD_TARGET_64BIT)
+ 
+ make_fat(system_loader)
+ 
++if (BUILD_TARGET_ARM64)
++	configure_system_loader(system_loader_arm64 dyld-arm64)
++	target_sources(system_loader_arm64 PRIVATE darling/src/arm64-runtime.c)
++	target_compile_options(system_loader_arm64 PRIVATE -arch ${APPLE_ARCH_ARM64})
++	target_link_options(system_loader_arm64 PRIVATE -arch ${APPLE_ARCH_ARM64})
++	target_link_libraries(system_loader_arm64 PRIVATE
++		libc_static system_blocks_static cxx_static unwind_static_arm64
++		system_m_static_arm64 cxxabi_static_arm64 keymgr_static system_duct_static
++		pthread_static_arm64 macho_static_arm64 system_trace_static_arm64 corecrypto_static_arm64
++		platform_static_arm64 libsyscall_static_arm64
++	)
++endif ()
++
+ install(TARGETS system_dyld DESTINATION libexec/darling/usr/lib/system)
+ install(TARGETS system_loader DESTINATION libexec/darling/usr/lib)
+ install(FILES
+diff --git a/darling/src/arm64-runtime.c b/darling/src/arm64-runtime.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..828b837a9ced3171a93e037d541e3cd3bab3699b
+--- /dev/null
++++ b/darling/src/arm64-runtime.c
+@@ -0,0 +1,53 @@
++// The emulated guest enters the Darling kernel through Darwin traps.
++#include <mach/mach.h>
++#include <stdint.h>
++
++void mach_driver_init(const char** apple)
++{
++    // The native Darling driver uses a table of host function pointers.
++    (void)apple;
++}
++
++void* elfcalls_get_pointer(void)
++{
++    return 0;
++}
++
++void sigexc_setup(void)
++{
++    // The JIT owns guest exception delivery.
++}
++
++boolean_t voucher_mach_msg_set(mach_msg_header_t* message)
++{
++    (void)message;
++    return 0;
++}
++
++#ifndef BUILDING_DYLD
++int dserver_rpc_fork_wait_for_child(void)
++{
++    register int result __asm__("w0");
++    __asm__ volatile("svc #0x83" : "=r"(result) : : "cc", "memory");
++    return result;
++}
++
++voucher_mach_msg_state_t voucher_mach_msg_adopt(mach_msg_header_t* message)
++{
++    (void)message;
++    return 0;
++}
++
++void voucher_mach_msg_revert(voucher_mach_msg_state_t state)
++{
++    (void)state;
++}
++#endif
++
++uint64_t mach_absolute_time(void)
++{
++    register uint64_t result __asm__("x0");
++    register int64_t trap __asm__("x16") = -3; // MACH_ARM_TRAP_ABSTIME
++    __asm__ volatile("svc #0x80" : "=r"(result) : "r"(trap) : "cc", "memory");
++    return result;
++}
+diff --git a/src/ImageLoaderMachO.cpp b/src/ImageLoaderMachO.cpp
+index 9242278a2285b15dc929e325d7d33f72ce9359e5..b44310f692538ad536cbf99582847ba1edaa0e2d 100644
+--- a/src/ImageLoaderMachO.cpp
++++ b/src/ImageLoaderMachO.cpp
+@@ -1379,6 +1379,15 @@ void* ImageLoaderMachO::getEntryFromLC_UNIXTHREAD() const
+ 			// <rdar://problem/8543820&9228031> verify entry point is in image
+ 			if ( this->containsAddress(entry) )
+ 				return entry;
++	#elif __arm64__
++			const auto* state = reinterpret_cast<const uint32_t*>(cmd + 1);
++			if (cmd->cmdsize >= 16 + sizeof(arm_thread_state64_t) &&
++			    state[0] == ARM_THREAD_STATE64 && state[1] >= ARM_THREAD_STATE64_COUNT) {
++				const auto* registers = reinterpret_cast<const arm_thread_state64_t*>(state + 2);
++				void* entry = reinterpret_cast<void*>(arm_thread_state64_get_pc(*registers) + fSlide);
++				if (this->containsAddress(entry))
++					return entry;
++			}
+ 	#endif
+ 		}
+ 		cmd = (const struct load_command*)(((char*)cmd)+cmd->cmdsize);
+diff --git a/src/dyldAPIsInLibSystem.cpp b/src/dyldAPIsInLibSystem.cpp
+index 48dc1ac303b98add4fd9a58aa2414eebe0666c4f..35e443a4fd7c89387fff1feb626564d585b30ca2 100644
+--- a/src/dyldAPIsInLibSystem.cpp
++++ b/src/dyldAPIsInLibSystem.cpp
+@@ -74,11 +74,19 @@ extern "C" void __cxa_finalize_ranges(const struct __cxa_range_t ranges[], int c
+ // private interface between libSystem.dylib and dyld
+ //
+ extern "C" int _dyld_func_lookup(const char* dyld_func_name, void **address);
++#if defined(DARLING) && defined(__arm64__)
++extern "C" __attribute__((visibility("hidden")))
++int darling_dyld_func_lookup(const char* dyld_func_name, void **address);
++#endif
+ 
+ template<typename T>
+ static void dyld_func_lookup_and_resign(const char *dyld_func_name, T *__ptrauth_dyld_function_ptr* address) {
+     void *funcAsVoidPtr;
++#if defined(DARLING) && defined(__arm64__)
++    int res = darling_dyld_func_lookup(dyld_func_name, &funcAsVoidPtr);
++#else
+     int res = _dyld_func_lookup(dyld_func_name, &funcAsVoidPtr);
++#endif
+     (void)res;
+ 
+     // If C function pointer discriminators are type-diverse this cast will be
+diff --git a/src/dyldLibSystemGlue.c b/src/dyldLibSystemGlue.c
+index de22f894382adb22defb8b9e796f429536a16c56..bb982fd61eccedc3bf49048c88097e5b97162a5d 100644
+--- a/src/dyldLibSystemGlue.c
++++ b/src/dyldLibSystemGlue.c
+@@ -60,6 +60,16 @@ struct __DATA__dyld {
+ static volatile struct __DATA__dyld  myDyldSection __attribute__ ((section ("__DATA,__dyld"))) 
+ 	= { 0, 0, NULL, &NXArgc, &NXArgv, &environ, &__progname };
+ 
++#if defined(DARLING) && defined(__arm64__)
++// The lazy binder must call this directly, even in a flat-namespace libdyld.
++__attribute__((visibility("hidden")))
++int darling_dyld_func_lookup(const char* dyld_func_name, void **address)
++{
++	int (*lookupFn)(const char*, void**) = myDyldSection.lookup;
++	return lookupFn(dyld_func_name, address);
++}
++#endif
++
+ #if __arm__ && TARGET_OS_OSX
+ // <rdar://problem/8755380>
+ // For historical reasons, gcc and llvm-gcc added -ldylib1.o to the link line of armv6 
+@@ -73,10 +83,14 @@ __attribute__((visibility("hidden")))
+ #endif
+ int _dyld_func_lookup(const char* dyld_func_name, void **address)
+ {
++#if defined(DARLING) && defined(__arm64__)
++	return darling_dyld_func_lookup(dyld_func_name, address);
++#else
+ 	// Cast lookup function here to resign from dyld's 0-discriminator to a real
+ 	// function pointer if needed.
+ 	int (*lookupFn)(const char*, void**) = myDyldSection.lookup;
+ 	return lookupFn(dyld_func_name, address);
++#endif
+ }
+ 
+ #if TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+diff --git a/src/dyldLock.cpp b/src/dyldLock.cpp
+index 18dfe1494f3d388b73902e0efc240a3dbbd71276..1b33549ab0d4c5948c6c999e27f1d0e51e215636 100644
+--- a/src/dyldLock.cpp
++++ b/src/dyldLock.cpp
+@@ -23,12 +23,22 @@
+  */
+ 
+ #include <pthread.h>
++#include <stdint.h>
+ 
+ #include "dyldLock.h"
+ 
+ 
+ 
++#if defined(DARLING) && defined(__arm64__)
++// Binding can need this lock before libpthread's own imports are bound.
++static inline void darlingDyldLock(bool acquire)
++{
++	register uint64_t operation __asm__("x0") = acquire;
++	__asm__ volatile("svc #0x87" : "+r"(operation) : : "cc", "memory");
++}
++#else
+ static pthread_mutex_t	sGlobalMutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
++#endif
+ 
+ // <rdar://problem/6361143> Need a way to determine if a gdb call to dlopen() would block
+ int	__attribute__((visibility("hidden")))			_dyld_global_lock_held = 0;
+@@ -46,14 +56,22 @@ LockHelper::~LockHelper()
+ 
+ void dyldGlobalLockAcquire() 
+ {
++#if defined(DARLING) && defined(__arm64__)
++	darlingDyldLock(true);
++#else
+ 	pthread_mutex_lock(&sGlobalMutex);
++#endif
+ 	++_dyld_global_lock_held;
+ }
+ 
+ void dyldGlobalLockRelease() 
+ {
+ 	--_dyld_global_lock_held;
++#if defined(DARLING) && defined(__arm64__)
++	darlingDyldLock(false);
++#else
+ 	pthread_mutex_unlock(&sGlobalMutex);
++#endif
+ }
+ 
+ 

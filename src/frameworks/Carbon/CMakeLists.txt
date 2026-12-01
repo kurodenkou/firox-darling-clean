@@ -73,3 +73,9 @@ reexport(Carbon SpeechRecognition ${SpeechRecognition_BUILD})
 set(ApplicationServices_BUILD ${CMAKE_CURRENT_BINARY_DIR}/../ApplicationServices/ApplicationServices)
 
 reexport(Carbon ApplicationServices ${ApplicationServices_BUILD})
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Carbon.framework/Versions/${FRAMEWORK_VERSION}/Carbon")
+    add_darling_arm64_library(Carbon_arm64_firstpass src/Carbon.c)
+    target_link_options(Carbon_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

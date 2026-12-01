@@ -24,6 +24,11 @@ set(launch_sources
 )
 
 set(DYLIB_INSTALL_NAME "/usr/lib/system/liblaunch.dylib")
+if (BUILD_TARGET_ARM64)
+	add_darling_arm64_library(launch_arm64_firstpass ${launch_sources})
+	target_link_options(launch_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()
+
 add_circular(launch FAT
 	SOURCES
 		${launch_sources}

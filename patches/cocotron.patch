@@ -2,6 +2,121 @@ Firox changes to src/external/cocotron
 Upstream: https://github.com/darlinghq/darling-cocotron.git @ c8d38d16a9f613d300157bebbab2b9501bc0c274
 Apply inside src/external/cocotron (tools/firox-patches apply does it for every patch).
 
+diff --git a/AppKit/CMakeLists.txt b/AppKit/CMakeLists.txt
+index 393a1eb3621cda85af82e0e2fb41c5de669d5202..590e5646f9ac376bb98cae5c08f30f09a93005af 100644
+--- a/AppKit/CMakeLists.txt
++++ b/AppKit/CMakeLists.txt
+@@ -594,15 +594,18 @@ function(add_backend name)
+ 	endif (BACKEND_RESOURCES)
+ endfunction(add_backend)
+ 
++set(X11_backend_sources
++	X11.backend/X11Display.m
++	X11.backend/X11Window.m
++	X11.backend/X11SubWindow.m
++	X11.backend/X11Event.m
++	X11.backend/X11Pasteboard.m
++	X11.backend/X11Cursor.m
++	X11.backend/X11KeySymToUCS.m
++)
++
+ add_backend(X11
+-	SOURCES
+-		X11.backend/X11Display.m
+-		X11.backend/X11Window.m
+-		X11.backend/X11SubWindow.m
+-		X11.backend/X11Event.m
+-		X11.backend/X11Pasteboard.m
+-		X11.backend/X11Cursor.m
+-		X11.backend/X11KeySymToUCS.m
++	SOURCES ${X11_backend_sources}
+ 	INFO_PLIST
+ 		X11.backend/Info.plist
+ 	DEPENDENCIES
+@@ -622,3 +625,20 @@ add_backend(X11
+ 		fontconfig
+ 		xkbfile
+ )
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AppKit.framework/Versions/${FRAMEWORK_VERSION}/AppKit")
++	add_darling_arm64_library(AppKit_arm64_firstpass ${AppKit_sources})
++	target_link_options(AppKit_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-dylib_file,/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit:$<TARGET_FILE:IOKit_arm64_firstpass>")
++	target_include_directories(AppKit_arm64_firstpass PRIVATE private-include)
++	target_link_libraries(AppKit_arm64_firstpass PRIVATE
++		CoreGraphics_arm64_firstpass Onyx2D_arm64_firstpass QuartzCore_arm64_firstpass
++		CoreImage_arm64_firstpass ImageIO_arm64_firstpass CoreData_arm64_firstpass CoreText_arm64_firstpass)
++
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AppKit.framework/Versions/${FRAMEWORK_VERSION}/Resources/Backends/X11.backend/Contents/MacOS/X11")
++	add_darling_arm64_library(X11_backend_arm64_firstpass ${X11_backend_sources} X11.backend/arm64-display.S)
++	target_link_options(X11_backend_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	target_link_libraries(X11_backend_arm64_firstpass PRIVATE OpenGL_arm64_firstpass)
++endif ()
+diff --git a/AppKit/NSAccessibility.m b/AppKit/NSAccessibility.m
+index 39d1b10454fd91343f876accf2a13781c5259c38..64b9e63affac7d0c6104dd4ad2c769e6251c80e6 100644
+--- a/AppKit/NSAccessibility.m
++++ b/AppKit/NSAccessibility.m
+@@ -1,3 +1,6 @@
++#import <AppKit/NSAccessibility.h>
++#import <Foundation/NSDictionary.h>
++#import <objc/runtime.h>
+ #import <AppKit/AppKitExport.h>
+ #import <Foundation/NSString.h>
+ #import <AppKit/NSAccessibilityConstants.h>
+@@ -116,6 +119,7 @@ NSString *const NSAccessibilityVisibleNameKey =
+ 
+ NSString *const NSAccessibilityCancelButtonAttribute =
+         @"NSAccessibilityCancelButtonAttribute";
++NSString *const NSAccessibilityFullScreenButtonAttribute = @"AXFullScreenButton";
+ NSString *const NSAccessibilityCloseButtonAttribute =
+         @"NSAccessibilityCloseButtonAttribute";
+ NSString *const NSAccessibilityDefaultButtonAttribute =
+@@ -618,3 +622,43 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
+ {
+     printf("STUB %s\n", __PRETTY_FUNCTION__);
+ }
++
++static char accessibilityOverridesKey;
++
++@implementation NSObject (NSAccessibility)
++
++- (NSArray *) accessibilityAttributeNames {
++    @synchronized (self) {
++        NSDictionary *overrides = objc_getAssociatedObject(self, &accessibilityOverridesKey);
++        return overrides ? [overrides allKeys] : @[];
++    }
++}
++
++- (id) accessibilityAttributeValue: (NSString *) attribute {
++    @synchronized (self) {
++        NSDictionary *overrides = objc_getAssociatedObject(self, &accessibilityOverridesKey);
++        return [[[overrides objectForKey: attribute] retain] autorelease];
++    }
++}
++
++- (BOOL) accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute {
++    if (!attribute)
++        return NO;
++
++    @synchronized (self) {
++        NSMutableDictionary *overrides = objc_getAssociatedObject(self, &accessibilityOverridesKey);
++        if (value) {
++            if (!overrides) {
++                overrides = [NSMutableDictionary dictionary];
++                objc_setAssociatedObject(self, &accessibilityOverridesKey, overrides,
++                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++            }
++            [overrides setObject: value forKey: attribute];
++        } else {
++            [overrides removeObjectForKey: attribute];
++        }
++    }
++    return YES;
++}
++
++@end
 diff --git a/AppKit/NSAppearance.m b/AppKit/NSAppearance.m
 index acb1985858d02a9a9e680a7831c284c0a52711ec..7c2cd794dda297a22e306d7f2fbab8a14fe2dcec 100644
 --- a/AppKit/NSAppearance.m
@@ -55,7 +170,7 @@ index acb1985858d02a9a9e680a7831c284c0a52711ec..7c2cd794dda297a22e306d7f2fbab8a1
  }
  
 diff --git a/AppKit/NSApplication.m b/AppKit/NSApplication.m
-index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..8a6bf85dcdd1f8f72fb1c416194a7107e9922c83 100644
+index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..83913f045ef3007dccad06f948f35194b71ed4b9 100644
 --- a/AppKit/NSApplication.m
 +++ b/AppKit/NSApplication.m
 @@ -926,7 +926,32 @@ NSApplication *NSApp = nil;
@@ -92,8 +207,41 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..8a6bf85dcdd1f8f72fb1c416194a7107
  }
  
  - (void) deactivate {
+@@ -1110,13 +1135,14 @@ NSApplication *NSApp = nil;
+ }
+ 
+ - (void) endSheet: (NSWindow *) sheet returnCode: (NSModalResponse) returnCode {
++    typedef void (*SheetDidEnd)(id, SEL, NSWindow *, NSModalResponse, void *);
+     if ([[NSUserDefaults standardUserDefaults]
+                 boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
+         NSSheetContext *context = [sheet _sheetContext];
+         NSModalSession session = [context modalSession];
+         [session stopModalWithCode: NSRunStoppedResponse];
+ 
+-        IMP function = [[context modalDelegate]
++        SheetDidEnd function = (SheetDidEnd)[[context modalDelegate]
+                 methodForSelector: [context didEndSelector]];
+         if (function != NULL) {
+             function([context modalDelegate], [context didEndSelector], sheet,
+@@ -1129,14 +1155,14 @@ NSApplication *NSApp = nil;
+         while (--count >= 0) {
+             NSWindow *check = _windows[count];
+             NSSheetContext *context = [check _sheetContext];
+-            IMP function;
++            SheetDidEnd function;
+ 
+             if ([context sheet] == sheet) {
+                 [[context retain] autorelease];
+ 
+                 [check _detachSheetContextAnimateAndOrderOut];
+ 
+-                function = [[context modalDelegate]
++                function = (SheetDidEnd)[[context modalDelegate]
+                         methodForSelector: [context didEndSelector]];
+                 if (function != NULL)
+                     function([context modalDelegate], [context didEndSelector],
 diff --git a/AppKit/NSColor.subproj/NSColor.m b/AppKit/NSColor.subproj/NSColor.m
-index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..fce10b33234c72a6251f4303349c7397b6bdf4fa 100644
+index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..5e07b859e4c3c2117d7b7d7fc3e4f15ad72dd80d 100644
 --- a/AppKit/NSColor.subproj/NSColor.m
 +++ b/AppKit/NSColor.subproj/NSColor.m
 @@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -104,7 +252,19 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..fce10b33234c72a6251f4303349c7397
  #import <AppKit/NSColor_CGColor.h>
  #import <AppKit/NSColor_catalog.h>
  #import <AppKit/NSImage.h>
-@@ -904,9 +905,61 @@ static void releasePatternInfo(void *info) {
+@@ -43,6 +44,11 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
+ 
+ @implementation NSColor
+ 
+++ (NSControlTint) currentControlTint {
++    NSInteger variant = [[NSUserDefaults standardUserDefaults] integerForKey: @"AppleAquaColorVariant"];
++    return variant == NSGraphiteControlTint ? NSGraphiteControlTint : NSBlueControlTint;
++}
++
+ - (void) encodeWithCoder: (NSCoder *) coder {
+ 
+     if ([coder allowsKeyedCoding]) {
+@@ -904,9 +910,61 @@ static void releasePatternInfo(void *info) {
      return nil;
  }
  
@@ -180,6 +340,56 @@ index 6e5dace769678f742008216815e2ec4f64ed5468..7ca6688c1f19753232c8634c881f75d2
      return colorSpace;
  }
  
+diff --git a/AppKit/NSDocumentController.m b/AppKit/NSDocumentController.m
+index 70a33ff032038533b2e82d96c6ff035f2471fbfe..7f49205df8118084e9a20f3b79ef0d6ca8c8b127 100644
+--- a/AppKit/NSDocumentController.m
++++ b/AppKit/NSDocumentController.m
+@@ -96,25 +96,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ static NSDocumentController *shared = nil;
+ 
+ + sharedDocumentController {
+-    if (shared == nil) {
+-        // NOTE: it is important that this is `self` and not `NSDocumentController` directly;
+-        //       Xcode subclasses NSDocumentController and invokes this class method on said subclass,
+-        //       expecting the shared controller to be allocated as that subclass instead of `NSDocumentController`.
+-        shared = [[self alloc] init];
+-        [shared _updateRecentDocumentsMenu];
++    @synchronized ([NSDocumentController class]) {
++        if (shared == nil) {
++            // Some applications call this method on their own subclass.
++            NSDocumentController *controller = [[self alloc] init];
++            if (shared == nil)
++                shared = [controller retain];
++            [controller release];
++            [shared _updateRecentDocumentsMenu];
++        }
++        return shared;
+     }
+-
+-    return shared;
+ }
+ 
+ - init {
+-    if (shared == nil)
+-        shared = self;
+-
+-    _documents = [NSMutableArray new];
+-    _fileTypes = [[[[NSBundle mainBundle] infoDictionary]
++    if ((self = [super init])) {
++        _documents = [NSMutableArray new];
++        _fileTypes = [[[[NSBundle mainBundle] infoDictionary]
+             objectForKey: @"CFBundleDocumentTypes"] retain];
+-    _autosavingDelay = 0;
++        _autosavingDelay = 0;
++
++        @synchronized ([NSDocumentController class]) {
++            if (shared == nil)
++                shared = [self retain];
++        }
++    }
+     return self;
+ }
+ 
 diff --git a/AppKit/NSFont.m b/AppKit/NSFont.m
 index 2251b642cf3414d8dc168b0ad982266dba1ec957..8f1a9d0d53e4f0b6c55dfc987dbacc4479454f89 100644
 --- a/AppKit/NSFont.m
@@ -194,6 +404,69 @@ index 2251b642cf3414d8dc168b0ad982266dba1ec957..8f1a9d0d53e4f0b6c55dfc987dbacc44
 +
  - (CGFloat) pointSize {
      return _pointSize;
+ }
+diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
+index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e098588880 100644
+--- a/AppKit/NSImage.m
++++ b/AppKit/NSImage.m
+@@ -280,8 +280,58 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+ }
+ @end
+ 
++@interface NSDrawingHandlerImageRep : NSImageRep {
++    BOOL (^_drawingHandler)(NSRect);
++}
++- (instancetype) initWithSize: (NSSize) size drawingHandler: (BOOL (^)(NSRect)) handler;
++@end
++
++@implementation NSDrawingHandlerImageRep
++
++- (instancetype) initWithSize: (NSSize) size drawingHandler: (BOOL (^)(NSRect)) handler {
++    if ((self = [super init])) {
++        [self setSize: size];
++        [self setAlpha: YES];
++        _drawingHandler = [handler copy];
++    }
++    return self;
++}
++
++- (BOOL) draw {
++    NSSize size = [self size];
++    return _drawingHandler(NSMakeRect(0, 0, size.width, size.height));
++}
++
++- (id) copyWithZone: (NSZone *) zone {
++    return [[[self class] allocWithZone: zone] initWithSize: [self size] drawingHandler: _drawingHandler];
++}
++
++- (void) dealloc {
++    [_drawingHandler release];
++    [super dealloc];
++}
++
++@end
++
+ @implementation NSImage
+ 
++@synthesize capInsets = _capInsets;
++@synthesize resizingMode = _resizingMode;
++
+++ (NSImage *) imageWithSize: (NSSize) size
++                   flipped: (BOOL) flipped
++            drawingHandler: (BOOL (^)(NSRect)) drawingHandler {
++    if (!drawingHandler || size.width <= 0 || size.height <= 0)
++        return nil;
++    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
++    NSDrawingHandlerImageRep *representation = [[NSDrawingHandlerImageRep alloc]
++        initWithSize: size drawingHandler: drawingHandler];
++    [image setFlipped: flipped];
++    [image addRepresentation: representation];
++    [representation release];
++    return image;
++}
++
+ + (NSArray *) imageFileTypes {
+     return [self imageUnfilteredFileTypes];
  }
 diff --git a/AppKit/NSMenu.subproj/NSMainMenuView.m b/AppKit/NSMenu.subproj/NSMainMenuView.m
 index 5fa5afc8395537abd8377f9a57e6c8065e9e71d3..0252538b656eef9e6685773752f81e2d78752412 100644
@@ -847,6 +1120,121 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..01f0de5d71b9e6d542c8fee6a20dd6b5
      return YES;
  }
  
+diff --git a/AppKit/NSStatusItem.m b/AppKit/NSStatusItem.m
+index eb5c7a408a60d4080474aace76636b99f4525181..10458ad15f5db2a2a4db6eb453a223f57e5a7fa3 100644
+--- a/AppKit/NSStatusItem.m
++++ b/AppKit/NSStatusItem.m
+@@ -34,6 +34,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ @implementation NSStatusItem
+ 
++@synthesize behavior = _behavior;
++@synthesize autosaveName = _autosaveName;
++@synthesize visible = _visible;
++
+ #pragma mark Private Methods
+ 
+ #ifdef WIN32
+@@ -263,6 +267,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ - (id) init {
+     self = [super init];
+     if (self) {
++        _visible = YES;
+ #ifdef WIN32
+         _trayIcon = NULL;
+         _trayIconID = -1;
+@@ -272,6 +277,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     return self;
+ }
+ 
++- (void) dealloc {
++    [_autosaveName release];
++    [super dealloc];
++}
++
+ - (NSStatusBar *) statusBar {
+     return [NSStatusBar systemStatusBar];
+ }
+diff --git a/AppKit/NSStringDrawer.m b/AppKit/NSStringDrawer.m
+index cb2efe1f0b33f9e1015ac971b05ec22171664f0c..7aca51d26dbd1ce8972b4984e7cded421008dea9 100644
+--- a/AppKit/NSStringDrawer.m
++++ b/AppKit/NSStringDrawer.m
+@@ -30,7 +30,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+ 
+ @interface NSStringDrawer_CacheItem : NSObject {
+-    @public
+     NSString* _string;
+     NSDictionary* _attributes;
+     NSAttributedString* _attributedString;
+@@ -75,16 +74,11 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
+                              NSStringDrawerLargeDimension);
+ 
+-    static NSStringDrawer_CacheItem* fastCacheKey;
+-    if (!fastCacheKey)
+-        fastCacheKey = [NSStringDrawer_CacheItem alloc];
+-    fastCacheKey->_string = string;
+-    fastCacheKey->_attributes = attributes;
+-    fastCacheKey->_maxSize = maxSize;
+-    
+-    NSValue* entry = [_cache objectForKey: fastCacheKey];
+-    if (entry != nil)
+-    {
++    NSStringDrawer_CacheItem *cacheKey = [[NSStringDrawer_CacheItem alloc]
++        initWithString: string attributes: attributes maxSize: maxSize];
++    NSValue *entry = [_cache objectForKey: cacheKey];
++    if (entry != nil) {
++        [cacheKey release];
+         return [entry sizeValue];
+     }
+ 
+@@ -98,9 +92,6 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+     [_textStorage endEditing];
+     NSSize result = [_layoutManager usedRectForTextContainer: _textContainer].size;
+ 
+-    NSStringDrawer_CacheItem* cacheKey = [[NSStringDrawer_CacheItem alloc] initWithString: string
+-                                                                               attributes: attributes
+-                                                                                  maxSize: maxSize];
+     [_cache setObject: [NSValue valueWithSize: result]
+               forKey: cacheKey];
+ 
+@@ -163,15 +154,11 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
+                              NSStringDrawerLargeDimension);
+ 
+-    static NSStringDrawer_CacheItem* fastCacheKey;
+-    if (!fastCacheKey)
+-        fastCacheKey = [NSStringDrawer_CacheItem alloc];
+-    fastCacheKey->_maxSize = maxSize;
+-    fastCacheKey->_attributedString = astring;
+-    
+-    NSValue* entry = [_cache objectForKey: fastCacheKey];
+-    if (entry != nil)
+-    {
++    NSStringDrawer_CacheItem *cacheKey = [[NSStringDrawer_CacheItem alloc]
++        initWithAttributedString: astring maxSize: maxSize];
++    NSValue *entry = [_cache objectForKey: cacheKey];
++    if (entry != nil) {
++        [cacheKey release];
+         return [entry sizeValue];
+     }
+ 
+@@ -179,12 +166,10 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+     [_textStorage setAttributedString: astring];
+     NSSize result = [_layoutManager usedRectForTextContainer: _textContainer].size;
+ 
+-    NSStringDrawer_CacheItem* realCacheKey = [[NSStringDrawer_CacheItem alloc] initWithAttributedString: astring
+-                                                                                            maxSize: maxSize];
+     [_cache setObject: [NSValue valueWithSize: result]
+-              forKey: realCacheKey];
++              forKey: cacheKey];
+ 
+-    [realCacheKey release];
++    [cacheKey release];
+     return result;
+ }
+ 
 diff --git a/AppKit/NSTabView.m b/AppKit/NSTabView.m
 index b43504981db3ec2778525f6a1be6dcb4fe7b6f91..a5f97501e947a91cba341b161ec7f69f3979d150 100644
 --- a/AppKit/NSTabView.m
@@ -900,7 +1288,7 @@ index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca3130
  
  @end
 diff --git a/AppKit/NSTableView.m b/AppKit/NSTableView.m
-index 48f16b3d087734dba20eaa38749de639a74d1e62..80f04a2efb91823e0d16d95079f1a709646c93dc 100644
+index 48f16b3d087734dba20eaa38749de639a74d1e62..2c07cf2d022f4051828c57f2ca817304c52e71dd 100644
 --- a/AppKit/NSTableView.m
 +++ b/AppKit/NSTableView.m
 @@ -57,6 +57,8 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
@@ -928,6 +1316,24 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..80f04a2efb91823e0d16d95079f1a709
      _rowHeightsCount = 0;
      _rowHeights = NULL;
      _standardRowHeight = NSTableViewDefaultRowHeight;
+@@ -1185,6 +1189,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+         [self _setSelectedRowIndexes: selection];
+ }
+ 
++- (void) reloadDataForRowIndexes: (NSIndexSet *) rows columnIndexes: (NSIndexSet *) columns {
++    [rows enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
++        NSRect rowRect = [self rectOfRow: row];
++        [columns enumerateIndexesUsingBlock:^(NSUInteger column, BOOL *stopColumn) {
++            NSRect cellRect = NSIntersectionRect(rowRect, [self rectOfColumn: column]);
++            if (!NSIsEmptyRect(cellRect))
++                [self setNeedsDisplayInRect: cellRect];
++        }];
++    }];
++}
++
+ - (void) reloadData {
+     [self noteNumberOfRowsChanged];
+     [self setNeedsDisplay: YES];
 diff --git a/AppKit/NSTextInput.m b/AppKit/NSTextInput.m
 index 9177a986fa6d583127c47eefd0289c153f5b6ccd..90246b2dfd753b0c597c043a9377333b07674ba3 100644
 --- a/AppKit/NSTextInput.m
@@ -1080,7 +1486,7 @@ index c66ad8c61f89de356b4e7d3f310ea6417209e7f7..7f7ff8c1ab7bee7ab690f62573ad6b48
      [self _setAlignment: alignment
                    range: NSMakeRange(0, [[self textStorage] length])];
 diff --git a/AppKit/NSTextView.subproj/NSTypesetter_concrete.m b/AppKit/NSTextView.subproj/NSTypesetter_concrete.m
-index 824bd7e90c5c4a92bc52d62d193381965a3c4c34..2aad91b0dd6ebcb0eb02888083045bb985ccfe50 100644
+index 824bd7e90c5c4a92bc52d62d193381965a3c4c34..65c285234ee8e985ab96125a89ba84a4ffeb6d6f 100644
 --- a/AppKit/NSTextView.subproj/NSTypesetter_concrete.m
 +++ b/AppKit/NSTextView.subproj/NSTypesetter_concrete.m
 @@ -43,6 +43,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -1102,8 +1508,17 @@ index 824bd7e90c5c4a92bc52d62d193381965a3c4c34..2aad91b0dd6ebcb0eb02888083045bb9
  - init {
      [super init];
      _layoutNextFragment =
+@@ -1042,7 +1054,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,
+         if (!NSLocationInRange(_nextGlyphLocation, _attributesRange))
+             [self fetchAttributes];
+ 
+-        _layoutNextFragment(self, NULL);
++        ((void (*)(id, SEL))_layoutNextFragment)(self, NULL);
+         if (NSEqualRects(_scanRect, NSZeroRect)) {
+ #if DEBUGLAYOUTGLYPHSINLAYOUTMANAGER
+             NSLog(@"_scanRect is zero - bailing...");
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664120b1541 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..41c81e9493388ae6a712e21c0ebb30379cee1335 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
 @@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -1150,7 +1565,43 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
  
      [_identifier release];
  
-@@ -1511,8 +1523,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -975,6 +987,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+             CGSizeApplyAffineTransform(size, toWindow), fromWindow);
+ }
+ 
++static CGFloat alignBackingValue(CGFloat value, NSAlignmentOptions options,
++                                 unsigned component, BOOL roundInwardUp) {
++    if (options & (1ULL << (component + 16)))
++        return round(value);
++    if (options & (1ULL << component))
++        return roundInwardUp ? ceil(value) : floor(value);
++    if (options & (1ULL << (component + 8)))
++        return roundInwardUp ? floor(value) : ceil(value);
++    return value;
++}
++
++- (NSRect) backingAlignedRect: (NSRect) rect options: (NSAlignmentOptions) options {
++    NSWindow *window = [self window];
++    CGFloat scale = window ? [window backingScaleFactor] : 1;
++    NSRect converted = [self convertRect: rect toView: nil];
++    CGFloat left = alignBackingValue(NSMinX(converted) * scale, options, 0, YES);
++    CGFloat bottom = alignBackingValue(NSMinY(converted) * scale, options, 1, YES);
++    CGFloat right = alignBackingValue(NSMaxX(converted) * scale, options, 2, NO);
++    CGFloat top = alignBackingValue(NSMaxY(converted) * scale, options, 3, NO);
++    const NSAlignmentOptions widthOptions = NSAlignWidthInward | NSAlignWidthOutward | NSAlignWidthNearest;
++    const NSAlignmentOptions heightOptions = NSAlignHeightInward | NSAlignHeightOutward | NSAlignHeightNearest;
++    if (options & widthOptions)
++        right = left + alignBackingValue(NSWidth(converted) * scale, options, 4, NO);
++    if (options & heightOptions)
++        top = bottom + alignBackingValue(NSHeight(converted) * scale, options, 5, NO);
++    return [self convertRect: NSMakeRect(left / scale, bottom / scale,
++        MAX(0, right - left) / scale, MAX(0, top - bottom) / scale) fromView: nil];
++}
++
+ - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
+     NSView *fromView =
+             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
+@@ -1511,8 +1552,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSTextInputContext *) inputContext {
@@ -1162,7 +1613,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
  }
  
  - (void) registerForDraggedTypes: (NSArray *) types {
-@@ -1848,6 +1861,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1848,6 +1890,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
              [_layer release];
              _layer = nil;
@@ -1171,7 +1622,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
          }
  
          [_subviews makeObjectsPerformSelector: _cmd];
-@@ -1901,6 +1916,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1901,6 +1945,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              [self _removeLayerFromSuperlayer];
              [_layer release];
              _layer = nil;
@@ -1180,7 +1631,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
          } else {
              [[_superview layer] replaceSublayer: _layer with: value];
              [_layer release];
-@@ -2134,17 +2151,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2134,17 +2180,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -1212,7 +1663,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
          } else {
              context = windowContext;
          }
-@@ -2202,7 +2222,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2251,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -1221,7 +1672,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2280,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2309,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -1229,7 +1680,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2331,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2360,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -1240,7 +1691,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2440,24 +2465,30 @@ static NSView *viewBeingPrinted = nil;
+@@ -2440,24 +2494,30 @@ static NSView *viewBeingPrinted = nil;
  
          CGContextClipToRect(graphicsPort, rect);
  
@@ -1288,7 +1739,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..ee07748a21ad372756797c7125220664
          }
  
          [self unlockFocus];
-@@ -2486,8 +2517,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +2546,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -1460,10 +1911,10 @@ index ad5e4f9d789eeb64c1b1d7c1595e9e0307f6f1a9..2f523c00c43bf408e5c4b671b68d87fd
      NSInvalidAbstractInvocation();
      return 0;
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
-index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..70280e6cf4b4635dbd9721592e5ab01a764985cc 100644
+index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..a80ca825cbc469928206c97460169e7c84007408 100644
 --- a/AppKit/X11.backend/X11Display.m
 +++ b/AppKit/X11.backend/X11Display.m
-@@ -57,6 +57,15 @@
+@@ -57,11 +57,26 @@
  
  void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, NSColor *color);
  
@@ -1478,8 +1929,31 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..70280e6cf4b4635dbd9721592e5ab01a
 +
  @implementation X11Display
  
++#if defined(__arm64__) && defined(DARLING)
++extern void darling_arm64_x11_install_error_logger(void);
++extern void darling_arm64_x11_set_locale_modifiers(const char *);
++#define XSetLocaleModifiers darling_arm64_x11_set_locale_modifiers
++#else
  static int errorHandler(Display *display, XErrorEvent *errorEvent) {
-@@ -112,8 +121,20 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+     return [(X11Display *) [X11Display currentDisplay] handleError: errorEvent];
+ }
++#endif
+ 
+ #ifdef DARLING
+ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+@@ -90,7 +105,11 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+         if (NSDebugEnabled)
+             XSynchronize(_display, True);
+ 
++#if defined(__arm64__) && defined(DARLING)
++        darling_arm64_x11_install_error_logger();
++#else
+         XSetErrorHandler(errorHandler);
++#endif
+ 
+         _fileDescriptor = ConnectionNumber(_display);
+ #ifndef DARLING
+@@ -112,8 +131,20 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
          _cfSocket = CFSocketCreateWithNative(
                  kCFAllocatorDefault, _fileDescriptor, kCFSocketReadCallBack,
                  socketCallback, &context);
@@ -1500,7 +1974,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..70280e6cf4b4635dbd9721592e5ab01a
          CFRunLoopAddSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
  
          CGLRegisterNativeDisplay(_display);
-@@ -148,17 +169,20 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+@@ -148,17 +179,20 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
      [_blankCursor release];
      [_defaultCursor release];
  
@@ -1528,7 +2002,25 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..70280e6cf4b4635dbd9721592e5ab01a
  
      [_windowsByID release];
      [super dealloc];
-@@ -1113,7 +1137,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -228,7 +262,7 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+                 Atom actualType;
+                 unsigned long nitems, bytesAfter;
+                 int actualFormat;
+-                unsigned char *prop;
++                unsigned char *prop = NULL;
+ 
+                 if (XRRGetOutputProperty(_display, screen->outputs[i], edidAtom,
+                                          0, 100, FALSE, FALSE, AnyPropertyType,
+@@ -239,6 +273,8 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+                                                           length: nitems]];
+                 }
+ 
++                if (prop)
++                    XFree(prop);
+                 XRRFreeCrtcInfo(crtc);
+             } else {
+                 nsscreen = [[[NSScreen alloc] initWithFrame: NSZeroRect
+@@ -1113,7 +1149,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: 0.0];
@@ -1537,7 +2029,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..70280e6cf4b4635dbd9721592e5ab01a
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1151,7 +1175,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1151,7 +1187,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: deltaY];
@@ -1546,7 +2038,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..70280e6cf4b4635dbd9721592e5ab01a
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1195,7 +1219,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1195,7 +1231,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
  
              if (ev->xmotion.state & Button1Mask) {
                  type = NSLeftMouseDragged;
@@ -1615,6 +2107,227 @@ index 0e91a5d13ee9e606c1c423a36af9059e6d2ef4a1..3b769c3a52fa095a117654fe16a20d97
      if (event->property == None) {
          _selectionNotifyResult = NONE;
      } else {
+diff --git a/AppKit/X11.backend/X11SubWindow.m b/AppKit/X11.backend/X11SubWindow.m
+index 738ab45701e983fb80f930fa696fb2037fffba37..c1aca1c4dafbfef0095725403099e3e572eddc79 100644
+--- a/AppKit/X11.backend/X11SubWindow.m
++++ b/AppKit/X11.backend/X11SubWindow.m
+@@ -22,7 +22,7 @@
+ 
+     _window = XCreateSimpleWindow(_display, [parent windowHandle],
+                                   frame.origin.x, frame.origin.y,
+-                                  frame.size.width, frame.size.height, 0, 0,
++                                  MAX(1, frame.size.width), MAX(1, frame.size.height), 0, 0,
+                                   0 /* border_width, border, background */
+     );
+ 
+@@ -51,7 +51,7 @@
+     frame = [self convertFrame: frame];
+ 
+     XMoveResizeWindow(_display, _window, frame.origin.x, frame.origin.y,
+-                      frame.size.width, frame.size.height);
++                      MAX(1, frame.size.width), MAX(1, frame.size.height));
+ }
+ 
+ @end
+diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
+index f4925b66eceb061eebc088b627f14c5b2500012c..f5232b8280bea42cada77eacac85d5fe6c49a3a2 100644
+--- a/AppKit/X11.backend/X11Window.m
++++ b/AppKit/X11.backend/X11Window.m
+@@ -181,11 +181,12 @@ static NSData *makeWindowIcon() {
+         NSLog(@"glXChooseVisual failed at %s %d", __FILE__, __LINE__);
+     }
+ 
+-    Colormap cmap =
+-            XCreateColormap(_display, RootWindow(_display, _visualInfo->screen),
+-                            _visualInfo->visual, AllocNone);
++    Colormap cmap = _visualInfo
++            ? XCreateColormap(_display, RootWindow(_display, _visualInfo->screen),
++                              _visualInfo->visual, AllocNone)
++            : DefaultColormap(_display, screen);
+ 
+-    if (cmap < 0) {
++    if (cmap == None) {
+         NSLog(@"XCreateColormap failed");
+         [self release];
+         return nil;
+@@ -466,10 +467,8 @@ static NSData *makeWindowIcon() {
+ }
+ 
+ - (void) setTitle: (NSString *) title {
+-    XTextProperty prop;
+     const char *text = [title cString];
+-    XStringListToTextProperty((char **) &text, 1, &prop);
+-    XSetWMName(_display, _window, &prop);
++    XStoreName(_display, _window, text);
+ }
+ 
+ - (void) setFrame: (O2Rect) frame {
+@@ -655,6 +654,7 @@ static NSData *makeWindowIcon() {
+     return [self transformFrame: _frame];
+ }
+ 
++#if !(defined(DARLING) && defined(__arm64__))
+ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+     if (errorEvent->error_code == BadWindow)
+         return 0;
+@@ -665,9 +665,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+     return 0;
+ }
+ 
++#endif
++
+ - (void) frameChanged {
++#if !(defined(DARLING) && defined(__arm64__))
+     XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindow);
+     @try {
++#endif
+         Window root, parent;
+         Window window = _window;
+         int x, y;
+@@ -677,11 +681,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+         // recursively get geometry to get absolute position
+         BOOL success = YES;
+         while (window && success) {
+-            XGetGeometry(_display, window, &root, &x, &y, &w, &h, &b, &d);
++            if (!XGetGeometry(_display, window, &root, &x, &y, &w, &h, &b, &d))
++                return;
++            children = NULL;
+             success = XQueryTree(_display, window, &root, &parent, &children,
+                                  &nchild);
+             if (children)
+                 XFree(children);
++            if (!success)
++                return;
+ 
+             // first iteration: save our own w, h
+             if (window == _window)
+@@ -693,9 +701,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+ 
+         [self invalidateContextWithNewSize: rect.size];
+         _frame = rect;
++#if !(defined(DARLING) && defined(__arm64__))
+     } @finally {
+         XSetErrorHandler(previousHandler);
+     }
++#endif
+ }
+ 
+ - (Visual *) visual {
+diff --git a/AppKit/X11.backend/arm64-display.S b/AppKit/X11.backend/arm64-display.S
+new file mode 100644
+index 0000000000000000000000000000000000000000..493dd1e374c51d47f3f60239fb75a99a5ae557b1
+--- /dev/null
++++ b/AppKit/X11.backend/arm64-display.S
+@@ -0,0 +1,78 @@
++// The JIT translates these calls to the host Xlib ABI.
++.text
++.macro X11_BRIDGE symbol, operation
++.globl _\symbol
++.p2align 2
++_\symbol:
++    mov x16, #\operation
++    svc #0x85
++    ret
++.endmacro
++
++X11_BRIDGE XOpenDisplay, 0
++X11_BRIDGE XCloseDisplay, 1
++X11_BRIDGE darling_arm64_x11_install_error_logger, 2
++X11_BRIDGE XkbSetDetectableAutoRepeat, 3
++X11_BRIDGE XkbLibraryVersion, 4
++X11_BRIDGE XkbQueryExtension, 5
++X11_BRIDGE darling_arm64_x11_set_locale_modifiers, 6
++X11_BRIDGE XOpenIM, 7
++X11_BRIDGE XCloseIM, 8
++X11_BRIDGE XRRQueryExtension, 9
++X11_BRIDGE XRRSelectInput, 10
++X11_BRIDGE XRRGetScreenResources, 11
++X11_BRIDGE XRRFreeScreenResources, 12
++X11_BRIDGE XRRGetOutputInfo, 13
++X11_BRIDGE XRRFreeOutputInfo, 14
++X11_BRIDGE XRRGetCrtcInfo, 15
++X11_BRIDGE XRRFreeCrtcInfo, 16
++X11_BRIDGE XInternAtom, 17
++X11_BRIDGE XRRGetOutputProperty, 18
++X11_BRIDGE XFree, 19
++X11_BRIDGE glXChooseVisual, 20
++X11_BRIDGE XCreateColormap, 21
++X11_BRIDGE XCreateWindow, 22
++X11_BRIDGE XSelectInput, 23
++X11_BRIDGE XSetWMProtocols, 24
++X11_BRIDGE XSetClassHint, 25
++X11_BRIDGE XSetWindowBackgroundPixmap, 26
++X11_BRIDGE XChangeProperty, 27
++X11_BRIDGE XSetTransientForHint, 28
++X11_BRIDGE XAllocSizeHints, 29
++X11_BRIDGE XSetWMSizeHints, 30
++X11_BRIDGE XMapWindow, 31
++X11_BRIDGE XDestroyWindow, 32
++X11_BRIDGE XFlush, 33
++X11_BRIDGE XCreateIC, 34
++X11_BRIDGE XDestroyIC, 35
++X11_BRIDGE XcursorLibraryLoadCursor, 36
++X11_BRIDGE XCreateBitmapFromData, 37
++X11_BRIDGE XCreatePixmapCursor, 38
++X11_BRIDGE XFreeCursor, 39
++X11_BRIDGE XDefineCursor, 40
++X11_BRIDGE XStoreName, 41
++X11_BRIDGE XMoveResizeWindow, 42
++X11_BRIDGE XPending, 43
++X11_BRIDGE XNextEvent, 44
++X11_BRIDGE XFilterEvent, 45
++X11_BRIDGE XSync, 46
++X11_BRIDGE XGetWindowProperty, 47
++X11_BRIDGE XRaiseWindow, 48
++X11_BRIDGE XLowerWindow, 49
++X11_BRIDGE XUnmapWindow, 50
++X11_BRIDGE XIconifyWindow, 51
++X11_BRIDGE XRestackWindows, 52
++X11_BRIDGE XCreateSimpleWindow, 53
++X11_BRIDGE XSendEvent, 54
++X11_BRIDGE XSetInputFocus, 55
++X11_BRIDGE XGetInputFocus, 56
++X11_BRIDGE XFreeColormap, 57
++X11_BRIDGE XFreePixmap, 58
++X11_BRIDGE XGetGeometry, 59
++X11_BRIDGE XQueryTree, 60
++X11_BRIDGE XSetICFocus, 61
++X11_BRIDGE XUnsetICFocus, 62
++X11_BRIDGE XQueryPointer, 63
++X11_BRIDGE XLookupString, 64
++X11_BRIDGE Xutf8LookupString, 65
++X11_BRIDGE XkbKeycodeToKeysym, 66
+diff --git a/AppKit/include/AppKit/NSAccessibility.h b/AppKit/include/AppKit/NSAccessibility.h
+index e441489de611cfa28e7b5aefd9ab9ec59bc48113..11a0f62a51da984ef50a91889222bd3c7404ddb0 100644
+--- a/AppKit/include/AppKit/NSAccessibility.h
++++ b/AppKit/include/AppKit/NSAccessibility.h
+@@ -7,7 +7,7 @@
+ APPKIT_EXPORT void NSAccessibilityPostNotification(id element,
+                                                    NSString *notification);
+ 
+-APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(NSString *role,
++APPKIT_EXPORT NSString *NSAccessibilityRoleDescription(NSString *role,
+                                                              NSString *subrole);
+ 
+ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(id element);
+@@ -18,4 +18,5 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
+ @interface NSObject (NSAccessibility)
+ - (NSArray *) accessibilityAttributeNames;
+ - accessibilityAttributeValue: (NSString *) attribute;
++- (BOOL) accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute;
+ @end
+diff --git a/AppKit/include/AppKit/NSAccessibilityConstants.h b/AppKit/include/AppKit/NSAccessibilityConstants.h
+index 282312de517fa6965bfc2011a67f11044973000a..a595ad9cf13ed0fe0dbda49db3f7840f5a57f5dd 100644
+--- a/AppKit/include/AppKit/NSAccessibilityConstants.h
++++ b/AppKit/include/AppKit/NSAccessibilityConstants.h
+@@ -72,6 +72,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityVisibleNameKey;
+ 
+ APPKIT_EXPORT NSString *const NSAccessibilityCancelButtonAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityCloseButtonAttribute;
++APPKIT_EXPORT NSString *const NSAccessibilityFullScreenButtonAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityDefaultButtonAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityGrowAreaAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityMainAttribute;
 diff --git a/AppKit/include/AppKit/NSAppearance.h b/AppKit/include/AppKit/NSAppearance.h
 index f88e56ca84c977ac421ceb256319c85df275503d..39f694506ee602a6e8da0408e6cff01876c78c84 100644
 --- a/AppKit/include/AppKit/NSAppearance.h
@@ -1660,11 +2373,44 @@ index a13138aedc3a58fd71989b35879ce191da6ffe70..d77164c6a74d9bd3b0bf0a15551c3ef7
  
  - (NSWindow *) modalWindow;
  - (NSModalSession) beginModalSessionForWindow: (NSWindow *) window;
+diff --git a/AppKit/include/AppKit/NSCell.h b/AppKit/include/AppKit/NSCell.h
+index b54f796a64c3cce58ad1a042e6da73e8a048c605..afd41a17ecadaf953251a8d53088ad448de75656 100644
+--- a/AppKit/include/AppKit/NSCell.h
++++ b/AppKit/include/AppKit/NSCell.h
+@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <AppKit/AppKitExport.h>
++#import <AppKit/NSColor.h>
+ #import <AppKit/NSGraphics.h>
+ #import <AppKit/NSParagraphStyle.h>
+ #import <AppKit/NSText.h>
+@@ -83,8 +84,6 @@ typedef NS_ENUM(NSUInteger, NSControlSize) {
+     NSMiniControlSize
+ };
+ 
+-typedef NSUInteger NSControlTint;
+-
+ typedef NS_ENUM(NSInteger, NSBackgroundStyle) {
+     NSBackgroundStyleLight = 0,
+     NSBackgroundStyleDark = 1,
 diff --git a/AppKit/include/AppKit/NSColor.h b/AppKit/include/AppKit/NSColor.h
-index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..1708bdaae05fbae7f6d475092cf3161e55201792 100644
+index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..50283c3a291fb4fb04384daa0a013558f4fb7516 100644
 --- a/AppKit/include/AppKit/NSColor.h
 +++ b/AppKit/include/AppKit/NSColor.h
-@@ -28,6 +28,7 @@ typedef NSString *NSColorName;
+@@ -23,11 +23,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ APPKIT_EXPORT NSNotificationName const NSSystemColorsDidChangeNotification;
+ 
++typedef NS_ENUM(NSUInteger, NSControlTint) {
++    NSDefaultControlTint = 0,
++    NSBlueControlTint = 1,
++    NSGraphiteControlTint = 6,
++    NSClearControlTint = 7,
++};
++
+ typedef NSString *NSColorListName;
+ typedef NSString *NSColorName;
  typedef NSString *NSColorSpaceName;
  
  @class NSImage;
@@ -1672,7 +2418,16 @@ index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..1708bdaae05fbae7f6d475092cf3161e
  @class NSPasteboard;
  
  @interface NSColor : NSObject <NSCopying, NSCoding> {
-@@ -120,6 +121,10 @@ typedef NSString *NSColorSpaceName;
+@@ -36,6 +44,8 @@ typedef NSString *NSColorSpaceName;
+     NSImage *_pattern;
+ }
+ 
+++ (NSControlTint) currentControlTint;
++
+ @property(class, strong, readonly) NSColor *labelColor;
+ 
+ @property(class, strong, readonly) NSColor *textColor;
+@@ -120,6 +130,10 @@ typedef NSString *NSColorSpaceName;
  @property(copy, readonly) NSColorName colorNameComponent;
  
  @property(readonly) CGColorRef CGColor;
@@ -1683,7 +2438,7 @@ index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..1708bdaae05fbae7f6d475092cf3161e
  
  @property(class) BOOL ignoresAlpha;
  @property(copy, readonly) NSColorSpaceName colorSpaceName;
-@@ -268,6 +273,7 @@ typedef NSString *NSColorSpaceName;
+@@ -268,6 +282,7 @@ typedef NSString *NSColorSpaceName;
  
  - (NSColor *) colorWithAlphaComponent: (CGFloat) alpha;
  
@@ -1691,6 +2446,34 @@ index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..1708bdaae05fbae7f6d475092cf3161e
  - (NSColor *) colorUsingColorSpaceName: (NSString *) colorSpace;
  - (NSColor *) colorUsingColorSpaceName: (NSString *) colorSpace
                                  device: (NSDictionary *) device;
+diff --git a/AppKit/include/AppKit/NSImage.h b/AppKit/include/AppKit/NSImage.h
+index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..3d1b19832a9ffe672330d3c8414326ba6287d431 100644
+--- a/AppKit/include/AppKit/NSImage.h
++++ b/AppKit/include/AppKit/NSImage.h
+@@ -46,8 +46,13 @@ typedef enum {
+     BOOL _isDataRetained;
+     BOOL _cacheIsValid;
+     NSImageCacheMode _cacheMode;
++    NSEdgeInsets _capInsets;
++    NSInteger _resizingMode;
+ }
+ 
++@property NSEdgeInsets capInsets;
++@property NSInteger resizingMode;
++
+ + (NSArray *) imageFileTypes;
+ + (NSArray *) imageUnfilteredFileTypes;
+ + (NSArray *) imagePasteboardTypes;
+@@ -58,6 +63,9 @@ typedef enum {
+ + imageNamed: (NSString *) name;
+ 
+ - initWithSize: (NSSize) size;
+++ (NSImage *) imageWithSize: (NSSize) size
++                   flipped: (BOOL) flipped
++            drawingHandler: (BOOL (^)(NSRect destinationRect)) drawingHandler;
+ - initWithData: (NSData *) data;
+ - initWithContentsOfFile: (NSString *) path;
+ - initWithContentsOfURL: (NSURL *) url;
 diff --git a/AppKit/include/AppKit/NSLayoutManager.h b/AppKit/include/AppKit/NSLayoutManager.h
 index 9463dbbf5a4c03c2e2e7258ca9b29d60376a72ef..0a9671fc568750f6ffeeb72cf71b8a71ef4fa930 100644
 --- a/AppKit/include/AppKit/NSLayoutManager.h
@@ -1856,6 +2639,30 @@ index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..098f3c4b39cc16bb52ed2e93d146cb7c
  + (CGFloat) scrollerWidth;
  
  - (CGFloat) knobProportion;
+diff --git a/AppKit/include/AppKit/NSStatusItem.h b/AppKit/include/AppKit/NSStatusItem.h
+index 3d80edb55c4842b9e14686516f54133ad7dbb2e5..7b293e7d4dc29e18af919eeaf7641ee08cd55e45 100644
+--- a/AppKit/include/AppKit/NSStatusItem.h
++++ b/AppKit/include/AppKit/NSStatusItem.h
+@@ -41,6 +41,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     CGFloat _length;
+     NSMenu *_menu;
+     NSInteger _actionMask;
++    NSUInteger _behavior;
++    NSString *_autosaveName;
++    BOOL _visible;
+ #ifdef WIN32
+     int _trayIconID;
+     HICON _trayIcon;
+@@ -48,6 +51,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #endif
+ }
+ - (NSStatusBar *) statusBar;
++@property NSUInteger behavior;
++@property (copy) NSString *autosaveName;
++@property (getter=isVisible) BOOL visible;
+ 
+ - (SEL) action;
+ - (void) setAction: (SEL) action;
 diff --git a/AppKit/include/AppKit/NSTabView.h b/AppKit/include/AppKit/NSTabView.h
 index 912b5e93336b284bf7cc26406cb344c8c624fe48..2d27990a9303156004926955d29e736e3928e2e3 100644
 --- a/AppKit/include/AppKit/NSTabView.h
@@ -1883,7 +2690,7 @@ index 08a13a2dd63ac4164de1520590859594e14c9dd8..c733c4b8a37916d7d4aa504da03d4ecd
  - (id) dataCell;
  - (NSString *) headerToolTip;
 diff --git a/AppKit/include/AppKit/NSTableView.h b/AppKit/include/AppKit/NSTableView.h
-index a1d1b69eca535650b080234f824332ba0236a048..3cb1c70cd6acdc2d5387bcf885539e487e391e38 100644
+index a1d1b69eca535650b080234f824332ba0236a048..f65ec46ab697c479bbaccb7ea033bf256b19e8bb 100644
 --- a/AppKit/include/AppKit/NSTableView.h
 +++ b/AppKit/include/AppKit/NSTableView.h
 @@ -98,6 +98,7 @@ typedef enum {
@@ -1902,6 +2709,14 @@ index a1d1b69eca535650b080234f824332ba0236a048..3cb1c70cd6acdc2d5387bcf885539e48
  - (BOOL) autosaveTableColumns;
  
  - (BOOL) usesAlternatingRowBackgroundColors;
+@@ -222,6 +224,7 @@ typedef enum {
+ - (void) noteNumberOfRowsChanged;
+ - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet;
+ - (void) reloadData;
++- (void) reloadDataForRowIndexes: (NSIndexSet *) rows columnIndexes: (NSIndexSet *) columns;
+ - (void) tile;
+ 
+ - (void) sizeLastColumnToFit;
 diff --git a/AppKit/include/AppKit/NSTextInput.h b/AppKit/include/AppKit/NSTextInput.h
 index c9dfd7c78763ea5f737aefde280217e806b99bdd..52c7ab9008886bcd0421838f939c38c8e3a37668 100644
 --- a/AppKit/include/AppKit/NSTextInput.h
@@ -1966,7 +2781,7 @@ index 58e92d34ac8b50f129c91535e6f175f70bfaff65..8f689f10ac87fcea43a01492b484d3ea
  - (NSArray *) selectedRanges;
  - (NSParagraphStyle *) defaultParagraphStyle;
 diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
-index edb456272c4baf4148106aadd5dc949fb037ce1b..f59ed89c6ef1423e77c7c2feddd40e6573248719 100644
+index edb456272c4baf4148106aadd5dc949fb037ce1b..cb142eb1da7e543321e43f9f4f04b4fd9f0c1f9b 100644
 --- a/AppKit/include/AppKit/NSView.h
 +++ b/AppKit/include/AppKit/NSView.h
 @@ -131,8 +131,12 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
@@ -1991,6 +2806,14 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..f59ed89c6ef1423e77c7c2feddd40e65
  @property(class, readonly) BOOL requiresConstraintBasedLayout;
  @property BOOL translatesAutoresizingMaskIntoConstraints;
  
+@@ -338,6 +344,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+ - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy;
+ - (void) setLayerContentsRedrawPolicy:
+         (NSViewLayerContentsRedrawPolicy) newPolicy;
++- (NSRect) backingAlignedRect: (NSRect) rect options: (NSAlignmentOptions) options;
+ - (CALayer *) makeBackingLayer;
+ 
+ - (NSArray *) backgroundFilters;
 diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
 index a83c4d75cf68018a59635f03a1e6b28c82d591c5..83878ef3e227369fc1b38c0c9b6d32bafdb1fe7a 100644
 --- a/AppKit/include/AppKit/NSWindow.h
@@ -2105,6 +2928,39 @@ index c4839cae6a7ad2f1613a9769367cb1eec3150513..2f451b8deed01ab55ff2235ee23448f6
 +@interface NSTextInputContext (Darling)
 +- (void)_detachClient;
 +@end
+diff --git a/Cocoa/CMakeLists.txt b/Cocoa/CMakeLists.txt
+index becb065e3569480b3d53f98e676c1ea5e985e30a..54bc331c18075b2b88262152084219e10d3be109 100644
+--- a/Cocoa/CMakeLists.txt
++++ b/Cocoa/CMakeLists.txt
+@@ -31,3 +31,14 @@ add_framework(Cocoa
+ 		AppKit
+ 		CoreData
+ )
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Cocoa.framework/Versions/${FRAMEWORK_VERSION}/Cocoa")
++	add_darling_arm64_library(Cocoa_arm64_firstpass ${Cocoa_sources})
++	target_link_options(Cocoa_arm64_firstpass PRIVATE
++		-Wl,-no_implicit_dylibs
++		"-Wl,-dylib_file,/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation:$<TARGET_FILE:CoreFoundation_arm64_firstpass>"
++		"-Wl,-dylib_file,/usr/lib/libobjc.A.dylib:$<TARGET_FILE:objc_arm64_firstpass>")
++	target_link_libraries(Cocoa_arm64_firstpass PRIVATE
++		Foundation_arm64_firstpass AppKit_arm64_firstpass)
++endif ()
+diff --git a/CoreData/CMakeLists.txt b/CoreData/CMakeLists.txt
+index c536d816c9924cdb0aa8049f8a2ef296495748f0..8668d37b7d899f66f0132457e46c4f25cd148885 100644
+--- a/CoreData/CMakeLists.txt
++++ b/CoreData/CMakeLists.txt
+@@ -75,3 +75,9 @@ add_framework(CoreData
+ 		CoreFoundation
+ 		Foundation
+ )
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreData.framework/Versions/${FRAMEWORK_VERSION}/CoreData")
++	add_darling_arm64_library(CoreData_arm64_firstpass ${CoreData_sources})
++	target_link_options(CoreData_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
 diff --git a/CoreGraphics/CGAffineTransform.m b/CoreGraphics/CGAffineTransform.m
 index aaeca76249aa6277cb7c6a5750e54c1d5d00b98e..e5df21619f6702972d5bba9ce4955448d80adfa1 100644
 --- a/CoreGraphics/CGAffineTransform.m
@@ -2208,6 +3064,21 @@ index a09c912c80cf3c2d2020dc7ade3def9e8c4ad586..12af7857f79a04c49f77146ae04ebd25
  CGEventTimestamp CGEventGetTimestamp(CGEventRef event)
  {
  	CGEvent* e = (CGEvent*) event;
+diff --git a/CoreGraphics/CMakeLists.txt b/CoreGraphics/CMakeLists.txt
+index e702dfb37df39956ea80e289901812d751a78d6f..164fc98e61af570ec2a9422b444e53444195ba23 100644
+--- a/CoreGraphics/CMakeLists.txt
++++ b/CoreGraphics/CMakeLists.txt
+@@ -169,3 +169,10 @@ function(add_backend name)
+ endfunction(add_backend)
+ 
+ add_subdirectory(X11.backend)
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/CoreGraphics")
++	add_darling_arm64_library(CoreGraphics_arm64_firstpass ${CoreGraphics_sources})
++	target_link_options(CoreGraphics_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	target_link_libraries(CoreGraphics_arm64_firstpass PRIVATE IOKit_arm64_firstpass)
++endif ()
 diff --git a/CoreGraphics/include/CoreGraphics/CGContext.h b/CoreGraphics/include/CoreGraphics/CGContext.h
 index 973670ba9ef73b978abe508db9f142d074676757..8ece2d6d8dc5f31af74b4c19cbdbfa693bdf5255 100644
 --- a/CoreGraphics/include/CoreGraphics/CGContext.h
@@ -2221,6 +3092,20 @@ index 973670ba9ef73b978abe508db9f142d074676757..8ece2d6d8dc5f31af74b4c19cbdbfa69
  COREGRAPHICS_EXPORT void CGContextSetShouldSmoothFonts(CGContextRef context,
                                                         bool yesOrNo);
  
+diff --git a/CoreText/CMakeLists.txt b/CoreText/CMakeLists.txt
+index 1ec116205be6c18fb9dd1ed2d00360144f2198f1..64f62918da3fd2d1351e50cd43d9aa942a365e58 100644
+--- a/CoreText/CMakeLists.txt
++++ b/CoreText/CMakeLists.txt
+@@ -59,3 +59,9 @@ add_framework(CoreText
+ 		# native
+ 		FreeType
+ )
++
++if (BUILD_TARGET_ARM64)
++    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreText.framework/Versions/${FRAMEWORK_VERSION}/CoreText")
++    add_darling_arm64_library(CoreText_arm64_firstpass ${CoreText_sources})
++    target_link_options(CoreText_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
 diff --git a/CoreText/CTFont.m b/CoreText/CTFont.m
 index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..847c4f381cb66a9a2c8b752d9310149876dd03a4 100644
 --- a/CoreText/CTFont.m
@@ -2885,6 +3770,117 @@ index 1287daa52bde9f6b3dfd27c639238c6746d45487..b70ee1fedbf95f56017f256be4bd83fa
 +{
 +    return (CTFontDescriptorRef)CFDictionaryCreateCopy(kCFAllocatorDefault, attributes);
  }
+diff --git a/Onyx2D/CMakeLists.txt b/Onyx2D/CMakeLists.txt
+index f4b389e1eeecab6d34ee594819ec129ed43a467a..5175d69f0071acf3cfc560a213c794d30623a752 100644
+--- a/Onyx2D/CMakeLists.txt
++++ b/Onyx2D/CMakeLists.txt
+@@ -162,3 +162,9 @@ add_framework(Onyx2D
+ 		fontconfig
+ 		jpeg png tiff gif
+ )
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/PrivateFrameworks/Onyx2D.framework/Versions/${FRAMEWORK_VERSION}/Onyx2D")
++	add_darling_arm64_library(Onyx2D_arm64_firstpass ${Onyx2D_sources} arm64-fonts.S)
++	target_link_options(Onyx2D_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
+diff --git a/Onyx2D/O2Encoder_JPG.m b/Onyx2D/O2Encoder_JPG.m
+index 7b01bec27dd25fbb7f961a710ff43ef1e41703e6..a7264134ed570d98e5b202f9d1b8e2a5df8299bd 100644
+--- a/Onyx2D/O2Encoder_JPG.m
++++ b/Onyx2D/O2Encoder_JPG.m
+@@ -3,6 +3,43 @@
+ 
+ #ifdef LIBJPEG_PRESENT
+ #import <jpeglib.h>
++#import <jerror.h>
++
++struct JPEGDestination {
++    struct jpeg_destination_mgr destination;
++    O2DataConsumerRef consumer;
++    JOCTET buffer[4096];
++};
++
++static void initializeJPEGDestination(j_compress_ptr compressor)
++{
++    struct JPEGDestination *output = (struct JPEGDestination *)compressor->dest;
++    output->destination.next_output_byte = output->buffer;
++    output->destination.free_in_buffer = sizeof(output->buffer);
++}
++
++static void writeJPEGBytes(j_compress_ptr compressor, size_t length)
++{
++    struct JPEGDestination *output = (struct JPEGDestination *)compressor->dest;
++    if (O2DataConsumerPutBytes(output->consumer, output->buffer, length) != length)
++        ERREXIT(compressor, JERR_FILE_WRITE);
++}
++
++static boolean flushJPEGDestination(j_compress_ptr compressor)
++{
++    struct JPEGDestination *output = (struct JPEGDestination *)compressor->dest;
++    writeJPEGBytes(compressor, sizeof(output->buffer));
++    initializeJPEGDestination(compressor);
++    return TRUE;
++}
++
++static void finishJPEGDestination(j_compress_ptr compressor)
++{
++    struct JPEGDestination *output = (struct JPEGDestination *)compressor->dest;
++    const size_t used = sizeof(output->buffer) - output->destination.free_in_buffer;
++    if (used)
++        writeJPEGBytes(compressor, used);
++}
+ 
+ O2JPGEncoderRef O2JPGEncoderCreate(O2DataConsumerRef consumer) {
+     O2JPGEncoderRef self = NSZoneCalloc(NULL, 1, sizeof(struct O2JPGEncoder));
+@@ -31,18 +68,23 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
+ {
+     NSDictionary *properties = (NSDictionary *) props;
+ 
+-    unsigned long length = 0;
+     size_t width = O2ImageGetWidth(image);
+     size_t height = O2ImageGetHeight(image);
+ 
+-    uint8_t *outbuffer = NULL;
+-
+     struct jpeg_compress_struct cinfo = {0};
+     struct jpeg_error_mgr jerr;
+ 
+     cinfo.err = jpeg_std_error(&jerr);
+     jpeg_create_compress(&cinfo);
+-    jpeg_mem_dest(&cinfo, &outbuffer, &length);
++    struct JPEGDestination output = {
++        .destination = {
++            .init_destination = initializeJPEGDestination,
++            .empty_output_buffer = flushJPEGDestination,
++            .term_destination = finishJPEGDestination,
++        },
++        .consumer = self->_consumer,
++    };
++    cinfo.dest = &output.destination;
+ 
+     cinfo.image_width = width;
+     cinfo.image_height = height;
+@@ -88,20 +130,7 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
+ 
+     jpeg_finish_compress(&cinfo);
+ 
+-    O2DataConsumerPutBytes(self->_consumer, outbuffer, length);
+-
+     jpeg_destroy_compress(&cinfo);
+-
+-#ifndef DARLING
+-    free(outbuffer);
+-#else
+-#include <elfcalls.h>
+-    extern const struct elf_calls *_elfcalls;
+-    void (*elf_free)(void *);
+-    *((void **) (&elf_free)) = _elfcalls->dlsym_fatal(NULL, "free");
+-
+-    elf_free(outbuffer);
+-#endif
+ }
+ 
+ #endif
 diff --git a/Onyx2D/O2Font_freetype.m b/Onyx2D/O2Font_freetype.m
 index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..d45dfd3475f865d744ddd5b372cd8abbb06c00b8 100644
 --- a/Onyx2D/O2Font_freetype.m
@@ -2943,6 +3939,45 @@ index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..d45dfd3475f865d744ddd5b372cd8abb
  #ifdef DARLING
  
  O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
+diff --git a/Onyx2D/O2ImageSource_PNG.m b/Onyx2D/O2ImageSource_PNG.m
+index 3f0316139ebf6f18a6deef16199945393e03ff5c..d7b5277215957abbd7c9418d5ef19b17a79e0bb3 100644
+--- a/Onyx2D/O2ImageSource_PNG.m
++++ b/Onyx2D/O2ImageSource_PNG.m
+@@ -56,7 +56,7 @@ enum
+    STBI_rgb_alpha  = 4,
+ };
+ 
+-#if LIBPNG_PRESENT
++#if LIBPNG_PRESENT && !(defined(DARLING) && defined(__arm64__))
+ #include <png.h>
+ 
+ typedef struct png_data_t {
+@@ -191,12 +191,12 @@ unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, i
+ 
+ #else
+ 
+-static uint32 img_x, img_y;
+-static int img_n, img_out_n;
++static _Thread_local uint32 img_x, img_y;
++static _Thread_local int img_n, img_out_n;
+ 
+-static const uint8 *img_buffer, *img_buffer_end;
++static _Thread_local const uint8 *img_buffer, *img_buffer_end;
+ 
+-static char *failure_reason;
++static _Thread_local char *failure_reason;
+ static int e(char *str)
+ {
+    failure_reason = str;
+@@ -328,7 +328,7 @@ static int check_png_header(void)
+    return 1;
+ }
+ 
+-static uint8 *idata, *expanded, *out;
++static _Thread_local uint8 *idata, *expanded, *out;
+ 
+ enum {
+    F_none=0, F_sub=1, F_up=2, F_avg=3, F_paeth=4,
 diff --git a/Onyx2D/O2Surface.m b/Onyx2D/O2Surface.m
 index e96a03a3ec30c2ed6cb007533846a9d820cbd711..74f6bc9b5acbbe0cc39a2bb1ecadaafea5f4ab7c 100644
 --- a/Onyx2D/O2Surface.m
@@ -2973,6 +4008,96 @@ index e96a03a3ec30c2ed6cb007533846a9d820cbd711..74f6bc9b5acbbe0cc39a2bb1ecadaafe
  
      _clampExternalPixels = NO; // only set to yes if premultiplied
      pthread_mutex_init(&_lock, NULL);
+diff --git a/Onyx2D/O2TIFFImageDirectory.m b/Onyx2D/O2TIFFImageDirectory.m
+index fa9e315c8ffa484697d65964aadddd754218e8a1..6b8ebc4ff5c33f79704ff2294fb872f1fa780ec4 100644
+--- a/Onyx2D/O2TIFFImageDirectory.m
++++ b/Onyx2D/O2TIFFImageDirectory.m
+@@ -30,6 +30,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <tiffio.h>
+ #undef uint64
+ 
++#if defined(DARLING) && defined(__arm64__)
++extern int darling_arm64_tiff_decode(const void *bytes, size_t length, unsigned directory,
++                                    void *pixels, uint32_t width, uint32_t height);
++#else
+ // TIFF Reader from NSData memory
+ @interface O2TIFFReader : NSObject {
+     NSData *_data;
+@@ -183,6 +187,7 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
+     TIFFSetWarningHandler(prevHandler);
+ }
+ @end
++#endif
+ 
+ #endif
+ 
+@@ -536,7 +541,10 @@ void depredict_R8G8B8A8(uint8_t *pixelBytes, unsigned bytesPerRow,
+ #endif
+ 
+ - (BOOL) getRGBAImageBytes: (unsigned char *) pixelBytes data: (NSData *) data {
+-#if LIBTIFF_PRESENT
++#if LIBTIFF_PRESENT && defined(DARLING) && defined(__arm64__)
++    return darling_arm64_tiff_decode([data bytes], [data length], _idx,
++                                    pixelBytes, _imageWidth, _imageLength) != 0;
++#elif LIBTIFF_PRESENT
+     // Note: it would be much more efficient to use LIBTIFF for all of the TIFF
+     // processing but we're doing minimal changes to the non-libtiff version -
+     // so we're just using LIBTIFF to do the image decoding for an image
+diff --git a/Onyx2D/arm64-fonts.S b/Onyx2D/arm64-fonts.S
+new file mode 100644
+index 0000000000000000000000000000000000000000..f54db991141bb5d080689452298656b20b8d51dc
+--- /dev/null
++++ b/Onyx2D/arm64-fonts.S
+@@ -0,0 +1,49 @@
++// Host font entry points used by Onyx2D and AppKit.
++.text
++.macro FONT_BRIDGE symbol, operation
++.globl _\symbol
++.p2align 2
++_\symbol:
++    mov x16, #\operation
++    svc #0x88
++    ret
++.endmacro
++
++FONT_BRIDGE FcInitLoadConfigAndFonts, 0
++FONT_BRIDGE FcNameParse, 1
++FONT_BRIDGE FcConfigSubstitute, 2
++FONT_BRIDGE FcDefaultSubstitute, 3
++FONT_BRIDGE FcFontMatch, 4
++FONT_BRIDGE FcPatternDestroy, 5
++FONT_BRIDGE FcPatternGetString, 6
++FONT_BRIDGE FcPatternGetInteger, 7
++FONT_BRIDGE FcPatternCreate, 8
++FONT_BRIDGE FcPatternAddString, 9
++FONT_BRIDGE FcPatternAddInteger, 10
++FONT_BRIDGE FcConfigAppFontAddDir, 11
++FONT_BRIDGE FcConfigAppFontAddFile, 12
++FONT_BRIDGE FT_Init_FreeType, 13
++FONT_BRIDGE FT_New_Face, 14
++FONT_BRIDGE FT_Select_Charmap, 15
++FONT_BRIDGE FT_Done_Face, 16
++FONT_BRIDGE FT_Set_Char_Size, 17
++FONT_BRIDGE FT_Load_Glyph, 18
++FONT_BRIDGE FT_Get_Char_Index, 19
++FONT_BRIDGE FT_Get_Name_Index, 20
++FONT_BRIDGE FT_Get_Glyph_Name, 21
++FONT_BRIDGE FT_Render_Glyph, 22
++FONT_BRIDGE FT_Load_Sfnt_Table, 23
++FONT_BRIDGE FT_New_Memory_Face, 24
++FONT_BRIDGE FT_Set_Pixel_Sizes, 25
++FONT_BRIDGE FcObjectSetBuild, 26
++FONT_BRIDGE FcObjectSetDestroy, 27
++FONT_BRIDGE FcFontList, 28
++FONT_BRIDGE FcFontSetDestroy, 29
++FONT_BRIDGE FcNameUnparse, 30
++FONT_BRIDGE FcStrFree, 31
++
++.globl _darling_arm64_tiff_decode
++.p2align 2
++_darling_arm64_tiff_decode:
++    svc #0x89
++    ret
 diff --git a/Onyx2D/include/Onyx2D/O2Font_freetype.h b/Onyx2D/include/Onyx2D/O2Font_freetype.h
 index 039d8c94f5e594ec142efb7678640d9b69e9028d..19bdb2ceb0f59c5c196b1b6651010971035f0258 100644
 --- a/Onyx2D/include/Onyx2D/O2Font_freetype.h
@@ -3111,3 +4236,19 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..5e8e3b3638895725d2994d240b21c514
  }
  
  - (void) _renderLayer: (CALayer *) layer
+diff --git a/QuartzCore/CMakeLists.txt b/QuartzCore/CMakeLists.txt
+index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87cd9af46fb 100644
+--- a/QuartzCore/CMakeLists.txt
++++ b/QuartzCore/CMakeLists.txt
+@@ -125,3 +125,11 @@ target_include_directories(QuartzCore PUBLIC
+ target_include_directories(QuartzCore PRIVATE
+ 	private-include
+ )
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/QuartzCore.framework/Versions/${FRAMEWORK_VERSION}/QuartzCore")
++	add_darling_arm64_library(QuartzCore_arm64_firstpass ${QuartzCore_sources})
++	target_link_options(QuartzCore_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	target_include_directories(QuartzCore_arm64_firstpass PRIVATE
++		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
++endif ()

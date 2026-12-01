@@ -1,0 +1,31 @@
+Firox changes to src/external/openpam
+Upstream: https://github.com/darlinghq/darling-openpam.git @ 8362545bac04032fcf59287cd66e6f4662a3692b
+Apply inside src/external/openpam (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e87fe3498e06481769c6e63097709df73fe50b6a..11c3d391d14daeea3c34e51daaaf9ed62c3f772d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,7 +20,7 @@ include_directories(BEFORE
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/libpam.2.dylib")
+-add_darling_library(pam.2 SHARED
++set(openpam_sources
+ 	openpam/lib/openpam_borrow_cred.c
+ 	openpam/lib/openpam_configure.c
+ 	openpam/lib/openpam_dispatch.c
+@@ -64,6 +64,13 @@ add_darling_library(pam.2 SHARED
+ 	openpam/lib/pam_vinfo.c
+ 	openpam/lib/pam_vprompt.c
+ )
++add_darling_library(pam.2 SHARED ${openpam_sources})
++
++if (BUILD_TARGET_ARM64)
++    add_darling_arm64_library(pam_arm64 ${openpam_sources})
++    target_link_libraries(pam_arm64 system_arm64)
++endif ()
++
+ make_fat(pam.2)
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/libpam.1.dylib")

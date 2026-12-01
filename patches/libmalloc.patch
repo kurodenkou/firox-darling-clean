@@ -1,0 +1,62 @@
+Firox changes to src/external/libmalloc
+Upstream: https://github.com/darlinghq/darling-libmalloc.git @ a57991e2651226a675654bd96e5d9ab6bec288c5
+Apply inside src/external/libmalloc (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 748420cabda3be9012b7ac876b2bfa4b29031c89..5dc1c5399fefa6155018d79428e0209e8ba6be82 100755
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -42,6 +42,11 @@ set_source_files_properties(src/nanov2_malloc.c PROPERTIES
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_malloc.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_malloc_arm64_firstpass ${libmalloc_sources})
++	target_link_options(system_malloc_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
++
+ add_circular(system_malloc FAT
+ 	SOURCES
+ 		${libmalloc_sources}
+diff --git a/src/platform.h b/src/platform.h
+index 856101caadfad5edd17ff202f3c41cb0420da0ef..84a704d515123b19995fcd1887d9d675f9997ec4 100644
+--- a/src/platform.h
++++ b/src/platform.h
+@@ -59,13 +59,13 @@
+ // <rdar://problem/19818071>
+ #define CONFIG_MADVISE_STYLE MADV_FREE_REUSABLE
+ 
+-#if MALLOC_TARGET_64BIT
++#if MALLOC_TARGET_64BIT && !(defined(DARLING) && defined(__arm64__))
+ #define CONFIG_NANOZONE 1
+ #define CONFIG_ASLR_INTERNAL 0
+-#else // MALLOC_TARGET_64BIT
++#else
+ #define CONFIG_NANOZONE 0
+ #define CONFIG_ASLR_INTERNAL 1
+-#endif // MALLOC_TARGET_64BIT
++#endif
+ 
+ // enable nano checking for corrupt free list
+ #define NANO_FREE_DEQUEUE_DILIGENCE 1
+@@ -75,16 +75,12 @@
+ #define CONFIG_SMALL_CACHE 1
+ #define CONFIG_MEDIUM_CACHE 1
+ 
+-// medium allocator enabled or disabled
+-#if MALLOC_TARGET_64BIT
+-#if MALLOC_TARGET_IOS
+-#define CONFIG_MEDIUM_ALLOCATOR 0
+-#else // MALLOC_TARGET_IOS
++// The emulated ARM64 runtime uses the scalable allocator.
++#if MALLOC_TARGET_64BIT && !MALLOC_TARGET_IOS && !(defined(DARLING) && defined(__arm64__))
+ #define CONFIG_MEDIUM_ALLOCATOR 1
+-#endif // MALLOC_TARGET_IOS
+-#else // MALLOC_TARGET_64BIT
++#else
+ #define CONFIG_MEDIUM_ALLOCATOR 0
+-#endif // MALLOC_TARGET_64BIT
++#endif
+ 
+ // The large last-free cache (aka. death row cache)
+ #if MALLOC_TARGET_IOS

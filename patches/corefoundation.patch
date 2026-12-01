@@ -2,6 +2,129 @@ Firox changes to src/external/corefoundation
 Upstream: https://github.com/darlinghq/darling-corefoundation.git @ a3640a77410cf1825f7855172b1551ae7917c461
 Apply inside src/external/corefoundation (tools/firox-patches apply does it for every patch).
 
+diff --git a/CFForwardingPrep.S b/CFForwardingPrep.S
+index a399c43549de20ecab5e58af4b6310f5a8047e45..fafe6aae69241ff6bc932895fbba01787084af97 100644
+--- a/CFForwardingPrep.S
++++ b/CFForwardingPrep.S
+@@ -323,6 +323,22 @@ __CF_forwarding_prep_b:
+ 
+     .cfi_endproc
+ 
++#elif defined(__arm64__)
++    .text
++    .p2align 2
++    .globl __CF_forwarding_prep_0
++    .globl __CF_forwarding_prep_1
++__CF_forwarding_prep_0:
++__CF_forwarding_prep_1:
++    adrp x17, ___CFForwardArm64@PAGE
++    add x17, x17, ___CFForwardArm64@PAGEOFF
++    b _ffi_darling_forward
++
++    .globl __CF_forwarding_prep_b
++__CF_forwarding_prep_b:
++    adrp x17, ___CFForwardBlockArm64@PAGE
++    add x17, x17, ___CFForwardBlockArm64@PAGEOFF
++    b _ffi_darling_forward
+ #else
+-#error Missing forwarding prep handlers for this arch https://code.google.com/p/apportable/issues/detail?id=619
++#error Missing forwarding prep handlers for this arch
+ #endif
+diff --git a/CFRuntime.c b/CFRuntime.c
+index 6b558125b62bbe102413406030f3ceff18058b6b..ab1831c6fcaffef00fd8e5c6d226f9c3b9d150de 100644
+--- a/CFRuntime.c
++++ b/CFRuntime.c
+@@ -492,9 +492,9 @@ CF_PRIVATE void __CFGenericValidateType_(CFTypeRef cf, CFTypeID type, const char
+ #include <objc/message.h>
+ 
+ #define CFTYPE_IS_OBJC(obj) (!_CFIsCFObject(obj))
+-#define CFTYPE_OBJC_FUNCDISPATCH(obj, sel) if (CFTYPE_IS_OBJC(obj)) { ((void (*)(CFTypeRef, SEL, ...))objc_msgSend)(obj, sel_getUid(#sel)); return; }
+-#define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL, ...))objc_msgSend)(obj, sel_getUid(#sel))
+-#define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL, ...))objc_msgSend)(obj, sel_getUid(#sel), a1)
++#define CFTYPE_OBJC_FUNCDISPATCH(obj, sel) if (CFTYPE_IS_OBJC(obj)) { ((void (*)(CFTypeRef, SEL))objc_msgSend)(obj, sel_getUid(#sel)); return; }
++#define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL))objc_msgSend)(obj, sel_getUid(#sel))
++#define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL, __typeof__(a1)))objc_msgSend)(obj, sel_getUid(#sel), a1)
+ 
+ 
+ CFTypeID CFGetTypeID(CFTypeRef cf) {
+@@ -1169,8 +1169,9 @@ void __CFInitialize(void) {
+         clsArray = objc_lookUpClass("NSArray");
+         selAlloc = sel_registerName("alloc");
+         selInit = sel_registerName("init");
+-        __NSDictionary0__ = objc_msgSend(objc_msgSend(clsDict, selAlloc), selInit);
+-        __NSArray0__ = objc_msgSend(objc_msgSend(clsArray, selAlloc), selInit);
++        id (*send)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
++        __NSDictionary0__ = send(send((id)clsDict, selAlloc), selInit);
++        __NSArray0__ = send(send((id)clsArray, selAlloc), selInit);
+ 
+         __CFInitializing = 0;
+         __CFInitialized = 1;
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 27864ad4471f304e582659131c54ad43a3bf79bb..16f2c4697724c452266f65a3fd88c3d82ab8b7a6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -173,6 +173,17 @@ generate_sdk_framework(CoreFoundation
+     HEADER "include/CoreFoundation"
+ )
+ 
++set(cf_link_flags
++	"-Wl,-init,___CFInitialize \
++		-Wl,-compatibility_version,150 \
++		-Wl,-current_version,1153.18 \
++		-Wl,-alias_list,${CMAKE_CURRENT_SOURCE_DIR}/SymbolAliases \
++		-Wl,-sectcreate,__UNICODE,__csbitmaps,${CMAKE_CURRENT_SOURCE_DIR}/CFCharacterSetBitmaps.bitmap \
++		-Wl,-sectcreate,__UNICODE,__properties,${CMAKE_CURRENT_SOURCE_DIR}/CFUniCharPropertyDatabase.data \
++		-Wl,-sectcreate,__UNICODE,__data,${CMAKE_CURRENT_SOURCE_DIR}/CFUnicodeData-L.mapping \
++		-Wl,-segprot,__UNICODE,r,r"
++)
++
+ add_separated_framework(CoreFoundation
+ 	CURRENT_VERSION
+ 	SOURCES
+@@ -182,15 +193,7 @@ add_separated_framework(CoreFoundation
+ 		objc
+ 		system
+ 		icucore
+-	LINK_FLAGS
+-		"-Wl,-init,___CFInitialize \
+-		-Wl,-compatibility_version,150 \
+-		-Wl,-current_version,1153.18 \
+-		-Wl,-alias_list,${CMAKE_CURRENT_SOURCE_DIR}/SymbolAliases \
+-		-Wl,-sectcreate,__UNICODE,__csbitmaps,${CMAKE_CURRENT_SOURCE_DIR}/CFCharacterSetBitmaps.bitmap \
+-		-Wl,-sectcreate,__UNICODE,__properties,${CMAKE_CURRENT_SOURCE_DIR}/CFUniCharPropertyDatabase.data \
+-		-Wl,-sectcreate,__UNICODE,__data,${CMAKE_CURRENT_SOURCE_DIR}/CFUnicodeData-L.mapping \
+-		-Wl,-segprot,__UNICODE,r,r"
++	LINK_FLAGS "${cf_link_flags}"
+ )
+ 
+ if (TARGET_i386)
+@@ -206,6 +209,26 @@ endif (TARGET_x86_64)
+ 
+ set_source_files_properties(${cf_c_sources} PROPERTIES COMPILE_FLAGS "-x objective-c")
+ 
++if (BUILD_TARGET_ARM64)
++	set(cf_arm64_sources ${cf_sources})
++	list(REMOVE_ITEM cf_arm64_sources NSInvoke-x86.S)
++	add_library(CoreFoundation_arm64_obj OBJECT ${cf_arm64_sources} NSInvocation-arm64.m)
++	target_include_directories(CoreFoundation_arm64_obj PRIVATE
++		${CMAKE_SOURCE_DIR}/src/external/libffi/darwin/include)
++	target_compile_options(CoreFoundation_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
++	add_dependencies(CoreFoundation_arm64_obj lipo)
++
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreFoundation.framework/Versions/${FRAMEWORK_VERSION}/CoreFoundation")
++	add_darling_arm64_library(CoreFoundation_arm64_firstpass $<TARGET_OBJECTS:CoreFoundation_arm64_obj>)
++	set_property(TARGET CoreFoundation_arm64_firstpass APPEND_STRING PROPERTY LINK_FLAGS
++		" ${cf_link_flags} -Wl,-flat_namespace -Wl,-undefined,suppress")
++	target_link_options(CoreFoundation_arm64_firstpass PRIVATE
++		"-Wl,-alias,_OBJC_CLASS_$___NSCFConstantString,___CFConstantStringClassReference")
++	target_link_libraries(CoreFoundation_arm64_firstpass PRIVATE
++		system_arm64 ffi_static_arm64 icucore_arm64_firstpass)
++endif ()
++
++
+ add_darling_executable(plconvert plconvert.c)
+ target_link_libraries(plconvert CoreFoundation)
+ install(TARGETS plconvert DESTINATION libexec/darling/usr/bin)
 diff --git a/NSArray.m b/NSArray.m
 index 30ac9df2febba7f3fe0f29f06b4e28a1a14e3df2..d5cb383f6244d98d7ead4b04c229d63276611e77 100644
 --- a/NSArray.m
@@ -25,3 +148,382 @@ index 30ac9df2febba7f3fe0f29f06b4e28a1a14e3df2..d5cb383f6244d98d7ead4b04c229d632
      }
  }
  
+diff --git a/NSException.m b/NSException.m
+index 0db7e0f25effc25bc6c44b5f28ef0d48dcd2ef80..1500954b5135b678973e83824252c9292091cb6d 100644
+--- a/NSException.m
++++ b/NSException.m
+@@ -14,6 +14,8 @@
+ #import <dispatch/dispatch.h>
+ #import <objc/runtime.h>
+ #import <execinfo.h>
++#include <stdio.h>
++#include <stdlib.h>
+ 
+ @interface NSException ()
+ - (BOOL)_installStackTraceKeyIfNeeded;
+@@ -24,6 +26,10 @@ extern objc_exception_preprocessor objc_setExceptionPreprocessor(objc_exception_
+ 
+ static NSException *__exceptionPreprocess(NSException *exception)
+ {
++    if (getenv("DARLING_LOG_OBJC_EXCEPTIONS"))
++        fprintf(stderr, "Darling Objective-C exception: %s: %s\n",
++                [[exception name] UTF8String], [[exception reason] UTF8String]);
++
+     // this is quite expensive (1/3 sec lag), when it can be made more performant (under 1/60 sec) this should be re-enabled
+     // UPDATE(facekapow): i've re-enabled this even though nothing has really changed in the code, but from limited testing
+     //                    it seems that this is pretty performant. besides, exceptions are just that: *exceptions*.
+@@ -163,6 +169,10 @@ NSString *const NSFileHandleOperationException = @"NSFileHandleOperationExceptio
+         CFNumberRef returnAddresses[128] = { nil };
+ 
+         int count = backtrace(stack, sizeof(stack) / sizeof(stack[0]));
++        if (count <= 1) {
++            return NO;
++        }
++
+         char **sym = backtrace_symbols(stack, count);
+         if (sym == NULL) {
+             return NO;
+diff --git a/NSInvocation-arm64.m b/NSInvocation-arm64.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..8051428e6ef0e3a6cd55e55796ba21fbc2dc2c51
+--- /dev/null
++++ b/NSInvocation-arm64.m
+@@ -0,0 +1,253 @@
++#import <Foundation/NSException.h>
++#import <Foundation/NSInvocation.h>
++#import <Foundation/NSMethodSignature.h>
++
++#import "NSInvocationInternal.h"
++#import "NSBlockInvocationInternal.h"
++#import "NSObjCRuntimeInternal.h"
++#import "NSZombie.h"
++
++#import <objc/message.h>
++#import <objc/runtime.h>
++
++#include <ffi.h>
++#include <stdlib.h>
++#include <string.h>
++
++struct aggregate_type {
++    struct aggregate_type *next;
++    ffi_type type;
++    ffi_type *elements[];
++};
++
++static ffi_type *invocation_type(const char *encoding, struct aggregate_type **allocations);
++
++static ffi_type *aggregate_type(const char *encoding, struct aggregate_type **allocations)
++{
++    const char *element;
++    size_t count = 0;
++    if (*encoding == '[') {
++        char *end;
++        count = strtoul(encoding + 1, &end, 10);
++        if (end == encoding + 1)
++            return NULL;
++        element = end;
++    } else {
++        element = strchr(encoding, '=');
++        if (!element)
++            return NULL;
++        ++element;
++        for (const char *field = element; *field && *field != '}'; ++count) {
++            const char *type = stripQualifiersAndComments(field);
++            const char *next = NSGetSizeAndAlignment(type, NULL, NULL);
++            if (next <= type)
++                return NULL;
++            field = next;
++        }
++    }
++
++    if (!count || count >= (SIZE_MAX - sizeof(struct aggregate_type)) / sizeof(ffi_type *))
++        return NULL;
++    struct aggregate_type *aggregate = calloc(1, sizeof(*aggregate) + (count + 1) * sizeof(ffi_type *));
++    if (!aggregate)
++        return NULL;
++    aggregate->next = *allocations;
++    *allocations = aggregate;
++    aggregate->type.type = FFI_TYPE_STRUCT;
++    aggregate->type.elements = aggregate->elements;
++
++    for (size_t index = 0; index < count; ++index) {
++        aggregate->elements[index] = invocation_type(element, allocations);
++        if (!aggregate->elements[index])
++            return NULL;
++        if (*encoding != '[')
++            element = NSGetSizeAndAlignment(stripQualifiersAndComments(element), NULL, NULL);
++    }
++    return &aggregate->type;
++}
++
++static ffi_type *invocation_type(const char *encoding, struct aggregate_type **allocations)
++{
++    const char *type = stripQualifiersAndComments(encoding);
++    switch (*type) {
++    case 'v': return &ffi_type_void;
++    case 'B':
++    case 'C': return &ffi_type_uint8;
++    case 'c': return &ffi_type_sint8;
++    case 'S': return &ffi_type_uint16;
++    case 's': return &ffi_type_sint16;
++    case 'I': return &ffi_type_uint32;
++    case 'i': return &ffi_type_sint32;
++    case 'L': return &ffi_type_ulong;
++    case 'l': return &ffi_type_slong;
++    case 'Q': return &ffi_type_uint64;
++    case 'q': return &ffi_type_sint64;
++    case 'f': return &ffi_type_float;
++    case 'd': return &ffi_type_double;
++    case 'D': return &ffi_type_longdouble;
++    case '@':
++    case '#':
++    case ':':
++    case '^':
++    case '*': return &ffi_type_pointer;
++    case '{':
++    case '[': return aggregate_type(type, allocations);
++    default: return NULL;
++    }
++}
++
++static void free_aggregate_types(struct aggregate_type *allocations)
++{
++    while (allocations) {
++        struct aggregate_type *current = allocations;
++        allocations = current->next;
++        free(current);
++    }
++}
++
++static BOOL prepare_invocation(ffi_cif *cif, NSMethodSignature *signature,
++                               ffi_type **types, struct aggregate_type **allocations)
++{
++    const unsigned count = (unsigned)[signature numberOfArguments];
++    ffi_type *return_type = invocation_type([signature methodReturnType], allocations);
++    if (!return_type || (count && !types))
++        return NO;
++    for (unsigned index = 0; index < count; ++index) {
++        types[index] = invocation_type([signature _argInfo:index + 1]->type, allocations);
++        if (!types[index] || types[index] == &ffi_type_void)
++            return NO;
++    }
++    if (ffi_prep_cif(cif, FFI_DEFAULT_ABI, count, return_type, types) != FFI_OK)
++        return NO;
++    if (return_type != &ffi_type_void && return_type->size != [signature methodReturnLength])
++        return NO;
++    for (unsigned index = 0; index < count; ++index) {
++        if (types[index]->size != [signature _argInfo:index + 1]->size)
++            return NO;
++    }
++    return YES;
++}
++
++void __CFInvokeArm64(IMP implementation, NSMethodSignature *signature, void *frame, void *result)
++{
++    struct aggregate_type *allocations = NULL;
++    const unsigned count = (unsigned)[signature numberOfArguments];
++    ffi_type **types = calloc(count, sizeof(*types));
++    void **values = calloc(count, sizeof(*values));
++    BOOL valid = NO;
++    ffi_cif cif;
++
++    @try {
++        valid = (!count || values) && prepare_invocation(&cif, signature, types, &allocations);
++        if (valid) {
++            for (unsigned index = 0; index < count; ++index)
++                values[index] = (char *)frame + [signature _argInfo:index + 1]->offset;
++            ffi_call(&cif, FFI_FN(implementation), result, values);
++        }
++    } @finally {
++        free_aggregate_types(allocations);
++        free(values);
++        free(types);
++    }
++
++    if (!valid)
++        [NSException raise:NSInvalidArgumentException
++                    format:@"NSInvocation cannot marshal the ARM64 method signature %@", signature];
++}
++
++// The register image is shared with libffi's ARM64 closure decoder.
++struct forward_registers {
++    __uint128_t vectors[8];
++    uintptr_t integers[8];
++};
++
++typedef void (*forward_callback)(ffi_cif *, void *, void **, void *);
++
++extern int ffi_closure_SYSV_inner(ffi_cif *, forward_callback, void *,
++                                  struct forward_registers *, void *, void *, void *);
++
++static int forward_invocation(NSMethodSignature *signature, forward_callback callback,
++                              struct forward_registers *registers, void *stack,
++                              void *indirect_result, void *result)
++{
++    struct aggregate_type *allocations = NULL;
++    ffi_type **types = calloc([signature numberOfArguments], sizeof(*types));
++    ffi_cif cif;
++    int flags;
++    memset(result, 0, 64);
++    @try {
++        if (!prepare_invocation(&cif, signature, types, &allocations))
++            [NSException raise:NSInvalidArgumentException
++                        format:@"Cannot forward the ARM64 signature %@", signature];
++        flags = ffi_closure_SYSV_inner(&cif, callback, (__bridge void *)signature,
++                                      registers, stack, result, indirect_result);
++    } @finally {
++        free_aggregate_types(allocations);
++        free(types);
++    }
++    return flags;
++}
++
++static void forward_method(ffi_cif *cif, void *result, void **args, void *signature_data)
++{
++    NSMethodSignature *signature = (__bridge NSMethodSignature *)signature_data;
++    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
++    for (unsigned index = 0; index < cif->nargs; ++index)
++        [invocation setArgument:args[index] atIndex:index];
++    [invocation.target forwardInvocation:invocation];
++    if (cif->rtype != &ffi_type_void)
++        [invocation getReturnValue:result];
++}
++
++__attribute__((visibility("hidden")))
++int __CFForwardArm64(struct forward_registers *registers, void *stack,
++                     void *indirect_result, void *result)
++{
++    id receiver = (__bridge id)(void *)registers->integers[0];
++    SEL selector = (SEL)registers->integers[1];
++    const char *class_name = object_getClassName(receiver);
++    if (strncmp(class_name, ZOMBIE_PREFIX, strlen(ZOMBIE_PREFIX)) == 0) {
++        fprintf(stderr, "-[%s %s] message sent to deallocated instance %p.\n",
++                class_name + strlen(ZOMBIE_PREFIX), sel_getName(selector), receiver);
++        __builtin_trap();
++    }
++    id target = nil;
++    if (class_respondsToSelector(object_getClass(receiver), @selector(forwardingTargetForSelector:)))
++        target = [receiver forwardingTargetForSelector:selector];
++    if (target && target != receiver) {
++        registers->integers[0] = (uintptr_t)(__bridge void *)target;
++        void (*send)(void) = (void (*)(void))objc_msgSend;
++        memcpy(result, &send, sizeof(send));
++        return -1;
++    }
++    NSMethodSignature *signature = [receiver methodSignatureForSelector:selector];
++    if (!signature) {
++        [receiver doesNotRecognizeSelector:selector];
++        return 0;
++    }
++    return forward_invocation(signature, forward_method, registers, stack, indirect_result, result);
++}
++
++static void forward_block(ffi_cif *cif, void *result, void **args, void *signature_data)
++{
++    struct NSProxyBlock *block = *(struct NSProxyBlock **)args[0];
++    NSMethodSignature *signature = (__bridge NSMethodSignature *)signature_data;
++    NSBlockInvocation *invocation = (NSBlockInvocation *)[NSBlockInvocation invocationWithMethodSignature:signature];
++    for (unsigned index = 1; index < cif->nargs; ++index)
++        [invocation setArgument:args[index] atIndex:index];
++    block->proxy(invocation);
++    if (cif->rtype != &ffi_type_void)
++        [invocation getReturnValue:result];
++}
++
++__attribute__((visibility("hidden")))
++int __CFForwardBlockArm64(struct forward_registers *registers, void *stack,
++                          void *indirect_result, void *result)
++{
++    void *block = (void *)registers->integers[0];
++    const char *encoding = _Block_signature(block);
++    if (!encoding)
++        [NSException raise:NSInvalidArgumentException format:@"Cannot forward a block without a signature"];
++    NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:encoding];
++    return forward_invocation(signature, forward_block, registers, stack, indirect_result, result);
++}
+diff --git a/NSInvocation.m b/NSInvocation.m
+index 3babab87db25dfbb4b710c178121f0f32d9d56be..08e7b5a3011e2e28933da812e214079924a3015c 100644
+--- a/NSInvocation.m
++++ b/NSInvocation.m
+@@ -101,6 +101,9 @@
+         NSUInteger retSize = 0;
+         NSGetSizeAndAlignment([_signature methodReturnType], &retSize, NULL);
+         retSize = MAX(retSize, RET_SIZE_ARGS);
++#if defined(__arm64__)
++        retSize = (retSize + 15) & ~(NSUInteger)15;
++#endif
+         _retdata = calloc(retSize + [_signature frameLength], 1);
+         _frame = _retdata + retSize;
+ 
+@@ -291,6 +294,9 @@ static BOOL isBlock(id object)
+         return;
+     }
+ 
++#if defined(__arm64__)
++    __CFInvokeArm64(imp, _signature, frame, _retdata);
++#else
+     char rettype = [_signature methodReturnType][0];
+ 
+     if ([_signature _stret])
+@@ -303,6 +309,8 @@ static BOOL isBlock(id object)
+         __invoke__(imp, _retdata, frame, [_signature frameLength], rettype);
+     }
+ 
++#endif
++
+     if (_retainedArgs)
+     {
+         // Retain the return value.
+diff --git a/NSMethodSignature.m b/NSMethodSignature.m
+index 51254ef77f5af8c627bd4674f5d2b3f7ddd5d056..f952d8f585d5189be82c239ec867564367d43ca2 100644
+--- a/NSMethodSignature.m
++++ b/NSMethodSignature.m
+@@ -43,7 +43,7 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+     const char *currentType = types;
+     const char *nextType = types;
+ 
+-#ifdef __LP64__
++#if defined(__x86_64__)
+     // On x86-64, the first few arguments are passed in registers as long as
+     // they satisfy certain conditions. __CF_forwarding_prep and __invoke__
+     // pack and unpack all register values into a 0xe0-sized block preceeding
+@@ -122,6 +122,13 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+         NSUInteger frameAlignment = MAX(ms->alignment, sizeof(int));
+         NSUInteger frameSize = ALIGN_TO(ms->size, frameAlignment);
+ 
++#if defined(__arm64__)
++        if (_count != 0) {
++            _frameLength = ALIGN_TO(_frameLength, frameAlignment);
++            ms->offset = _frameLength;
++            _frameLength += frameSize;
++        }
++#else
+         if (_count == 0)
+         {
+             // Determine whether the method is stret, based on the
+@@ -181,6 +188,8 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+ #endif
+         }
+ 
++#endif
++
+         _count++;
+     }
+ 
+diff --git a/include/CoreFoundation/NSInvocationInternal.h b/include/CoreFoundation/NSInvocationInternal.h
+index 0db45eb9773d9730fc6602f31b3f9717178defdf..abb297a7110bf798487bde5674f64d2f2e88f6b4 100644
+--- a/include/CoreFoundation/NSInvocationInternal.h
++++ b/include/CoreFoundation/NSInvocationInternal.h
+@@ -11,7 +11,11 @@
+ // So, max(16, 16 + 16, 80)
+ #define RET_SIZE_ARGS 80
+ 
++#if defined(__arm64__)
++void __CFInvokeArm64(IMP implementation, NSMethodSignature *signature, void *frame, void *result);
++#else
+ void __invoke__(void *send, void *retdata, marg_list args, size_t len, char rettype);
++#endif
+ 
+ extern void _CF_forwarding_prep_0();
+ extern void _CF_forwarding_prep_1();

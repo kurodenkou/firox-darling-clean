@@ -1,0 +1,37 @@
+Firox changes to src/external/syslog
+Upstream: https://github.com/darlinghq/darling-syslog.git @ 36ab27964cac4affe3907a598047bd21b8958919
+Apply inside src/external/syslog (tools/firox-patches apply does it for every patch).
+
+diff --git a/libsystem_asl.tproj/CMakeLists.txt b/libsystem_asl.tproj/CMakeLists.txt
+index 5922b86275f4aa86f62d2fbc8c078d7589122e2f..00c29612578e27123aa4ffa111ef7610b3a32cae 100644
+--- a/libsystem_asl.tproj/CMakeLists.txt
++++ b/libsystem_asl.tproj/CMakeLists.txt
+@@ -9,8 +9,7 @@ add_compile_options(
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_asl.dylib")
+-add_circular(system_asl FAT
+-	SOURCES
++set(asl_sources
+ 		src/asl.c
+ 		src/asl_client.c
+ 		src/asl_core.c
+@@ -25,6 +24,18 @@ add_circular(system_asl FAT
+ 		src/asl_string.c
+ 		src/asl_util.c
+ 		src/syslog.c
++)
++if (BUILD_TARGET_ARM64)
++	foreach(object_target IN ITEMS aslcommon asl_ipc_user)
++		set_property(TARGET ${object_target} APPEND_STRING PROPERTY COMPILE_FLAGS " -arch ${APPLE_ARCH_ARM64}")
++	endforeach ()
++	add_darling_arm64_library(system_asl_arm64_firstpass ${asl_sources}
++		$<TARGET_OBJECTS:aslcommon> $<TARGET_OBJECTS:asl_ipc_user>)
++	target_link_options(system_asl_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	add_dependencies(system_asl_arm64_firstpass syslog_generate_mig_headers)
++endif ()
++add_circular(system_asl FAT
++	SOURCES ${asl_sources}
+ 	OBJECTS
+ 		$<TARGET_OBJECTS:aslcommon>
+ 		$<TARGET_OBJECTS:asl_ipc_user>

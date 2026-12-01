@@ -1,0 +1,21 @@
+Firox changes to src/external/compiler-rt
+Upstream: https://github.com/darlinghq/darling-compiler-rt.git @ 5fd9bc0effa307b99b35da59ce579e8e031c22da
+Apply inside src/external/compiler-rt (tools/firox-patches apply does it for every patch).
+
+diff --git a/lib/builtins/CMakeLists.txt b/lib/builtins/CMakeLists.txt
+index 0154dd6596dd8f11c1e09c259b2516dc897f7c33..881e915b8613c32a93b416ef61abd12bb2000b64 100644
+--- a/lib/builtins/CMakeLists.txt
++++ b/lib/builtins/CMakeLists.txt
+@@ -389,6 +389,12 @@ if (DARLING)
+ 		add_darling_object_library(compiler_rt_32bit empty.c)
+ 	endif ()
+ 
++	if (BUILD_TARGET_ARM64)
++		nomuldefs(aarch64)
++		add_darling_arm64_library(compiler_rt_arm64_firstpass ${aarch64_SOURCES})
++		target_link_options(compiler_rt_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	endif ()
++
+ 	add_circular(compiler_rt FAT
+ 		OBJECTS
+ 			$<TARGET_OBJECTS:compiler_rt_64bit>

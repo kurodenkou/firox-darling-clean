@@ -1,0 +1,25 @@
+Firox changes to src/external/libdispatch
+Upstream: https://github.com/darlinghq/darling-libdispatch.git @ 380f03c180b80d940134fb35783ddc714784a53a
+Apply inside src/external/libdispatch (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 50261dd24ffbae7aa26c45a77155f09434f2aee7..12662b80dc498ed845febfbb3034cbfb66d27047 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,6 +77,16 @@ set_source_files_properties(src/object.m
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libdispatch.dylib")
+ 
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(libdispatch_shared_arm64_firstpass ${dispatch_SRCS})
++	target_link_options(libdispatch_shared_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-order_file,${CMAKE_CURRENT_SOURCE_DIR}/xcodeconfig/libdispatch.order"
++		"-Wl,-alias_list,${CMAKE_CURRENT_SOURCE_DIR}/xcodeconfig/libdispatch.aliases"
++		"-Wl,-upward_library,$<TARGET_FILE:objc_arm64_firstpass>")
++	add_dependencies(libdispatch_shared_arm64_firstpass objc_arm64_firstpass)
++endif ()
++
+ add_circular(libdispatch_shared FAT
+ 	SOURCES
+ 		${dispatch_SRCS}

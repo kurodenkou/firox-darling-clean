@@ -1,0 +1,20 @@
+Firox changes to src/external/libxml2
+Upstream: https://github.com/darlinghq/darling-libxml2.git @ d4f2967c8ca84a23a886978098c0520fe2963b92
+Apply inside src/external/libxml2 (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1cb6f346210a0ab6a751079972f8d3366c072a40..6f935fb87df94e7342fc5f7b683b262cfc675c0a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -87,3 +87,11 @@ InstallSymlink("libxml2.2.dylib" "${CMAKE_INSTALL_PREFIX}/libexec/darling/usr/li
+ 
+ install(FILES libxml2/xml2-config.1 DESTINATION libexec/darling/usr/share/man/man1)
+ install(FILES libxml2/libxml.3 DESTINATION libexec/darling/usr/share/man/man3)
++
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(xml2_arm64_firstpass ${xml2_SRCS})
++	target_link_options(xml2_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/Pregenerated Files/libxml2.exp")
++	target_link_libraries(xml2_arm64_firstpass PRIVATE icucore_arm64_firstpass z_arm64_firstpass)
++endif ()

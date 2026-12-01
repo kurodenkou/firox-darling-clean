@@ -12,12 +12,7 @@ generate_sdk_framework(WebKit
     HEADER "include/WebKit"
 )
 
-add_framework(WebKit
-    FAT
-    CURRENT_VERSION
-    VERSION ${FRAMEWORK_VERSION}
-
-    SOURCES
+set(WebKit_sources
         src/WebKit.m
         src/_WKActivatedElementInfo.m
         src/_WKApplicationManifest.m
@@ -161,6 +156,14 @@ add_framework(WebKit
         src/WKWebView.m
         src/WKWebViewConfiguration.m
         src/WKWindowFeatures.m
+)
+
+add_framework(WebKit
+    FAT
+    CURRENT_VERSION
+    VERSION ${FRAMEWORK_VERSION}
+
+    SOURCES ${WebKit_sources}
 
     DEPENDENCIES
         system
@@ -168,3 +171,9 @@ add_framework(WebKit
         Foundation
         CFNetwork
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/WebKit.framework/Versions/${FRAMEWORK_VERSION}/WebKit")
+    add_darling_arm64_library(WebKit_arm64_firstpass ${WebKit_sources})
+    target_link_options(WebKit_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

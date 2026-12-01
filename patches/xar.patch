@@ -1,0 +1,17 @@
+Firox changes to src/external/xar
+Upstream: https://github.com/darlinghq/darling-xar.git @ 887bd4f42eb4ac9139a7f621b5811065aa86f3e3
+Apply inside src/external/xar (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4fdc23af90b54751891320a06e14bd404bf61747..2c8375bfa1512717222d8a225622bbd549b14ae7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -53,3 +53,8 @@ install(TARGETS xar DESTINATION libexec/darling/usr/lib)
+ install(TARGETS xarexe DESTINATION libexec/darling/usr/bin)
+ install(FILES xar/src/xar.1 DESTINATION libexec/darling/usr/share/man/man1)
+ InstallSymlink("libxar.1.dylib" "${CMAKE_INSTALL_PREFIX}/libexec/darling/usr/lib/libxar.dylib")
++
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(xar_arm64 ${xar_SRCS})
++	target_link_libraries(xar_arm64 system_arm64 z_arm64_firstpass bz2_arm64 xml2_arm64_firstpass commonCrypto_arm64)
++endif ()

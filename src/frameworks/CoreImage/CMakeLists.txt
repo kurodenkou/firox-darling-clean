@@ -12,12 +12,7 @@ generate_sdk_framework(CoreImage
     HEADER "include/CoreImage"
 )
 
-add_framework(CoreImage
-    FAT
-    CURRENT_VERSION
-    VERSION ${FRAMEWORK_VERSION}
-
-    SOURCES
+set(CoreImage_sources
         src/CoreImage.m
         src/CIColorMatrix.m
         src/CIColorInvert.m
@@ -439,9 +434,23 @@ add_framework(CoreImage
         src/CIToneCurve.m
         src/CIEnhancementCalculation.m
         src/constants.m
+)
+
+add_framework(CoreImage
+    FAT
+    CURRENT_VERSION
+    VERSION ${FRAMEWORK_VERSION}
+
+    SOURCES ${CoreImage_sources}
 
     DEPENDENCIES
         system
         objc
         Foundation
 )
+
+if (BUILD_TARGET_ARM64)
+	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreImage.framework/Versions/${FRAMEWORK_VERSION}/CoreImage")
+	add_darling_arm64_library(CoreImage_arm64_firstpass ${CoreImage_sources})
+	target_link_options(CoreImage_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

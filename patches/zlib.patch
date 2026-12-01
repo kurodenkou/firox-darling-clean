@@ -1,0 +1,43 @@
+Firox changes to src/external/zlib
+Upstream: https://github.com/darlinghq/darling-zlib.git @ 677de9b1c2bea1e428f56d8fc63300aa471eaf99
+Apply inside src/external/zlib (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 082afebefc399a03a8da9b82cfb20888c2ef795a..3374ae1560684c1f8481814010548f9169c7d7ee 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,7 @@ if(COMMAND cmake_policy)
+ 	cmake_policy(SET CMP0003 NEW)
+ endif(COMMAND cmake_policy)
+ 
+-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3 -w -nostdinc")
++set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w -nostdinc")
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D__DARWIN_UNIX03 -fPIC -w")
+ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -nostdlib")
+ 
+@@ -16,7 +16,6 @@ add_definitions(
+ 	-D_LARGEFILE64_SOURCE=1
+ 
+ 	-DUSE_MMAP
+-	-DVEC_OPTIMIZE
+ )
+ 
+ set(zlib_sources
+@@ -47,6 +46,8 @@ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "1.2.11")
+ 
+ add_darling_library(z SHARED ${zlib_sources})
++target_compile_options(z PRIVATE -msse -msse2 -msse3)
++target_compile_definitions(z PRIVATE VEC_OPTIMIZE)
+ make_fat(z)
+ target_link_libraries(z system)
+ set_target_properties(z PROPERTIES LINKER_LANGUAGE C OUTPUT_NAME "z.1")
+@@ -55,3 +56,8 @@ install(TARGETS z DESTINATION libexec/darling/usr/lib)
+ foreach(LINK_NAME IN ITEMS "libz.1.1.3.dylib" "libz.1.2.5.dylib" "libz.1.2.8.dylib" "libz.1.2.11.dylib" "libz.dylib")
+ 	InstallSymlink("libz.1.dylib" "${CMAKE_INSTALL_PREFIX}/libexec/darling/usr/lib/${LINK_NAME}")
+ endforeach()
++
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(z_arm64_firstpass ${zlib_sources})
++	target_link_options(z_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()

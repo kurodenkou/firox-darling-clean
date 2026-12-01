@@ -90,3 +90,11 @@ double nan(const char *tagp)
 
 	return result.d;
 }
+
+
+#if defined(__arm64__)
+long double nanl(const char *tagp)
+{
+    return nan(tagp);
+}
+#endif

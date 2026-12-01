@@ -13,7 +13,7 @@
  *
  */
  
-#if defined(__SOFTFP__)
+#if defined(__SOFTFP__) || defined(__arm64__)
 
  #include <math.h>
  #include <float.h>

@@ -12,12 +12,7 @@ generate_sdk_framework(AddressBook
     HEADER "include/AddressBook"
 )
 
-add_framework(AddressBook
-    FAT
-    CURRENT_VERSION
-    VERSION ${FRAMEWORK_VERSION}
-
-    SOURCES
+set(AddressBook_sources
         src/AddressBook.m
         src/ABAPIAdapter.m
         src/ABAbstractGroupEntriesFactory.m
@@ -495,9 +490,23 @@ add_framework(AddressBook
         src/ABCardCollectionTableRowView.m
         src/ABCardCollectionTableViewController.m
         src/_ABPersonView.m
+)
+
+add_framework(AddressBook
+    FAT
+    CURRENT_VERSION
+    VERSION ${FRAMEWORK_VERSION}
+
+    SOURCES ${AddressBook_sources}
 
     DEPENDENCIES
         system
         objc
         Foundation
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AddressBook.framework/Versions/${FRAMEWORK_VERSION}/AddressBook")
+    add_darling_arm64_library(AddressBook_arm64_firstpass ${AddressBook_sources})
+    target_link_options(AddressBook_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

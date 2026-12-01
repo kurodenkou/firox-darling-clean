@@ -2,6 +2,56 @@ FUNCTION(use_ld64 target)
 	set_property(TARGET ${target} APPEND_STRING PROPERTY
 		LINK_FLAGS " -fuse-ld=${CMAKE_BINARY_DIR}/src/external/cctools-port/cctools/ld64/src/${APPLE_TARGET_TRIPLET_PRIMARY}-ld ")
 
+	if (DARLING_LIB_ARM64_ONLY)
+		set_property(TARGET ${target} APPEND_STRING PROPERTY LINK_FLAGS
+			" -target ${APPLE_TARGET_TRIPLET_ARM64} -Wl,-Z -Wl,-sdk_version,${CMAKE_OSX_DEPLOYMENT_TARGET}")
+		set(arm64_reexports
+			/usr/lib/system/libsystem_c.dylib,system_c_arm64_firstpass
+			/usr/lib/system/libsystem_kernel.dylib,system_kernel_arm64_firstpass
+			/usr/lib/system/libsystem_pthread.dylib,system_pthread_arm64_firstpass
+			/usr/lib/system/libsystem_malloc.dylib,system_malloc_arm64_firstpass
+			/usr/lib/system/libdyld.dylib,system_dyld_arm64_firstpass
+			/usr/lib/system/libsystem_blocks.dylib,system_blocks_arm64_firstpass
+			/usr/lib/system/libsystem_trace.dylib,system_trace_arm64_firstpass
+			/usr/lib/system/libsystem_platform.dylib,platform_arm64_firstpass
+			/usr/lib/system/libdispatch.dylib,libdispatch_shared_arm64_firstpass
+			/usr/lib/system/libunwind.dylib,unwind_arm64_firstpass
+			/usr/lib/system/libsystem_m.dylib,system_m_arm64_firstpass
+			/usr/lib/system/libkeymgr.dylib,keymgr_arm64_firstpass
+			/usr/lib/system/libsystem_coreservices.dylib,system_coreservices_arm64_firstpass
+			/usr/lib/system/libsystem_notify.dylib,system_notify_arm64_firstpass
+			/usr/lib/system/libsystem_darwin.dylib,system_darwin_arm64_firstpass
+			/usr/lib/system/libcorecrypto.dylib,corecrypto_arm64_firstpass
+			/usr/lib/system/libxpc.dylib,xpc_arm64_firstpass
+			/usr/lib/system/libsystem_duct.dylib,system_duct_arm64_firstpass
+			/usr/lib/system/libmacho.dylib,macho_arm64_firstpass
+			/usr/lib/system/liblaunch.dylib,launch_arm64_firstpass
+			/usr/lib/system/libsystem_asl.dylib,system_asl_arm64_firstpass
+			/usr/lib/system/libsystem_info.dylib,system_info_arm64_firstpass
+			/usr/lib/system/libsystem_sandbox.dylib,system_sandbox_arm64_firstpass
+			/usr/lib/libresolv.9.dylib,resolv_arm64_firstpass
+			/usr/lib/system/libcompiler_rt.dylib,compiler_rt_arm64_firstpass
+			/usr/lib/libc++abi.dylib,cxxabi_arm64_firstpass
+			/usr/lib/libc++.1.dylib,cxx_arm64_firstpass
+			/usr/lib/libobjc.A.dylib,objc_arm64_firstpass
+			/usr/lib/libSystem.B.dylib,system_arm64
+			/usr/lib/libicucore.A.dylib,icucore_arm64_firstpass
+			/usr/lib/libxml2.2.dylib,xml2_arm64_firstpass
+			/usr/lib/libz.1.dylib,z_arm64_firstpass
+		)
+		foreach(reexport IN LISTS arm64_reexports)
+			string(REPLACE "," ";" fields "${reexport}")
+			list(GET fields 0 install_name)
+			list(GET fields 1 firstpass)
+			if (NOT target STREQUAL firstpass)
+				target_link_options(${target} PRIVATE
+					"-Wl,-dylib_file,${install_name}:$<TARGET_FILE:${firstpass}>")
+			endif ()
+		endforeach ()
+		add_dependencies(${target} ${APPLE_TARGET_TRIPLET_PRIMARY}-ld)
+		return()
+	endif ()
+
 	if (COMPONENT_gui)
 		set(COCOTRON_FW_PATH "${CMAKE_BINARY_DIR}/src/external/cocotron")
 		set(IMAGE_IO_PATH "${CMAKE_BINARY_DIR}/src/frameworks/ImageIO/ImageIO")

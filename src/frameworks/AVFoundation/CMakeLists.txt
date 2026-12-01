@@ -12,12 +12,7 @@ generate_sdk_framework(AVFoundation
     HEADER "include/AVFoundation"
 )
 
-add_framework(AVFoundation
-    FAT
-    CURRENT_VERSION
-    VERSION ${FRAMEWORK_VERSION}
-
-    SOURCES
+set(AVFoundation_sources
         src/AVFoundation.m
         src/AVPlayerLayerIntermediateLayer.m
         src/AVPlayerLayerInternal.m
@@ -521,9 +516,23 @@ add_framework(AVFoundation
         src/AVCameraCalibrationData.m
         src/AVCaptionOutputSettings.m
 	    constants.m
+)
+
+add_framework(AVFoundation
+    FAT
+    CURRENT_VERSION
+    VERSION ${FRAMEWORK_VERSION}
+
+    SOURCES ${AVFoundation_sources}
 
     DEPENDENCIES
         system
         objc
         Foundation
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AVFoundation.framework/Versions/${FRAMEWORK_VERSION}/AVFoundation")
+    add_darling_arm64_library(AVFoundation_arm64_firstpass ${AVFoundation_sources})
+    target_link_options(AVFoundation_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

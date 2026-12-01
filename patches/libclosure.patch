@@ -1,0 +1,20 @@
+Firox changes to src/external/libclosure
+Upstream: https://github.com/darlinghq/darling-libclosure.git @ b4122f19c89512d9e930259a85c5f2674eff2b2b
+Apply inside src/external/libclosure (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 45a71ef591938972097ebe1c709c754aafb046a0..790f0ba16e52ac4ea9de40525c9a36a769abcec2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,6 +22,11 @@ set(blocks_sources
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_blocks.dylib")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_blocks_arm64_firstpass ${blocks_sources})
++	target_link_options(system_blocks_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
++
+ add_circular(system_blocks FAT
+ 	SOURCES
+ 		${blocks_sources}

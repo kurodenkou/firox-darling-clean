@@ -88,3 +88,11 @@ set_property(TARGET CoreServices APPEND_STRING PROPERTY
 
 install(FILES SystemVersion.plist DESTINATION "libexec/darling/System/Library/CoreServices")
 install(FILES SystemVersionCompat.plist DESTINATION "libexec/darling/System/Library/CoreServices")
+if (BUILD_TARGET_ARM64)
+	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreServices.framework/Versions/${FRAMEWORK_VERSION}/CoreServices")
+	add_darling_arm64_library(CoreServices_arm64_firstpass constants.m src/LaunchServices/constants.c)
+	target_link_options(CoreServices_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+	target_link_options(CoreServices_arm64_firstpass PRIVATE
+		"-Wl,-reexport_library,$<TARGET_FILE:system_m_arm64_firstpass>")
+	add_dependencies(CoreServices_arm64_firstpass system_m_arm64_firstpass)
+endif ()

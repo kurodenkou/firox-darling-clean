@@ -1,0 +1,35 @@
+Firox changes to src/external/bzip2
+Upstream: https://github.com/darlinghq/darling-bzip2.git @ dc8c6839093afed1f288715260d32314ad362084
+Apply inside src/external/bzip2 (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f8454070338f533d4b7de7839aec4871448e6f36..b769e728e095337e9c2e76ad47b9960512537d3d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,7 +7,7 @@ if(COMMAND cmake_policy)
+ 	cmake_policy(SET CMP0003 NEW)
+ endif(COMMAND cmake_policy)
+ 
+-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3 -w -nostdinc")
++set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w -nostdinc")
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D__DARWIN_UNIX03 -fPIC -w")
+ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -nostdlib")
+ #set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
+@@ -37,6 +37,8 @@ set(DYLIB_CURRENT_VERSION "1.0.5")
+ 
+ add_darling_library(bz2 SHARED ${bzip2_sources} $<TARGET_OBJECTS:bz264>)
+ make_fat(bz2)
++target_compile_options(bz2 PRIVATE "SHELL:-Xarch_x86_64 -msse" "SHELL:-Xarch_x86_64 -msse2" "SHELL:-Xarch_x86_64 -msse3"
++    "SHELL:-Xarch_i386 -msse" "SHELL:-Xarch_i386 -msse2" "SHELL:-Xarch_i386 -msse3")
+ target_link_libraries(bz2 system)
+ set_target_properties(bz2 PROPERTIES OUTPUT_NAME "bz2.1.0")
+ install(TARGETS bz2 DESTINATION libexec/darling/usr/lib)
+@@ -63,3 +65,8 @@ set(man1
+ )
+ 
+ install(FILES ${man1} DESTINATION libexec/darling/usr/share/man/man1)
++
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(bz2_arm64 ${bzip2_sources} bzip2/arm64/crc32vec.S)
++	target_link_libraries(bz2_arm64 system_arm64)
++endif ()

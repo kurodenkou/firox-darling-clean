@@ -1,0 +1,41 @@
+Firox changes to src/external/Libinfo
+Upstream: https://github.com/darlinghq/darling-Libinfo.git @ 93d242ce3f86d1de67522279edb3a2dcb23f30c7
+Apply inside src/external/Libinfo (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a1ba11b8d7ebad49fc12e5c32931e95559748b0d..8050079d46524650bdc4d77a3b525e1029f3bec8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -40,16 +40,23 @@ make_fat(info-dns
+ )
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_info.dylib")
++set(info_objects
++	info-util info-dns info-gen info-nis info-rpc info-lookup info-membership darling-resolver
++)
++set(info_sources)
++foreach(object_target IN LISTS info_objects)
++	list(APPEND info_sources $<TARGET_OBJECTS:${object_target}>)
++	if (BUILD_TARGET_ARM64)
++		set_property(TARGET ${object_target} APPEND_STRING PROPERTY COMPILE_FLAGS " -arch ${APPLE_ARCH_ARM64}")
++	endif ()
++endforeach ()
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_info_arm64_firstpass ${info_sources})
++	target_link_libraries(system_info_arm64_firstpass PRIVATE resolv_arm64_firstpass)
++	target_link_options(system_info_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
+ add_circular(system_info FAT
+-	OBJECTS
+-		$<TARGET_OBJECTS:info-util>
+-		$<TARGET_OBJECTS:info-dns>
+-		$<TARGET_OBJECTS:info-gen>
+-		$<TARGET_OBJECTS:info-nis>
+-		$<TARGET_OBJECTS:info-rpc>
+-		$<TARGET_OBJECTS:info-lookup>
+-		$<TARGET_OBJECTS:info-membership>
+-		$<TARGET_OBJECTS:darling-resolver>
++	OBJECTS ${info_sources}
+ 	SIBLINGS
+ 		system_c
+ 		system_dyld

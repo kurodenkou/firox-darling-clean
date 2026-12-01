@@ -14,15 +14,18 @@ generate_sdk_framework(CoreVideo
     HEADER "include/CoreVideo"
 )
 
+set(CoreVideo_sources
+	    src/constants.c
+	    src/stubs.c
+        src/CVDisplayLink.mm
+)
+
 add_framework(CoreVideo
     FAT
     CURRENT_VERSION
     VERSION ${FRAMEWORK_VERSION}
 
-    SOURCES
-	    src/constants.c
-	    src/stubs.c
-        src/CVDisplayLink.mm
+    SOURCES ${CoreVideo_sources}
 
     DEPENDENCIES
         system
@@ -31,3 +34,8 @@ add_framework(CoreVideo
         cxx
 )
 
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreVideo.framework/Versions/${FRAMEWORK_VERSION}/CoreVideo")
+    add_darling_arm64_library(CoreVideo_arm64_firstpass ${CoreVideo_sources})
+    target_link_options(CoreVideo_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

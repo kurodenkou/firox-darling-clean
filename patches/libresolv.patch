@@ -1,0 +1,19 @@
+Firox changes to src/external/libresolv
+Upstream: https://github.com/darlinghq/darling-libresolv.git @ cf955392e5449efb269b8b3510c755085fd36a2d
+Apply inside src/external/libresolv (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f74e3b5cbd85c65aa072e7cde47b03814ec838cc..dcdd812c90ba5498a1e9208f3191a93cf628fdcf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -51,6 +51,10 @@ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "1.0.0")
+ set(DYLIB_INSTALL_NAME "/usr/lib/libresolv.9.dylib")
+ 
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(resolv_arm64_firstpass ${resolv_sources})
++	target_link_options(resolv_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
+ add_circular(resolv-darwin FAT
+ 	SOURCES
+ 		${resolv_sources}

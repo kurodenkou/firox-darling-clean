@@ -1,0 +1,28 @@
+Firox changes to src/external/libunwind
+Upstream: https://github.com/darlinghq/darling-libunwind.git @ a91da1a0e262e04eb601152a84228ff733e48422
+Apply inside src/external/libunwind (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 55f300f940d25badf0dd5f9b92d4abdc9f3b2063..4a9d6a06048c35686f0ddb54f78a50c970f7e4ea 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -8,7 +8,7 @@ set(CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "")
+ set(CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES "")
+ 
+ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -D_LIBUNWIND_IS_NATIVE_ONLY -nostdinc -nostdinc++ -fno-rtti -fno-exceptions -funwind-tables -ggdb -O0")
+-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3 -w -nostdinc -fno-rtti -funwind-tables -ggdb -O0")
++set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w -nostdinc -fno-rtti -funwind-tables -ggdb -O0")
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D__DARWIN_UNIX03 -fPIC -w")
+ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -nostdlib -Wl,-flat_namespace -Wl,-undefined,suppress")
+ 
+@@ -57,3 +57,10 @@ set_target_properties(unwind_static PROPERTIES COMPILE_FLAGS "-DNDEBUG=1")
+ make_fat(unwind_static)
+ 
+ install(TARGETS unwind DESTINATION libexec/darling/usr/lib/system)
++
++if (BUILD_TARGET_ARM64)
++	add_darling_static_library(unwind_static_arm64 ARM64_ONLY SOURCES ${LIBUNWIND_SOURCES})
++	target_compile_options(unwind_static_arm64 PRIVATE -DNDEBUG=1)
++	add_darling_arm64_library(unwind_arm64_firstpass ${LIBUNWIND_SOURCES})
++	target_link_options(unwind_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()

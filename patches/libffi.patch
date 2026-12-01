@@ -1,0 +1,113 @@
+Firox changes to src/external/libffi
+Upstream: https://github.com/darlinghq/darling-libffi.git @ c796ec121cfd950aa5cc901ea47854a8431948ac
+Apply inside src/external/libffi (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c14363690db1c2615a2051e60fdb2772ba066aa9..0a7bb3546118a98f0441d74fd0687778613666fc 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -39,6 +39,16 @@ set(ffi_SRCS
+ 	src/aarch64/ffi.c
+ )
+ 
++if (BUILD_TARGET_ARM64)
++	add_darling_static_library(ffi_static_arm64 ARM64_ONLY SOURCES
++		src/closures.c
++		src/prep_cif.c
++		src/types.c
++		src/aarch64/sysv.S
++		src/aarch64/ffi.c
++	)
++endif ()
++
+ set(DYLIB_INSTALL_NAME "/usr/lib/libffi.dylib")
+ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "1.0.0")
+diff --git a/src/aarch64/sysv.S b/src/aarch64/sysv.S
+index c5059579196842f8550551e429e2a4a5cd026b7f..3bc5ab397d9d7c755488b2584dfaa530b3e427fd 100644
+--- a/src/aarch64/sysv.S
++++ b/src/aarch64/sysv.S
+@@ -76,8 +76,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.  */
+    x5 closure
+ */
+ 
+-	cfi_startproc
+ CNAME(ffi_call_SYSV):
++	cfi_startproc
+ 	/* Sign the lr with x1 since that is where it will be stored */
+ 	SIGN_LR_WITH_REG(x1)
+ 
+@@ -243,6 +243,55 @@ CNAME(ffi_call_SYSV):
+ 
+ #define ffi_closure_SYSV_FS (8*2 + CALL_CONTEXT_SIZE + 64)
+ 
++#if defined(__APPLE__) && defined(DARLING)
++	/* x17 points to the callback that selects the signature for this call. */
++	.globl	CNAME(ffi_darling_forward)
++	FFI_HIDDEN(CNAME(ffi_darling_forward))
++	.align	4
++CNAME(ffi_darling_forward):
++	cfi_startproc
++	SIGN_LR
++	stp	x29, x30, [sp, #-ffi_closure_SYSV_FS]!
++	cfi_adjust_cfa_offset (ffi_closure_SYSV_FS)
++	cfi_rel_offset (x29, 0)
++	cfi_rel_offset (x30, 8)
++	mov	x29, sp
++	stp	q0, q1, [sp, #16]
++	stp	q2, q3, [sp, #48]
++	stp	q4, q5, [sp, #80]
++	stp	q6, q7, [sp, #112]
++	stp	x0, x1, [sp, #144]
++	stp	x2, x3, [sp, #160]
++	stp	x4, x5, [sp, #176]
++	stp	x6, x7, [sp, #192]
++	mov	x2, x8
++	stp	x8, x9, [sp, #16+CALL_CONTEXT_SIZE+16]
++	add	x0, sp, #16
++	add	x1, sp, #ffi_closure_SYSV_FS
++	add	x3, sp, #16+CALL_CONTEXT_SIZE
++	blr	x17
++	cmn	w0, #1
++	b.ne	98f
++
++	/* The callback selected a different receiver. Resend the original call. */
++	ldp	q0, q1, [sp, #16]
++	ldp	q2, q3, [sp, #48]
++	ldp	q4, q5, [sp, #80]
++	ldp	q6, q7, [sp, #112]
++	ldp	x0, x1, [sp, #144]
++	ldp	x2, x3, [sp, #160]
++	ldp	x4, x5, [sp, #176]
++	ldp	x6, x7, [sp, #192]
++	ldp	x8, x9, [sp, #16+CALL_CONTEXT_SIZE+16]
++	ldr	x16, [sp, #16+CALL_CONTEXT_SIZE]
++	ldp	x29, x30, [sp], #ffi_closure_SYSV_FS
++	cfi_adjust_cfa_offset (-ffi_closure_SYSV_FS)
++	cfi_restore (x29)
++	cfi_restore (x30)
++	br	x16
++	cfi_endproc
++#endif
++
+ 	.align 4
+ CNAME(ffi_closure_SYSV_V):
+ 	cfi_startproc
+@@ -268,8 +317,8 @@ CNAME(ffi_closure_SYSV_V):
+ #endif
+ 
+ 	.align	4
+-	cfi_startproc
+ CNAME(ffi_closure_SYSV):
++	cfi_startproc
+ 	SIGN_LR
+ 	stp     x29, x30, [sp, #-ffi_closure_SYSV_FS]!
+ 	cfi_adjust_cfa_offset (ffi_closure_SYSV_FS)
+@@ -297,6 +346,7 @@ CNAME(ffi_closure_SYSV):
+ 	bl      CNAME(ffi_closure_SYSV_inner)
+ 
+ 	/* Load the return value as directed.  */
++98:
+ 	adr	x1, 0f
+ 	and	w0, w0, #AARCH64_RET_MASK
+ 	add	x1, x1, x0, lsl #3
