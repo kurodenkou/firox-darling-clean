@@ -28,10 +28,11 @@ DARLING_PKGS=(
     vulkan-loader-devel.{x86_64,i686} gawk xz libXi-devel
 )
 
-# This fork's extras: mldr's ARM64 JIT with X11 output, and Dynarmic
-# (built with GCC by build-dynarmic.sh, linked against libc++).
+# This fork's extras: mldr's ARM64 JIT with X11 output, Dynarmic
+# (built with GCC by build-dynarmic.sh, linked against libc++), and the
+# 32-bit LLVM headers (llvm-config-i386.h) for Metal's 32-bit iridium.
 FORK_PKGS=(
-    lld libX11-devel
+    lld libX11-devel llvm-devel.i686
     gcc gcc-c++ boost-devel fmt-devel xbyak-devel zydis-devel libcxx-devel
 )
 
