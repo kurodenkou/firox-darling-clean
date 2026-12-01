@@ -15,6 +15,7 @@ git clone https://github.com/kurodenkou/firox-darling-clean.git darling
 cd darling
 git submodule update --init --recursive
 tools/firox-patches apply
+sudo bash install-prereqs.sh     # Fedora build dependencies (dnf)
 sudo bash build-dynarmic.sh      # the ARM64 JIT needs Dynarmic in /usr/local
 ```
 
