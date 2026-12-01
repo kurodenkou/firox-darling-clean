@@ -21,6 +21,11 @@
 
 @implementation AVCaptureDevice
 
++ (NSArray<AVCaptureDevice *> *)devicesWithMediaType:(NSString *)mediaType {
+    // Darling does not expose capture devices through AVFoundation.
+    return @[];
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }

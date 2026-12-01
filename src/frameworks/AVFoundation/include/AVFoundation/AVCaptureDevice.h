@@ -21,4 +21,6 @@
 
 @interface AVCaptureDevice : NSObject
 
++ (NSArray<AVCaptureDevice *> *)devicesWithMediaType:(NSString *)mediaType;
+
 @end

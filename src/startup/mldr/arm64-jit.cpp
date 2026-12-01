@@ -18,6 +18,7 @@
 #include "arm64-jit.h"
 #include "arm64-kqueue.h"
 #include "arm64-libm.h"
+#include <atomic>
 #include <darlingserver/rpc.h>
 #include <darlingserver/rpc-supplement.h>
 
@@ -35,6 +36,8 @@
 #include <bitset>
 #include <future>
 #include <thread>
+#include <chrono>
+#include <condition_variable>
 #include <limits>
 #include <optional>
 #include <string>
@@ -364,6 +367,7 @@ struct GuestAddressSpace : std::enable_shared_from_this<GuestAddressSpace> {
     uint32_t tsd_offset = 0;
     uint32_t thread_port_offset = 0;
     std::vector<Mapping> mappings;
+    std::atomic<uint64_t> mapping_generation{0};
 #ifdef MLDR_ARM64_X11
     std::unordered_map<uint64_t, std::pair<uint64_t, size_t>> x11_displays;
     std::unordered_map<uint64_t, uint64_t> x11_input_methods;
@@ -407,10 +411,29 @@ public:
     }
 
     uint8_t* host_pointer(uint64_t vaddr) const {
+        const auto page = vaddr & ~uint64_t{4095};
+        auto& cached = cached_pages_[(page >> 12) % cached_pages_.size()];
+        const auto generation = address_space_.mapping_generation.load(std::memory_order_acquire);
+        if (cache_generation_ == generation && cached.host && cached.address == page)
+            return cached.host + (vaddr - page);
+
         std::lock_guard<std::mutex> lock(address_space_.mutex);
+        const auto current_generation = address_space_.mapping_generation.load(std::memory_order_relaxed);
+        if (cache_generation_ != current_generation) {
+            cached_pages_.fill({});
+            cache_generation_ = current_generation;
+        }
+
+        bool whole_page = true;
         for (const auto& m : address_space_.mappings) {
-            if (vaddr >= m.guest_start && vaddr < m.guest_end)
+            if (vaddr >= m.guest_start && vaddr < m.guest_end) {
+                // Cache only when the entire page resolves to this first matching mapping.
+                if (whole_page && m.guest_start <= page && m.guest_end - page >= 4096)
+                    cached = {page, m.host_ptr + (page - m.guest_start)};
                 return m.host_ptr + (vaddr - m.guest_start);
+            }
+            if (m.guest_end > page && (m.guest_start <= page || m.guest_start - page < 4096))
+                whole_page = false;
         }
         return nullptr;
     }
@@ -571,6 +594,12 @@ public:
 
     // ----- Host-side helpers --------------------------------------------------
 
+    void sample_guest() {
+        fprintf(stderr, "arm64 JIT: sample PC 0x%lx\n",
+                static_cast<unsigned long>(jit_ptr->GetPC()));
+        dump_guest_stack();
+    }
+
     void set_entry(uint64_t pc, uint64_t sp) { entry_pc_ = pc; entry_sp_ = sp; }
     uint64_t entry_pc() const { return entry_pc_; }
     uint64_t entry_sp() const { return entry_sp_; }
@@ -654,6 +683,13 @@ public:
     }
 
 private:
+    // Each guest thread owns its callbacks. Mapping removals invalidate all thread caches.
+    struct CachedPage {
+        uint64_t address = 0;
+        uint8_t* host = nullptr;
+    };
+    mutable std::array<CachedPage, 256> cached_pages_{};
+    mutable uint64_t cache_generation_ = 0;
 #ifdef MLDR_ARM64_X11
     template<class T>
     void map_x11_result(T* pointer, size_t count = 1) {
@@ -1185,7 +1221,14 @@ private:
         case 44: {
             X11_SYMBOL(XNextEvent);
             auto* event = reinterpret_cast<XEvent*>(guest_buffer(reg(1), sizeof(XEvent)));
-            jit_ptr->SetRegister(0, function && display && event ? function(display, event) : 0);
+            const int result = function && display && event ? function(display, event) : 0;
+            if (getenv("DARLING_ARM64_SAMPLE") && event &&
+                (event->type == ButtonPress || event->type == ButtonRelease ||
+                 event->type == KeyPress || event->type == KeyRelease)) {
+                fprintf(stderr, "arm64 JIT: X11 input type=%d window=%#lx\n",
+                        event->type, event->xany.window);
+            }
+            jit_ptr->SetRegister(0, result);
             break;
         }
         case 45: {
@@ -1396,6 +1439,13 @@ private:
         case 66: {
             X11_SYMBOL(XkbKeycodeToKeysym);
             jit_ptr->SetRegister(0, function && display ? function(display, reg(1), reg(2), reg(3)) : NoSymbol);
+            break;
+        }
+        case 67: {
+            X11_SYMBOL(XkbGetState);
+            auto* state = reinterpret_cast<XkbStateRec*>(guest_buffer(reg(2), sizeof(XkbStateRec)));
+            jit_ptr->SetRegister(0, function && display && state
+                ? function(display, reg(1), state) : BadValue);
             break;
         }
 #undef X11_SYMBOL
@@ -2141,6 +2191,8 @@ private:
     void remove_mapping(uint64_t start, uint64_t size) {
         const auto end = start + size;
         std::lock_guard<std::mutex> lock(address_space_.mutex);
+        // Splitting a mapping can change lookup precedence even outside the removed range.
+        address_space_.mapping_generation.fetch_add(1, std::memory_order_release);
         for (size_t i = 0; i < address_space_.mappings.size();) {
             const auto mapping = address_space_.mappings[i];
             if (mapping.guest_end <= start || mapping.guest_start >= end) {
@@ -2680,6 +2732,11 @@ void Arm64JitCallbacks::handle_mach_trap() {
         jit_ptr->SetRegister(0, dserver_rpc_mach_port_destruct(
                 jit_ptr->GetRegister(0), jit_ptr->GetRegister(1),
                 jit_ptr->GetRegister(2), jit_ptr->GetRegister(3)));
+        break;
+    case -59: // swtch_pri
+    case -60: // swtch
+        sched_yield();
+        jit_ptr->SetRegister(0, 0);
         break;
     case -91: { // mk_timer_create
         uint32_t name = 0;
@@ -4139,7 +4196,30 @@ bool arm64_jit_run(struct arm64_jit_context* ctx) {
     		        (unsigned long)ctx->callbacks.entry_pc(),
     		        (unsigned long)ctx->callbacks.entry_sp());
     	fprintf(stderr, "arm64 JIT: about to call ctx->jit.Run()\n");
-    	ctx->jit->Run();
+    if (getenv("DARLING_ARM64_SAMPLE")) {
+        constexpr auto sample = Dynarmic::HaltReason::UserDefined3;
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool finished = false;
+        std::thread sampler([&] {
+            std::unique_lock lock(mutex);
+            for (unsigned index = 0; index < 90; ++index) {
+                if (wake.wait_for(lock, std::chrono::milliseconds(3007), [&] { return finished; }))
+                    break;
+                ctx->jit->HaltExecution(sample);
+            }
+        });
+        while (ctx->jit->Run() == sample)
+            ctx->callbacks.sample_guest();
+        {
+            std::lock_guard lock(mutex);
+            finished = true;
+        }
+        wake.notify_one();
+        sampler.join();
+    } else {
+        ctx->jit->Run();
+    }
     	fprintf(stderr, "arm64 JIT: Run() returned\n");
 
     fprintf(stderr, "arm64 JIT: execution finished (halt_reason=%d)\n",

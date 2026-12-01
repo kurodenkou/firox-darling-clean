@@ -28,6 +28,10 @@ set(mldr_sources
 
 if(MLDR_ARM64)
     list(APPEND mldr_sources arm64-jit.cpp)
+    if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+        # Memory callbacks run for every emulated load and store.
+        set_property(SOURCE arm64-jit.cpp APPEND PROPERTY COMPILE_OPTIONS -O2)
+    endif()
 endif()
 
 add_executable(mldr ${mldr_sources})

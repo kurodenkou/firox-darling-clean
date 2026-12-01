@@ -170,7 +170,7 @@ index acb1985858d02a9a9e680a7831c284c0a52711ec..7c2cd794dda297a22e306d7f2fbab8a1
  }
  
 diff --git a/AppKit/NSApplication.m b/AppKit/NSApplication.m
-index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..83913f045ef3007dccad06f948f35194b71ed4b9 100644
+index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..44ad3731e814c6c4d9714c16f0aadb5eeaeaeeeb 100644
 --- a/AppKit/NSApplication.m
 +++ b/AppKit/NSApplication.m
 @@ -926,7 +926,32 @@ NSApplication *NSApp = nil;
@@ -207,7 +207,21 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..83913f045ef3007dccad06f948f35194
  }
  
  - (void) deactivate {
-@@ -1110,13 +1135,14 @@ NSApplication *NSApp = nil;
+@@ -1032,8 +1057,11 @@ NSApplication *NSApp = nil;
+     NSModalResponse result;
+ 
+     while ((result = [NSApp runModalSession: session]) ==
+-           NSRunContinuesResponse)
+-        ;
++           NSRunContinuesResponse) {
++        // Give input sources and timers a chance to wake the modal loop.
++        [[NSRunLoop currentRunLoop] runMode: NSModalPanelRunLoopMode
++                                 beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
++    }
+     [self endModalSession: session];
+ 
+     [values setObject: [NSNumber numberWithInteger: result] forKey: @"result"];
+@@ -1110,13 +1138,14 @@ NSApplication *NSApp = nil;
  }
  
  - (void) endSheet: (NSWindow *) sheet returnCode: (NSModalResponse) returnCode {
@@ -223,7 +237,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..83913f045ef3007dccad06f948f35194
                  methodForSelector: [context didEndSelector]];
          if (function != NULL) {
              function([context modalDelegate], [context didEndSelector], sheet,
-@@ -1129,14 +1155,14 @@ NSApplication *NSApp = nil;
+@@ -1129,14 +1158,14 @@ NSApplication *NSApp = nil;
          while (--count >= 0) {
              NSWindow *check = _windows[count];
              NSSheetContext *context = [check _sheetContext];
@@ -635,7 +649,7 @@ index e80e49d56d60879943888f79117e8f0d2ecb2c7d..f45667ef2b02da10c59fc4d04fb69c7e
  }
  
 diff --git a/AppKit/NSMenu.subproj/NSMenuItem.m b/AppKit/NSMenu.subproj/NSMenuItem.m
-index fd4881119d0d3f61538b25b387efd8c44f4a0709..bfeb86a639ff717afe9d06320698d49698cf76c2 100644
+index fd4881119d0d3f61538b25b387efd8c44f4a0709..da9e4ef0312612e2c52004e518282dee2f9addc5 100644
 --- a/AppKit/NSMenu.subproj/NSMenuItem.m
 +++ b/AppKit/NSMenu.subproj/NSMenuItem.m
 @@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -686,6 +700,22 @@ index fd4881119d0d3f61538b25b387efd8c44f4a0709..bfeb86a639ff717afe9d06320698d496
      return copy;
  }
  
+@@ -171,6 +177,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     return _menu;
+ }
+ 
++- (NSMenuItem *) parentItem {
++    NSMenu *supermenu = [_menu supermenu];
++    if (supermenu == nil)
++        return nil;
++
++    NSInteger index = [supermenu indexOfItemWithSubmenu: _menu];
++    return index < 0 ? nil : [supermenu itemAtIndex: index];
++}
++
+ - (void) _setMenu: (NSMenu *) menu {
+     _menu = menu;
+     _submenu.supermenu = menu;
 diff --git a/AppKit/NSMenu.subproj/NSMenuView.m b/AppKit/NSMenu.subproj/NSMenuView.m
 index d2dedd1feb34c293c8ba5bcb336816188e7c7e64..68c92ed75c56bc3a56febb0eb33537bafa9e5b82 100644
 --- a/AppKit/NSMenu.subproj/NSMenuView.m
@@ -1236,7 +1266,7 @@ index cb2efe1f0b33f9e1015ac971b05ec22171664f0c..7aca51d26dbd1ce8972b4984e7cded42
  }
  
 diff --git a/AppKit/NSTabView.m b/AppKit/NSTabView.m
-index b43504981db3ec2778525f6a1be6dcb4fe7b6f91..a5f97501e947a91cba341b161ec7f69f3979d150 100644
+index b43504981db3ec2778525f6a1be6dcb4fe7b6f91..39415bb7170a1d4db59264b33454eb578477c850 100644
 --- a/AppKit/NSTabView.m
 +++ b/AppKit/NSTabView.m
 @@ -198,6 +198,15 @@ id _NSTabViewFloatingCell = nil;
@@ -1255,6 +1285,42 @@ index b43504981db3ec2778525f6a1be6dcb4fe7b6f91..a5f97501e947a91cba341b161ec7f69f
  - (NSFont *) font {
      return _font;
  }
+@@ -423,9 +432,6 @@ id _NSTabViewFloatingCell = nil;
+                                                        didSelectTabViewItem:)])
+                 [_delegate tabView: self didSelectTabViewItem: item];
+         }
+-        // Since we're not opaque, we need to redraw the superview too
+-        // Shouldn't the view machinery do this automatically?? it might now
+-        [[self superview] setNeedsDisplay: YES];
+     }
+ }
+ 
+@@ -544,10 +550,10 @@ id _NSTabViewFloatingCell = nil;
+         // item is "pressed" until mouse up. this correct? docs unclear
+         // IB 4.x "selects" immediately (at least visually)
+         [_selectedItem setTabState: NSPressedTab];
++        NSInteger selectedIndex = [self indexOfTabViewItem: _selectedItem];
++        if (selectedIndex != NSNotFound)
++            [self setNeedsDisplayInRect: [self rectForItemBorderAtIndex: selectedIndex]];
+ 
+-        // Since we're not opaque, we need to redraw the superview too
+-        // Shouldn't the view machinery do this automatically?? it might now
+-        [[self superview] setNeedsDisplay: YES];
+         do {
+             event = [[self window]
+                     nextEventMatchingMask: NSLeftMouseUpMask |
+@@ -555,8 +561,10 @@ id _NSTabViewFloatingCell = nil;
+         } while ([event type] != NSLeftMouseUp);
+ 
+         [_selectedItem setTabState: NSSelectedTab];
++        selectedIndex = [self indexOfTabViewItem: _selectedItem];
++        if (selectedIndex != NSNotFound)
++            [self setNeedsDisplayInRect: [self rectForItemBorderAtIndex: selectedIndex]];
+     }
+-    [[self superview] setNeedsDisplay: YES];
+ }
+ 
+ @end
 diff --git a/AppKit/NSTableColumn.m b/AppKit/NSTableColumn.m
 index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca31309e4d40b8 100644
 --- a/AppKit/NSTableColumn.m
@@ -1445,7 +1511,7 @@ index 3634011b432e848e447ff5de929e2512cab8f15b..8bfccb73fea8d273f7fb74dfa9a21213
      return [self initWithString: @""];
  }
 diff --git a/AppKit/NSTextView.subproj/NSTextView.m b/AppKit/NSTextView.subproj/NSTextView.m
-index c66ad8c61f89de356b4e7d3f310ea6417209e7f7..7f7ff8c1ab7bee7ab690f62573ad6b48a58adacc 100644
+index c66ad8c61f89de356b4e7d3f310ea6417209e7f7..07e826e92349debae87fcd0227b8bbb6904f271f 100644
 --- a/AppKit/NSTextView.subproj/NSTextView.m
 +++ b/AppKit/NSTextView.subproj/NSTextView.m
 @@ -97,6 +97,8 @@ NSString *const NSAllRomanInputSourcesLocaleIdentifier =
@@ -1485,6 +1551,18 @@ index c66ad8c61f89de356b4e7d3f310ea6417209e7f7..7f7ff8c1ab7bee7ab690f62573ad6b48
  - (void) setAlignment: (NSTextAlignment) alignment {
      [self _setAlignment: alignment
                    range: NSMakeRange(0, [[self textStorage] length])];
+@@ -2743,6 +2750,11 @@ NSString *const NSAllRomanInputSourcesLocaleIdentifier =
+         containerSize.height =
+                 [self bounds].size.height - _textContainerInset.height * 2;
+ 
++    // A field editor may be shorter than its font's line height. Lay out
++    // the first line and let the control or clip view clip the drawing.
++    if ([self isFieldEditor])
++        containerSize.height = MAX(containerSize.height, ceil([_font defaultLineHeightForFont]));
++
+     [[self textContainer] setContainerSize: containerSize];
+ }
+ 
 diff --git a/AppKit/NSTextView.subproj/NSTypesetter_concrete.m b/AppKit/NSTextView.subproj/NSTypesetter_concrete.m
 index 824bd7e90c5c4a92bc52d62d193381965a3c4c34..65c285234ee8e985ab96125a89ba84a4ffeb6d6f 100644
 --- a/AppKit/NSTextView.subproj/NSTypesetter_concrete.m
@@ -1911,7 +1989,7 @@ index ad5e4f9d789eeb64c1b1d7c1595e9e0307f6f1a9..2f523c00c43bf408e5c4b671b68d87fd
      NSInvalidAbstractInvocation();
      return 0;
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
-index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..a80ca825cbc469928206c97460169e7c84007408 100644
+index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..ffa69d8d91e8996e4bbf36030e44213c2fd800ad 100644
 --- a/AppKit/X11.backend/X11Display.m
 +++ b/AppKit/X11.backend/X11Display.m
 @@ -57,11 +57,26 @@
@@ -2020,7 +2098,37 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..a80ca825cbc469928206c97460169e7c
                  XRRFreeCrtcInfo(crtc);
              } else {
                  nsscreen = [[[NSScreen alloc] initWithFrame: NSZeroRect
-@@ -1113,7 +1149,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1023,20 +1059,22 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+ 
+         NSEventModifierFlags modifierFlags = [self modifierFlagsForState: ev->xkey.state];
+         char buf[20] = {0};
+-        KeySym keySym;
++        KeySym keySym = NoSymbol;
+         int strLen;
+ 
+         if (XFilterEvent(ev, None)) // XIM processing
+             break;
+ 
+-        if (ev->type == KeyPress) {
+-            strLen = Xutf8LookupString(window->_xic, (XKeyPressedEvent *) ev, buf, sizeof(buf) - 1, &keySym, NULL);
+-            buf[strLen] = 0;
++        if (ev->type == KeyPress && window->_xic) {
++            Status status = XLookupNone;
++            strLen = Xutf8LookupString(window->_xic, &ev->xkey, buf,
++                                       sizeof(buf) - 1, &keySym, &status);
++            if (status == XBufferOverflow)
++                strLen = 0;
+         } else {
+-            // Xutf8LookupString() may not be used with KeyRelease
+-            strLen = XLookupString((XKeyEvent*) ev, buf, sizeof(buf) - 1, &keySym, NULL);
+-            buf[strLen] = 0;
++            strLen = XLookupString(&ev->xkey, buf, sizeof(buf) - 1, &keySym, NULL);
+         }
++        buf[strLen] = 0;
+ 
+         id str = [[NSString alloc] initWithCString: buf
+                                           encoding: NSUTF8StringEncoding];
+@@ -1113,7 +1151,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: 0.0];
@@ -2029,7 +2137,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..a80ca825cbc469928206c97460169e7c
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1151,7 +1187,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1151,7 +1189,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: deltaY];
@@ -2038,7 +2146,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..a80ca825cbc469928206c97460169e7c
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1195,7 +1231,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1195,7 +1233,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
  
              if (ev->xmotion.state & Button1Mask) {
                  type = NSLeftMouseDragged;
@@ -2215,10 +2323,10 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f5232b8280bea42cada77eacac85d5fe
  - (Visual *) visual {
 diff --git a/AppKit/X11.backend/arm64-display.S b/AppKit/X11.backend/arm64-display.S
 new file mode 100644
-index 0000000000000000000000000000000000000000..493dd1e374c51d47f3f60239fb75a99a5ae557b1
+index 0000000000000000000000000000000000000000..23f19987835ff540fabce5033004e642ebb3cc89
 --- /dev/null
 +++ b/AppKit/X11.backend/arm64-display.S
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,79 @@
 +// The JIT translates these calls to the host Xlib ABI.
 +.text
 +.macro X11_BRIDGE symbol, operation
@@ -2297,6 +2405,7 @@ index 0000000000000000000000000000000000000000..493dd1e374c51d47f3f60239fb75a99a
 +X11_BRIDGE XLookupString, 64
 +X11_BRIDGE Xutf8LookupString, 65
 +X11_BRIDGE XkbKeycodeToKeysym, 66
++X11_BRIDGE XkbGetState, 67
 diff --git a/AppKit/include/AppKit/NSAccessibility.h b/AppKit/include/AppKit/NSAccessibility.h
 index e441489de611cfa28e7b5aefd9ab9ec59bc48113..11a0f62a51da984ef50a91889222bd3c7404ddb0 100644
 --- a/AppKit/include/AppKit/NSAccessibility.h
@@ -2520,7 +2629,7 @@ index aa776e1a43e6286d47bebb3b06020481c8a7b3c1..edb4ac8c2f139bb46d79aa21174fdcf1
  - (void) itemChanged: (NSMenuItem *) item;
  
 diff --git a/AppKit/include/AppKit/NSMenuItem.h b/AppKit/include/AppKit/NSMenuItem.h
-index 5231496d3a5d070e576bb2a7161e25843a44b6b3..86d86c070e89dc0defc5a19cfd997888412b19ff 100644
+index 5231496d3a5d070e576bb2a7161e25843a44b6b3..84a68c81212c91d12d3ee359487ad8b9a7e0b45c 100644
 --- a/AppKit/include/AppKit/NSMenuItem.h
 +++ b/AppKit/include/AppKit/NSMenuItem.h
 @@ -22,7 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -2545,6 +2654,14 @@ index 5231496d3a5d070e576bb2a7161e25843a44b6b3..86d86c070e89dc0defc5a19cfd997888
  
  + (NSMenuItem *) separatorItem;
  
+@@ -60,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+                  keyEquivalent: (NSString *) keyEquivalent;
+ 
+ - (NSMenu *) menu;
++- (NSMenuItem *) parentItem;
+ - (NSString *) title;
+ - (NSAttributedString *) attributedTitle;
+ - (NSString *) mnemonic;
 diff --git a/AppKit/include/AppKit/NSRunningApplication.h b/AppKit/include/AppKit/NSRunningApplication.h
 index c577764b2a7593be8e787f564151ac4c64e6ac29..299c9b59cb935416af80a58976bf12d419d48d64 100644
 --- a/AppKit/include/AppKit/NSRunningApplication.h
@@ -3771,10 +3888,10 @@ index 1287daa52bde9f6b3dfd27c639238c6746d45487..b70ee1fedbf95f56017f256be4bd83fa
 +    return (CTFontDescriptorRef)CFDictionaryCreateCopy(kCFAllocatorDefault, attributes);
  }
 diff --git a/Onyx2D/CMakeLists.txt b/Onyx2D/CMakeLists.txt
-index f4b389e1eeecab6d34ee594819ec129ed43a467a..5175d69f0071acf3cfc560a213c794d30623a752 100644
+index f4b389e1eeecab6d34ee594819ec129ed43a467a..6c1524262706bfeb3dfa328f18c53369960af90f 100644
 --- a/Onyx2D/CMakeLists.txt
 +++ b/Onyx2D/CMakeLists.txt
-@@ -162,3 +162,9 @@ add_framework(Onyx2D
+@@ -162,3 +162,14 @@ add_framework(Onyx2D
  		fontconfig
  		jpeg png tiff gif
  )
@@ -3782,8 +3899,37 @@ index f4b389e1eeecab6d34ee594819ec129ed43a467a..5175d69f0071acf3cfc560a213c794d3
 +if (BUILD_TARGET_ARM64)
 +	set(DYLIB_INSTALL_NAME "/System/Library/PrivateFrameworks/Onyx2D.framework/Versions/${FRAMEWORK_VERSION}/Onyx2D")
 +	add_darling_arm64_library(Onyx2D_arm64_firstpass ${Onyx2D_sources} arm64-fonts.S)
++	if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
++		# The in-guest software rasterizer dominates the cost of window repainting.
++		set_property(SOURCE O2Context_builtin.m APPEND PROPERTY COMPILE_OPTIONS
++			"$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,Onyx2D_arm64_firstpass>:-O1>")
++	endif()
 +	target_link_options(Onyx2D_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
+diff --git a/Onyx2D/O2Context_builtin.m b/Onyx2D/O2Context_builtin.m
+index 0d6a3262466d6c7c5c202822adda18c858805fef..8622b02a0d05d96e77ba301d8894349da3d43691 100644
+--- a/Onyx2D/O2Context_builtin.m
++++ b/Onyx2D/O2Context_builtin.m
+@@ -1013,6 +1013,19 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
+     int totalActiveVerticalEdgesFullCoverage = 0;
+ 
+     for (scany = self->_vpy; scany < ylimit; scany++) {
++        if (activeRoot == NULL && currentCoverage == NULL) {
++            if (nextAvailableEdge == edgeCount)
++                break;
++
++            // The edges are sorted by minimum Y. Empty rows before the
++            // next edge cannot contribute any coverage.
++            O2Float nextY = edges[nextAvailableEdge]->v0.y;
++            if (nextY >= ylimit)
++                break;
++            if (nextY >= scany + 1)
++                scany = (int)floor(nextY);
++        }
++
+         Edge *edge, *previous = NULL;
+         int unchangedActiveEdges = 1;
+ 
 diff --git a/Onyx2D/O2Encoder_JPG.m b/Onyx2D/O2Encoder_JPG.m
 index 7b01bec27dd25fbb7f961a710ff43ef1e41703e6..a7264134ed570d98e5b202f9d1b8e2a5df8299bd 100644
 --- a/Onyx2D/O2Encoder_JPG.m
