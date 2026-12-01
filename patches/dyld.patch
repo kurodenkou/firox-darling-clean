@@ -3,7 +3,7 @@ Upstream: https://github.com/darlinghq/darling-dyld.git @ 63f667cf06d7ed59553ade
 Apply inside src/external/dyld (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..8be7a41c2ca4e8d84e26a02d7e432b2df0d61c7a 100644
+index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..a0ccb353ba2b88904be730e8fce702f80ee2959d 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -27,8 +27,7 @@ include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -69,7 +69,7 @@ index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..8be7a41c2ca4e8d84e26a02d7e432b2d
  target_link_libraries(system_loader libc_static system_blocks_static
  	cxx_static
  	unwind_static system_m_static cxxabi_static
-@@ -149,6 +167,19 @@ endif (BUILD_TARGET_64BIT)
+@@ -149,6 +167,21 @@ endif (BUILD_TARGET_64BIT)
  
  make_fat(system_loader)
  
@@ -84,6 +84,8 @@ index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..8be7a41c2ca4e8d84e26a02d7e432b2d
 +		pthread_static_arm64 macho_static_arm64 system_trace_static_arm64 corecrypto_static_arm64
 +		platform_static_arm64 libsyscall_static_arm64
 +	)
++	# make install adds it to /usr/lib/dyld: ARM64 apps load that
++	darling_arm64_install_slice(system_loader_arm64 /usr/lib/dyld)
 +endif ()
 +
  install(TARGETS system_dyld DESTINATION libexec/darling/usr/lib/system)

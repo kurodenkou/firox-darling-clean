@@ -254,6 +254,9 @@ if(NOT DEBIAN_PACKAGING)
 	install(CODE "execute_process(COMMAND bash ${DARLING_TOP_DIRECTORY}/tools/shutdown-user.sh)")
 endif(NOT DEBIAN_PACKAGING)
 
+# Last, so it sees every ARM64 library and installs after everything else.
+add_subdirectory(src/arm64-slices)
+
 add_custom_target(uninstall
 	COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/uninstall
 	COMMENT "Uninstall Darling and kernel module")

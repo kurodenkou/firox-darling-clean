@@ -30,7 +30,9 @@ cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON \
 
 `MLDR_ARM64` builds the JIT into mldr; `TARGET_arm64` adds ARM64 slices to
 Darling's own libraries, including dyld, which ARM64 apps need ("No
-supported architecture found in fat binary" without it). To build without
+supported architecture found in fat binary" without it). `make install` adds
+those ARM64 builds to the installed files as arm64 slices (see
+`src/arm64-slices`), so ARM64 apps need no runtime folder. To build without
 ARM64 support and Dynarmic, leave both out and set `-DMLDR_ARM64=OFF`.
 `patches/README.md` explains working on the patched submodules. The packages
 under upstream's releases, mentioned below, don't include this fork's changes.
