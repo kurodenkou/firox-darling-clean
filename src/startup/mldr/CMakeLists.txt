@@ -25,6 +25,22 @@ set(mldr_sources
     elfcalls/elfcalls.c
     elfcalls/threads.c
 )
+# mldr32 runs 32-bit x86 binaries only, so it never gets the ARM64 JIT.
+set(mldr32_sources ${mldr_sources})
+
+set(mldr_include_dirs
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_BINARY_DIR}/src/include
+    ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_SOURCE_DIR}/src/startup
+    ${CMAKE_BINARY_DIR}/src/external/darlingserver/include
+    ${CMAKE_SOURCE_DIR}/src/external/darlingserver/include
+)
+set(mldr_definitions
+    DARLING DARWIN PLATFORM_MacOSX TARGET_OS_MAC=1
+    _DARWIN_C_SOURCE _GNU_SOURCE __APPLE__ __DYNAMIC__ __MACH__
+    INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}"
+)
 
 if(MLDR_ARM64)
     list(APPEND mldr_sources arm64-jit.cpp)
@@ -35,21 +51,10 @@ if(MLDR_ARM64)
 endif()
 
 add_executable(mldr ${mldr_sources})
-target_include_directories(mldr PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_BINARY_DIR}/src/include
-    ${CMAKE_SOURCE_DIR}/src/include
-    ${CMAKE_SOURCE_DIR}/src/startup
-    ${CMAKE_BINARY_DIR}/src/external/darlingserver/include
-    ${CMAKE_SOURCE_DIR}/src/external/darlingserver/include
-)
+target_include_directories(mldr PRIVATE ${mldr_include_dirs})
 target_compile_options(mldr PRIVATE -pthread)
 target_link_options(mldr PRIVATE -pthread)
-target_compile_definitions(mldr PRIVATE
-    DARLING DARWIN PLATFORM_MacOSX TARGET_OS_MAC=1
-    _DARWIN_C_SOURCE _GNU_SOURCE __APPLE__ __DYNAMIC__ __MACH__
-    INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}"
-)
+target_compile_definitions(mldr PRIVATE ${mldr_definitions})
 target_link_libraries(mldr PRIVATE -lrt -ldl mldr_dserver_rpc -lm)
 
 if(MLDR_ARM64)
@@ -89,24 +94,14 @@ if (BUILD_TARGET_32BIT)
     add_dependencies(mldr32_dserver_rpc rtsig_h)
     target_include_directories(mldr32_dserver_rpc PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/..)
 
-    add_executable(mldr32 ${mldr_sources})
+    add_executable(mldr32 ${mldr32_sources})
+    target_include_directories(mldr32 PRIVATE ${mldr_include_dirs})
+    target_compile_definitions(mldr32 PRIVATE ${mldr_definitions})
     target_compile_options(mldr32 PRIVATE -m32)
     target_link_options(mldr32 PRIVATE -m32)
     target_compile_options(mldr32 PRIVATE -pthread)
     target_link_options(mldr32 PRIVATE -pthread)
-    target_link_libraries(mldr32 PRIVATE -lrt -ldl mldr32_dserver_rpc)
-
-    if(MLDR_ARM64)
-        target_include_directories(mldr32 PRIVATE /usr/local/include ${Boost_INCLUDE_DIRS})
-        target_link_libraries(mldr32 PRIVATE
-            /usr/local/lib64/libdynarmic.a
-            /usr/local/lib64/libZydis.a
-            /usr/local/lib64/libfmt.a
-            /usr/local/lib64/libmcl.a
-            c++ pthread)
-        target_compile_definitions(mldr32 PRIVATE MLDR_ARM64)
-        set_property(TARGET mldr32 PROPERTY CXX_STANDARD 17)
-    endif()
+    target_link_libraries(mldr32 PRIVATE -lrt -ldl mldr32_dserver_rpc -lm)
 
     install(TARGETS mldr32 DESTINATION libexec/darling/usr/libexec/darling)
 endif()
