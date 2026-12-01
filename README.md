@@ -19,8 +19,19 @@ sudo bash install-prereqs.sh     # Fedora build dependencies (dnf)
 sudo bash build-dynarmic.sh      # the ARM64 JIT needs Dynarmic in /usr/local
 ```
 
-Then build as described in Darling's build instructions below (to build
-without ARM64 support and Dynarmic, configure with `-DMLDR_ARM64=OFF`).
+Then build as described in Darling's build instructions below, configuring
+with clang and both ARM64 options:
+
+```sh
+mkdir build && cd build
+cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+```
+
+`MLDR_ARM64` builds the JIT into mldr; `TARGET_arm64` adds ARM64 slices to
+Darling's own libraries, including dyld, which ARM64 apps need ("No
+supported architecture found in fat binary" without it). To build without
+ARM64 support and Dynarmic, leave both out and set `-DMLDR_ARM64=OFF`.
 `patches/README.md` explains working on the patched submodules. The packages
 under upstream's releases, mentioned below, don't include this fork's changes.
 
