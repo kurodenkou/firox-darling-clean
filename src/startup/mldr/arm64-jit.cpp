@@ -18,6 +18,7 @@
 #include "arm64-jit.h"
 #include "arm64-kqueue.h"
 #include "arm64-libm.h"
+#include <array>
 #include <atomic>
 #include <darlingserver/rpc.h>
 #include <darlingserver/rpc-supplement.h>
@@ -40,6 +41,7 @@
 #include <condition_variable>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -78,6 +80,7 @@
 #ifdef MLDR_ARM64_X11
 #include <dlfcn.h>
 #include <EGL/egl.h>
+#define GL_GLEXT_PROTOTYPES 1
 #include <GL/glx.h>
 #include <fontconfig/fontconfig.h>
 #include <tiffio.h>
@@ -368,6 +371,7 @@ struct GuestAddressSpace : std::enable_shared_from_this<GuestAddressSpace> {
     uint32_t thread_port_offset = 0;
     std::vector<Mapping> mappings;
     std::atomic<uint64_t> mapping_generation{0};
+    std::array<uint64_t, 16> reported_syscalls{};
 #ifdef MLDR_ARM64_X11
     std::unordered_map<uint64_t, std::pair<uint64_t, size_t>> x11_displays;
     std::unordered_map<uint64_t, uint64_t> x11_input_methods;
@@ -375,6 +379,7 @@ struct GuestAddressSpace : std::enable_shared_from_this<GuestAddressSpace> {
     std::unordered_map<uint64_t, uint64_t> x11_input_contexts;
     std::unordered_map<FcPattern*, std::vector<std::unique_ptr<std::string>>> font_pattern_strings;
     std::unordered_map<FT_GlyphSlot, std::pair<uint64_t, size_t>> font_bitmaps;
+    std::set<std::string> gl_strings;
 #endif
     mutable std::mutex mutex;
     std::recursive_mutex dyld_lock;
@@ -416,7 +421,13 @@ public:
         const auto generation = address_space_.mapping_generation.load(std::memory_order_acquire);
         if (cache_generation_ == generation && cached.host && cached.address == page)
             return cached.host + (vaddr - page);
+        return resolve_host_pointer(vaddr);
+    }
 
+    // Keep the common cache hit small enough to inline in memory callbacks.
+    [[gnu::noinline]] uint8_t* resolve_host_pointer(uint64_t vaddr) const {
+        const auto page = vaddr & ~uint64_t{4095};
+        auto& cached = cached_pages_[(page >> 12) % cached_pages_.size()];
         std::lock_guard<std::mutex> lock(address_space_.mutex);
         const auto current_generation = address_space_.mapping_generation.load(std::memory_order_relaxed);
         if (cache_generation_ != current_generation) {
@@ -590,7 +601,11 @@ public:
         ticks_left_ -= ticks;
     }
     std::uint64_t GetTicksRemaining() override { return ticks_left_; }
-    std::uint64_t GetCNTPCT() override { return 0; }
+    std::uint64_t GetCNTPCT() override {
+        timespec now{};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return uint64_t{1000000000} * now.tv_sec + now.tv_nsec;
+    }
 
     // ----- Host-side helpers --------------------------------------------------
 
@@ -2018,6 +2033,20 @@ private:
         return decoded;
     }
 
+    std::optional<std::string> gl_guest_string(uint64_t address) const {
+        std::string result;
+        constexpr size_t max_string_bytes = 1024 * 1024;
+        while (result.size() < max_string_bytes && address) {
+            const auto* character = host_pointer(address++);
+            if (!character)
+                break;
+            if (!*character)
+                return result;
+            result.push_back(static_cast<char>(*character));
+        }
+        return std::nullopt;
+    }
+
     void handle_gl_call() {
         static void* library = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
         const auto reg = [&](unsigned index) { return jit_ptr->GetRegister(index); };
@@ -2030,6 +2059,13 @@ private:
                 function arguments; \
             break; \
         }
+        const auto buffer_binding = [&](GLenum parameter) {
+            GL_SYMBOL(glGetIntegerv);
+            GLint binding = 0;
+            if (function)
+                function(parameter, &binding);
+            return binding;
+        };
         switch (reg(16)) {
         GL_VOID(0, glAlphaFunc, (reg(0), read_float_register<float>(0)))
         GL_VOID(1, glBindTexture, (reg(0), reg(1)))
@@ -2119,6 +2155,331 @@ private:
             const auto* data = rgba32 ? guest_buffer(pixels, bytes) : nullptr;
             if (!pixels || data)
                 function(reg(0), reg(1), reg(2), width, height, reg(5), format, type, data);
+            break;
+        }
+        GL_VOID(35, glDepthMask, (reg(0)))
+        case 36: {
+            GL_SYMBOL(glDrawElements);
+            const auto count = static_cast<GLsizei>(reg(1));
+            const auto type = static_cast<GLenum>(reg(2));
+            if (function && buffer_binding(GL_ELEMENT_ARRAY_BUFFER_BINDING)) {
+                function(reg(0), count, type, reinterpret_cast<const void*>(reg(3)));
+                break;
+            }
+            const unsigned stride = type == GL_UNSIGNED_BYTE ? 1 :
+                type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_INT ? 4 : 0;
+            const auto* indices = count > 0 && stride ? guest_buffer(reg(3),
+                static_cast<uint64_t>(count) * stride) : nullptr;
+            if (function && (indices || count == 0))
+                function(reg(0), count, type, indices);
+            break;
+        }
+        GL_VOID(37, glFinish, ())
+        case 38: {
+            GL_SYMBOL(glGetIntegerv);
+            const auto parameter = static_cast<GLenum>(reg(0));
+            switch (parameter) {
+            case GL_MAX_TEXTURE_SIZE:
+            case GL_MAX_RECTANGLE_TEXTURE_SIZE:
+            case GL_MAX_TEXTURE_UNITS:
+            case GL_MAX_TEXTURE_IMAGE_UNITS:
+            case GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
+            case GL_MAX_VERTEX_ATTRIBS:
+            case GL_UNPACK_ALIGNMENT:
+            case GL_UNPACK_ROW_LENGTH:
+            case GL_ACTIVE_TEXTURE:
+            case GL_DRAW_BUFFER:
+            case GL_READ_BUFFER: {
+                GLint value = 0;
+                auto* output = guest_buffer(reg(1), sizeof(value));
+                if (function && output) {
+                    function(parameter, &value);
+                    std::memcpy(output, &value, sizeof(value));
+                }
+                break;
+            }
+            }
+            break;
+        }
+        case 39: {
+            GL_SYMBOL(glGetString);
+            const auto* string = function ? function(reg(0)) : nullptr;
+            uint64_t address = 0;
+            if (string) {
+                std::lock_guard<std::mutex> lock(address_space_.mutex);
+                const auto [entry, inserted] = address_space_.gl_strings.emplace(
+                    reinterpret_cast<const char*>(string));
+                address = reinterpret_cast<uint64_t>(entry->c_str());
+                if (inserted)
+                    address_space_.mappings.push_back({address, address + entry->size() + 1,
+                        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(entry->c_str()))});
+            }
+            jit_ptr->SetRegister(0, address);
+            break;
+        }
+        case 40: {
+            GL_SYMBOL(glGetTexLevelParameteriv);
+            GLint value = 0;
+            auto* output = guest_buffer(reg(3), sizeof(value));
+            if (function && output) {
+                function(reg(0), reg(1), reg(2), &value);
+                std::memcpy(output, &value, sizeof(value));
+            }
+            break;
+        }
+        GL_VOID(41, glTexParameterf, (reg(0), reg(1), read_float_register<float>(0)))
+        case 42: {
+            GL_SYMBOL(glTexSubImage2D);
+            static const auto query = library
+                ? reinterpret_cast<decltype(&glGetIntegerv)>(dlsym(library, "glGetIntegerv")) : nullptr;
+            const auto width = static_cast<GLsizei>(reg(4));
+            const auto height = static_cast<GLsizei>(reg(5));
+            const auto format = static_cast<GLenum>(reg(6));
+            const auto type = static_cast<GLenum>(reg(7));
+            const auto* stack = guest_buffer(jit_ptr->GetSP(), sizeof(uint64_t));
+            if (!function || !query || !stack || width <= 0 || height <= 0)
+                break;
+            uint64_t pixels;
+            std::memcpy(&pixels, stack, sizeof(pixels));
+            if (buffer_binding(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
+                function(reg(0), reg(1), reg(2), reg(3), width, height, format, type,
+                    reinterpret_cast<const void*>(pixels));
+                break;
+            }
+            unsigned pixel_size;
+            switch (format) {
+            case GL_RED: case GL_LUMINANCE: case GL_ALPHA: pixel_size = 1; break;
+            case GL_RG: case GL_LUMINANCE_ALPHA: pixel_size = 2; break;
+            case GL_RGB: case GL_BGR: pixel_size = 3; break;
+            case GL_RGBA: case GL_BGRA: pixel_size = 4; break;
+            default: pixel_size = 0; break;
+            }
+            if (!pixel_size || (type != GL_UNSIGNED_BYTE &&
+                !(type == GL_UNSIGNED_INT_8_8_8_8_REV && pixel_size == 4)))
+                break;
+            GLint row_length = 0, alignment = 4, skip_rows = 0, skip_pixels = 0;
+            query(GL_UNPACK_ROW_LENGTH, &row_length);
+            query(GL_UNPACK_ALIGNMENT, &alignment);
+            query(GL_UNPACK_SKIP_ROWS, &skip_rows);
+            query(GL_UNPACK_SKIP_PIXELS, &skip_pixels);
+            if (row_length < 0 || (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) ||
+                skip_rows || skip_pixels)
+                break;
+            const uint64_t row_bytes = static_cast<uint64_t>(row_length ? row_length : width) * pixel_size;
+            const uint64_t stride = (row_bytes + alignment - 1) & ~uint64_t(alignment - 1);
+            const auto* data = guest_buffer(pixels, stride * (height - 1) +
+                static_cast<uint64_t>(width) * pixel_size);
+            if (data)
+                function(reg(0), reg(1), reg(2), reg(3), width, height, format, type, data);
+            break;
+        }
+        GL_VOID(43, glActiveTexture, (reg(0)))
+        GL_VOID(44, glAttachShader, (reg(0), reg(1)))
+        GL_VOID(45, glBindBuffer, (reg(0), reg(1)))
+        GL_VOID(46, glCompileShader, (reg(0)))
+        GL_VOID(47, glDeleteProgram, (reg(0)))
+        GL_VOID(48, glDeleteShader, (reg(0)))
+        GL_VOID(49, glEnableVertexAttribArray, (reg(0)))
+        GL_VOID(50, glLinkProgram, (reg(0)))
+        GL_VOID(51, glUseProgram, (reg(0)))
+        GL_VOID(52, glUniform1f, (reg(0), read_float_register<float>(0)))
+        GL_VOID(53, glUniform1i, (reg(0), reg(1)))
+        GL_VOID(54, glUniform2f, (reg(0), read_float_register<float>(0), read_float_register<float>(1)))
+        GL_VOID(55, glUniform3f, (reg(0), read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2)))
+        GL_VOID(56, glUniform4f, (reg(0), read_float_register<float>(0), read_float_register<float>(1), read_float_register<float>(2), read_float_register<float>(3)))
+        case 57: {
+            GL_SYMBOL(glCreateShader);
+            jit_ptr->SetRegister(0, function ? function(reg(0)) : 0);
+            break;
+        }
+        case 58: {
+            GL_SYMBOL(glCreateProgram);
+            jit_ptr->SetRegister(0, function ? function() : 0);
+            break;
+        }
+        case 59: {
+            GL_SYMBOL(glGetAttribLocation);
+            auto name = gl_guest_string(reg(1));
+            const GLint result = function && name ? function(reg(0), name->c_str()) : -1;
+            jit_ptr->SetRegister(0, static_cast<uint32_t>(result));
+            break;
+        }
+        case 60: {
+            GL_SYMBOL(glGetUniformLocation);
+            auto name = gl_guest_string(reg(1));
+            const GLint result = function && name ? function(reg(0), name->c_str()) : -1;
+            jit_ptr->SetRegister(0, static_cast<uint32_t>(result));
+            break;
+        }
+        case 61: {
+            GL_SYMBOL(glGetProgramiv);
+            GLint value = 0;
+            auto* output = guest_buffer(reg(2), sizeof(value));
+            if (function && output) {
+                function(reg(0), reg(1), &value);
+                std::memcpy(output, &value, sizeof(value));
+            }
+            break;
+        }
+        case 62: {
+            GL_SYMBOL(glGetShaderiv);
+            GLint value = 0;
+            auto* output = guest_buffer(reg(2), sizeof(value));
+            if (function && output) {
+                function(reg(0), reg(1), &value);
+                std::memcpy(output, &value, sizeof(value));
+            }
+            break;
+        }
+        case 63: {
+            GL_SYMBOL(glGetFramebufferAttachmentParameteriv);
+            GLint value = 0;
+            auto* output = guest_buffer(reg(3), sizeof(value));
+            if (function && output) {
+                function(reg(0), reg(1), reg(2), &value);
+                std::memcpy(output, &value, sizeof(value));
+            }
+            break;
+        }
+        case 64: {
+            GL_SYMBOL(glGetProgramInfoLog);
+            const auto size = static_cast<GLsizei>(reg(1));
+            auto* length = reinterpret_cast<GLsizei*>(guest_buffer(reg(2), sizeof(GLsizei)));
+            auto* log = size > 0 ? reinterpret_cast<GLchar*>(guest_buffer(reg(3), size)) : nullptr;
+            if (function && (!reg(2) || length) && (log || size == 0))
+                function(reg(0), size, length, log);
+            break;
+        }
+        case 65: {
+            GL_SYMBOL(glGetShaderInfoLog);
+            const auto size = static_cast<GLsizei>(reg(1));
+            auto* length = reinterpret_cast<GLsizei*>(guest_buffer(reg(2), sizeof(GLsizei)));
+            auto* log = size > 0 ? reinterpret_cast<GLchar*>(guest_buffer(reg(3), size)) : nullptr;
+            if (function && (!reg(2) || length) && (log || size == 0))
+                function(reg(0), size, length, log);
+            break;
+        }
+        case 66: {
+            GL_SYMBOL(glGenBuffers);
+            const auto count = static_cast<GLsizei>(reg(0));
+            auto* buffers = count > 0 ? reinterpret_cast<GLuint*>(guest_buffer(reg(1),
+                static_cast<size_t>(count) * sizeof(GLuint))) : nullptr;
+            if (function && (buffers || count == 0))
+                function(count, buffers);
+            break;
+        }
+        case 67: {
+            GL_SYMBOL(glDeleteBuffers);
+            const auto count = static_cast<GLsizei>(reg(0));
+            auto* buffers = count > 0 ? reinterpret_cast<GLuint*>(guest_buffer(reg(1),
+                static_cast<size_t>(count) * sizeof(GLuint))) : nullptr;
+            if (function && (buffers || count == 0))
+                function(count, buffers);
+            break;
+        }
+        case 68: {
+            GL_SYMBOL(glBufferData);
+            const auto size = static_cast<GLsizeiptr>(reg(1));
+            const auto* data = size > 0 ? guest_buffer(reg(2), size) : nullptr;
+            if (function && size >= 0 && (!reg(2) || data))
+                function(reg(0), size, data, reg(3));
+            break;
+        }
+        case 69: {
+            GL_SYMBOL(glBufferSubData);
+            const auto size = static_cast<GLsizeiptr>(reg(2));
+            const auto* data = size > 0 ? guest_buffer(reg(3), size) : nullptr;
+            if (function && size >= 0 && (size == 0 || data))
+                function(reg(0), reg(1), size, data);
+            break;
+        }
+        case 70: {
+            GL_SYMBOL(glVertexAttribPointer);
+            static const auto query = library
+                ? reinterpret_cast<decltype(&glGetIntegerv)>(dlsym(library, "glGetIntegerv")) : nullptr;
+            GLint buffer = 0;
+            if (query)
+                query(GL_ARRAY_BUFFER_BINDING, &buffer);
+            const auto* pointer = buffer ? reinterpret_cast<const void*>(reg(5)) : host_pointer(reg(5));
+            if (function && (pointer || !reg(5)))
+                function(reg(0), reg(1), reg(2), reg(3), reg(4), pointer);
+            break;
+        }
+        case 71: {
+            GL_SYMBOL(glUniform4fv);
+            const auto count = static_cast<GLsizei>(reg(1));
+            const auto* values = count > 0 ? reinterpret_cast<const GLfloat*>(guest_buffer(
+                reg(2), static_cast<size_t>(count) * 4 * sizeof(GLfloat))) : nullptr;
+            if (function && (values || count == 0))
+                function(reg(0), count, values);
+            break;
+        }
+        case 72: {
+            GL_SYMBOL(glUniformMatrix2fv);
+            const auto count = static_cast<GLsizei>(reg(1));
+            const auto* values = count > 0 ? reinterpret_cast<const GLfloat*>(guest_buffer(
+                reg(3), static_cast<size_t>(count) * 4 * sizeof(GLfloat))) : nullptr;
+            if (function && (values || count == 0))
+                function(reg(0), count, reg(2), values);
+            break;
+        }
+        case 73: {
+            GL_SYMBOL(glUniformMatrix3fv);
+            const auto count = static_cast<GLsizei>(reg(1));
+            const auto* values = count > 0 ? reinterpret_cast<const GLfloat*>(guest_buffer(
+                reg(3), static_cast<size_t>(count) * 9 * sizeof(GLfloat))) : nullptr;
+            if (function && (values || count == 0))
+                function(reg(0), count, reg(2), values);
+            break;
+        }
+        case 74: {
+            GL_SYMBOL(glUniformMatrix4fv);
+            const auto count = static_cast<GLsizei>(reg(1));
+            const auto* values = count > 0 ? reinterpret_cast<const GLfloat*>(guest_buffer(
+                reg(3), static_cast<size_t>(count) * 16 * sizeof(GLfloat))) : nullptr;
+            if (function && (values || count == 0))
+                function(reg(0), count, reg(2), values);
+            break;
+        }
+        case 75: {
+            GL_SYMBOL(glShaderSource);
+            const auto count = static_cast<GLsizei>(reg(1));
+            if (!function || count <= 0 || count > 1024)
+                break;
+            const auto* guest_sources = guest_buffer(reg(2), count * sizeof(uint64_t));
+            const auto* guest_lengths = guest_buffer(reg(3), count * sizeof(GLint));
+            if (!guest_sources || (reg(3) && !guest_lengths))
+                break;
+            std::vector<std::string> storage;
+            storage.reserve(count);
+            std::vector<const GLchar*> strings;
+            strings.reserve(count);
+            std::vector<GLint> lengths;
+            lengths.reserve(count);
+            for (GLsizei i = 0; i < count; ++i) {
+                uint64_t address;
+                GLint length = -1;
+                std::memcpy(&address, guest_sources + i * sizeof(address), sizeof(address));
+                if (guest_lengths)
+                    std::memcpy(&length, guest_lengths + i * sizeof(length), sizeof(length));
+                if (length > 0) {
+                    const auto* source = guest_buffer(address, length);
+                    if (!source)
+                        break;
+                    storage.emplace_back(reinterpret_cast<const char*>(source), length);
+                } else if (length == 0) {
+                    storage.emplace_back();
+                } else {
+                    auto source = gl_guest_string(address);
+                    if (!source)
+                        break;
+                    storage.push_back(std::move(*source));
+                }
+                strings.push_back(storage.back().c_str());
+                lengths.push_back(length);
+            }
+            if (strings.size() == static_cast<size_t>(count))
+                function(reg(0), count, strings.data(), lengths.data());
             break;
         }
         }
@@ -2811,6 +3172,16 @@ void Arm64JitCallbacks::handle_mach_trap() {
     case MACH_TRAP_SEMAPHORE_WAIT_SIGNAL:
         semaphore_wait_signal_trap();
         break;
+    case -38: // semaphore_timedwait
+    case -39: { // semaphore_timedwait_signal
+        const auto wait_name = jit_ptr->GetRegister(0);
+        const int result = trap_num == -38
+            ? dserver_rpc_semaphore_timedwait(wait_name, jit_ptr->GetRegister(1), jit_ptr->GetRegister(2))
+            : dserver_rpc_semaphore_timedwait_signal(wait_name, jit_ptr->GetRegister(1),
+                jit_ptr->GetRegister(2), jit_ptr->GetRegister(3));
+        jit_ptr->SetRegister(0, result == -EINTR ? 14 : result < 0 ? 5 : result);
+        break;
+    }
     case MACH_TRAP_PID_FOR_TASK:
         pid_for_task_trap();
         break;
@@ -2880,6 +3251,8 @@ int Arm64JitCallbacks::create_guest_thread(const uint64_t* args) {
                 config.tpidrro_el0 = &child.tpidrro_el0;
                 config.tpidr_el0 = &child.tpidr_el0;
                 config.enable_cycle_counting = false;
+                config.cntfrq_el0 = 1000000000;
+                config.wall_clock_cntpct = true;
                 config.code_cache_size = 32ULL * 1024 * 1024;
                 Dynarmic::A64::Jit jit(config);
                 child.jit_ptr = &jit;
@@ -2930,6 +3303,26 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
     };
     auto set_error = [&](int bsd_err) {
         set_result(static_cast<uint64_t>(-1), bsd_err);
+    };
+
+    auto report_cpu_count = [&] {
+        if (a[4]) { set_error(EPERM); return; }
+        auto* length_ptr = guest_buffer(a[3], sizeof(uint64_t));
+        if (!length_ptr) { set_error(EFAULT); return; }
+        uint64_t available;
+        std::memcpy(&available, length_ptr, sizeof(available));
+        constexpr uint64_t required = sizeof(int32_t);
+        std::memcpy(length_ptr, &required, sizeof(required));
+        if (a[2]) {
+            if (available < required) { set_error(ENOMEM); return; }
+            auto* output = guest_buffer(a[2], required);
+            if (!output) { set_error(EFAULT); return; }
+            cpu_set_t mask;
+            const int32_t count = sched_getaffinity(0, sizeof(mask), &mask) == 0
+                ? std::max(1, CPU_COUNT(&mask)) : 1;
+            std::memcpy(output, &count, required);
+        }
+        set_result(0, 0);
     };
 
     switch (syscall_num) {
@@ -3018,6 +3411,48 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         set_result((r < 0) ? (uint64_t)-1 : (uint64_t)r, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
+    case 230: // poll
+    case 417: { // poll_nocancel
+        const auto count = static_cast<unsigned>(a[1]);
+        struct rlimit limit;
+        if (getrlimit(RLIMIT_NOFILE, &limit) != 0) {
+            set_error(errno);
+            break;
+        }
+        if (count > limit.rlim_cur) {
+            set_error(EINVAL);
+            break;
+        }
+        auto* guest_fds = guest_buffer(a[0], count * sizeof(pollfd));
+        if (count && !guest_fds) {
+            set_error(EFAULT);
+            break;
+        }
+        constexpr short darwin_write_band = 0x0100;
+        constexpr short common_events = POLLIN | POLLPRI | POLLOUT | POLLRDNORM |
+            POLLRDBAND | POLLERR | POLLHUP | POLLNVAL;
+        std::vector<pollfd> host_fds(count);
+        for (unsigned i = 0; i < count; ++i) {
+            pollfd entry;
+            std::memcpy(&entry, guest_fds + i * sizeof(entry), sizeof(entry));
+            host_fds[i].fd = entry.fd;
+            host_fds[i].events = (entry.events & common_events) |
+                ((entry.events & darwin_write_band) ? POLLWRBAND : 0);
+        }
+        const int result = poll(host_fds.data(), count, static_cast<int>(a[2]));
+        if (result < 0) {
+            set_error(errno == EAGAIN ? 35 : errno);
+            break;
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            const short events = (host_fds[i].revents & common_events) |
+                ((host_fds[i].revents & POLLWRBAND) ? darwin_write_band : 0);
+            std::memcpy(guest_fds + i * sizeof(pollfd) +
+                offsetof(pollfd, revents), &events, sizeof(events));
+        }
+        set_result(result, 0);
+        break;
+    }
     case DARWIN_SYS_pread_nocancel:
     case SYS_pread: {
         auto* buffer = host_pointer(a[1]);
@@ -3038,7 +3473,26 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
     case SYS_open: {
         const auto path = guest_path(a[0]);
         if (!path) { set_error(14); break; }
-        int fd = open(path->c_str(), (int)a[1], (mode_t)a[2]);
+        int flags = static_cast<int>(a[1]);
+        if (darwin_abi) {
+            // Darwin and Linux share the access mode bits, but differ on
+            // flags such as O_CREAT used to write VLC's plug-in cache.
+            constexpr std::pair<int, int> open_flags[] = {
+                {0x00000004, O_NONBLOCK}, {0x00000008, O_APPEND},
+                {0x00000040, O_ASYNC},    {0x00000080, O_SYNC},
+                {0x00000100, O_NOFOLLOW}, {0x00000200, O_CREAT},
+                {0x00000400, O_TRUNC},    {0x00000800, O_EXCL},
+                {0x00020000, O_NOCTTY},   {0x00100000, O_DIRECTORY},
+                {0x00200000, O_PATH | O_NOFOLLOW},
+                {0x00400000, O_DSYNC},    {0x01000000, O_CLOEXEC},
+            };
+            flags = a[1] & O_ACCMODE;
+            for (const auto& [guest_flag, host_flag] : open_flags) {
+                if (a[1] & guest_flag)
+                    flags |= host_flag;
+            }
+        }
+        int fd = open(path->c_str(), flags, (mode_t)a[2]);
         set_result((fd < 0) ? (uint64_t)-1 : (uint64_t)fd, (fd < 0) ? (uint64_t)errno : 0);
         break;
     }
@@ -3527,10 +3981,18 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         break;
     }
     case SYS_mkdir: {
-        char* path = (char*)host_pointer(a[0]);
-        if (!path) { set_error(14); break; }
-        int r = mkdir(path, (mode_t)a[1]);
-        set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
+        const auto path = guest_path(a[0]);
+        if (!path) { set_error(EFAULT); break; }
+        const int result = mkdir(path->c_str(), static_cast<mode_t>(a[1]));
+        set_result(result, result < 0 ? errno : 0);
+        break;
+    }
+    case 128: { // Darwin rename
+        const auto from = guest_path(a[0]);
+        const auto to = guest_path(a[1]);
+        if (!from || !to) { set_error(EFAULT); break; }
+        const int result = rename(from->c_str(), to->c_str());
+        set_result(result, result < 0 ? errno : 0);
         break;
     }
     case SYS_unlink: {
@@ -3589,14 +4051,18 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         break;
     }
     case SYS_pipe: {
-        uint8_t* host_fds = host_pointer(a[0]);
-        if (!host_fds) { set_error(14); break; }
         int fds[2];
-        int r = pipe(fds);
-        if (r == 0) {
-            memcpy(host_fds, fds, sizeof(fds));
+        auto* host_fds = darwin_abi ? nullptr : guest_buffer(a[0], sizeof(fds));
+        if (!darwin_abi && !host_fds) { set_error(EFAULT); break; }
+        if (pipe(fds) < 0) { set_error(errno); break; }
+        if (darwin_abi) {
+            // Darwin's libc pipe stub copies the two return registers into fildes.
+            set_result(fds[0], 0);
+            jit_ptr->SetRegister(1, fds[1]);
+        } else {
+            std::memcpy(host_fds, fds, sizeof(fds));
+            set_result(0, 0);
         }
-        set_result((r < 0) ? (uint64_t)-1 : 0, (r < 0) ? (uint64_t)errno : 0);
         break;
     }
     case SYS_getegid:
@@ -3674,6 +4140,18 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         set_result(0, result < 0 ? errno : 0);
         break;
     }
+    case 274: { // sysctlbyname
+        const auto length = static_cast<size_t>(a[1]);
+        const auto* name = length <= 32 ? guest_buffer(a[0], length) : nullptr;
+        if (!name || !length) { set_error(length > 32 ? ENOENT : EFAULT); break; }
+        const std::string_view key(reinterpret_cast<const char*>(name), length);
+        if (key != "hw.ncpu" && key != "hw.activecpu" && key != "hw.logicalcpu" && key != "hw.availcpu") {
+            set_error(ENOENT);
+            break;
+        }
+        report_cpu_count();
+        break;
+    }
     case SYS_sysctl: {
         // sysctl(name, namelen, oldp, oldlenp, newp, newlen)
         // name[0..1] often MIB; we just return ENOSYS for most
@@ -3681,7 +4159,10 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         uint32_t* name = (uint32_t*)host_pointer(a[0]);
         uint32_t namelen = (uint32_t)a[1];
         
-        if (namelen == 2 && name && name[0] == 6 && name[1] == 1) {
+        if (namelen == 2 && name && name[0] == 6 && (name[1] == 3 || name[1] == 25)) {
+            // CTL_HW | HW_NCPU or HW_AVAILCPU
+            report_cpu_count();
+        } else if (namelen == 2 && name && name[0] == 6 && name[1] == 1) {
             // CTL_HW | HW_MACHINE
             static const char* machine = "arm64";
             size_t sz = strlen(machine) + 1;
@@ -3812,9 +4293,66 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
             set_result(result, error);
         break;
     }
+    case 332: { // pthread_markcancel
+        const int result = dserver_rpc_pthread_markcancel(static_cast<uint32_t>(a[0]));
+        set_result(result, result < 0 ? -result : 0);
+        break;
+    }
     case 333: { // pthread_canceled
         const int result = dserver_rpc_pthread_canceled(static_cast<int32_t>(a[0]));
         set_result(result, result < 0 ? -result : 0);
+        break;
+    }
+    case 334: // __semwait_signal
+    case 423: { // __semwait_signal_nocancel
+        const auto wait_name = static_cast<uint32_t>(a[0]);
+        const auto signal_name = static_cast<uint32_t>(a[1]);
+        int result;
+        if (a[2]) {
+            auto seconds = static_cast<int64_t>(a[4]);
+            auto nanoseconds = static_cast<int32_t>(a[5]);
+            constexpr int nanoseconds_per_second = 1000000000;
+            if (seconds < 0 || nanoseconds < 0 || nanoseconds >= nanoseconds_per_second) {
+                set_error(EINVAL);
+                break;
+            }
+            if (!a[3]) {
+                timespec now;
+                if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
+                    set_error(errno);
+                    break;
+                }
+                seconds -= now.tv_sec;
+                nanoseconds -= now.tv_nsec;
+                if (nanoseconds < 0) {
+                    nanoseconds += nanoseconds_per_second;
+                    --seconds;
+                }
+                if (seconds < 0) {
+                    seconds = 0;
+                    nanoseconds = 0;
+                }
+            }
+            const auto timeout_seconds = static_cast<uint32_t>(std::min<int64_t>(seconds, UINT32_MAX));
+            result = signal_name
+                ? dserver_rpc_semaphore_timedwait_signal(wait_name, signal_name, timeout_seconds, nanoseconds)
+                : dserver_rpc_semaphore_timedwait(wait_name, timeout_seconds, nanoseconds);
+        } else {
+            result = signal_name
+                ? dserver_rpc_semaphore_wait_signal(wait_name, signal_name)
+                : dserver_rpc_semaphore_wait(wait_name);
+        }
+        constexpr int kern_aborted = 14;
+        constexpr int kern_operation_timed_out = 49;
+        constexpr int darwin_etimedout = 60;
+        if (result == 0)
+            set_result(0, 0);
+        else if (result == kern_aborted || result == -EINTR)
+            set_error(EINTR);
+        else if (result == kern_operation_timed_out)
+            set_error(darwin_etimedout);
+        else
+            set_error(EINVAL);
         break;
     }
     case SYS_writev:
@@ -3836,7 +4374,13 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
             set_error(EFAULT);
             break;
         }
-        struct iovec vectors[max_vectors];
+        // Most VLC filesystem reads have one iovec. Keep short lists on the
+        // stack without reserving space for IOV_MAX on every call.
+        std::array<struct iovec, 8> small_vectors;
+        std::vector<struct iovec> large_vectors;
+        if (count > small_vectors.size())
+            large_vectors.resize(count);
+        auto* vectors = large_vectors.empty() ? small_vectors.data() : large_vectors.data();
         unsigned index = 0;
         for (; index < count; ++index) {
             GuestIovec entry;
@@ -3862,12 +4406,20 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
     }
     case SYS_maxpermit:
     default: {
-        fprintf(stderr, "arm64 JIT: unhandled Unix syscall %lld (x16=0x%llx)\n",
-                (long long)syscall_num, (long long)syscall_num);
-        fprintf(stderr, "  args: x0=0x%llx x1=0x%llx x2=0x%llx x3=0x%llx x4=0x%llx x5=0x%llx x6=0x%llx\n",
-                (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
-                (unsigned long long)a[3], (unsigned long long)a[4], (unsigned long long)a[5],
-                (unsigned long long)a[6]);
+        const auto number = static_cast<unsigned>(syscall_num);
+        const auto index = number / 64;
+        const uint64_t bit = uint64_t{1} << (number % 64);
+        auto& reported = address_space_.reported_syscalls;
+        const bool first = index >= reported.size() ||
+            !(__atomic_fetch_or(&reported[index], bit, __ATOMIC_RELAXED) & bit);
+        if (first) {
+            fprintf(stderr, "arm64 JIT: unhandled Unix syscall %d (x16=0x%llx)\n"
+                    "  args: x0=0x%llx x1=0x%llx x2=0x%llx x3=0x%llx x4=0x%llx x5=0x%llx x6=0x%llx\n",
+                    syscall_num, static_cast<unsigned long long>(jit_ptr->GetRegister(16)),
+                    (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
+                    (unsigned long long)a[3], (unsigned long long)a[4], (unsigned long long)a[5],
+                    (unsigned long long)a[6]);
+        }
         set_error(78); // ENOSYS
         break;
     }
@@ -4022,10 +4574,7 @@ void Arm64JitCallbacks::vm_map_trap() {
 }
 
 void Arm64JitCallbacks::mach_absolute_time_trap() {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t nsec = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-    jit_ptr->SetRegister(0, nsec); // Return time in ns
+    jit_ptr->SetRegister(0, GetCNTPCT());
     jit_ptr->SetRegister(1, 0);
 }
 
@@ -4090,23 +4639,23 @@ void Arm64JitCallbacks::task_name_for_pid_trap() {
 }
 
 void Arm64JitCallbacks::semaphore_signal_trap() {
-    jit_ptr->SetRegister(0, 0);
-    jit_ptr->SetRegister(1, 0);
+    const int result = dserver_rpc_semaphore_signal(jit_ptr->GetRegister(0));
+    jit_ptr->SetRegister(0, result < 0 ? 5 : result);
 }
 
 void Arm64JitCallbacks::semaphore_wait_trap() {
-    jit_ptr->SetRegister(0, 0);
-    jit_ptr->SetRegister(1, 0);
+    const int result = dserver_rpc_semaphore_wait(jit_ptr->GetRegister(0));
+    jit_ptr->SetRegister(0, result == -EINTR ? 14 : result < 0 ? 5 : result);
 }
 
 void Arm64JitCallbacks::semaphore_signal_all_trap() {
-    jit_ptr->SetRegister(0, 0);
-    jit_ptr->SetRegister(1, 0);
+    const int result = dserver_rpc_semaphore_signal_all(jit_ptr->GetRegister(0));
+    jit_ptr->SetRegister(0, result < 0 ? 5 : result);
 }
 
 void Arm64JitCallbacks::semaphore_wait_signal_trap() {
-    jit_ptr->SetRegister(0, 0);
-    jit_ptr->SetRegister(1, 0);
+    const int result = dserver_rpc_semaphore_wait_signal(jit_ptr->GetRegister(0), jit_ptr->GetRegister(1));
+    jit_ptr->SetRegister(0, result == -EINTR ? 14 : result < 0 ? 5 : result);
 }
 
 void Arm64JitCallbacks::bootstrap_register_trap() {
@@ -4169,6 +4718,8 @@ struct arm64_jit_context* arm64_jit_create(const struct arm64_load_info* info) {
     config.tpidrro_el0 = &ctx->callbacks.tpidrro_el0;
     config.tpidr_el0 = &ctx->callbacks.tpidr_el0;
     config.enable_cycle_counting = false;
+    config.cntfrq_el0 = 1000000000;
+    config.wall_clock_cntpct = true;
 
     ctx->callbacks.set_entry(info->entry_point, info->stack_top);
     ctx->callbacks.context = ctx.get();

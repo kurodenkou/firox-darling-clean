@@ -92,19 +92,24 @@ static int attributes_count(const CGLPixelFormatAttribute *attrs) {
 }
 
 CGLError CGLRegisterNativeDisplay(void *native_display) {
-
-    display = eglGetDisplay(native_display);
-
+    // NSDisplay opens an X11 connection per thread. The CGL contexts and
+    // drawables created here must all stay on the same EGL display.
+    pthread_mutex_lock(&g_displaysMutex);
+    CGLError result = kCGLNoError;
     if (display == EGL_NO_DISPLAY) {
-        return kCGLBadConnection;
+        const EGLDisplay candidate = eglGetDisplay(native_display);
+        if (candidate == EGL_NO_DISPLAY || !eglInitialize(candidate, NULL, NULL)) {
+            result = kCGLBadConnection;
+        } else if (!eglChooseConfig(candidate, attribute_list, &config, 1, &num_config) || !num_config) {
+            result = kCGLBadPixelFormat;
+        } else {
+            display = candidate;
+        }
     }
-
-    eglInitialize(display, NULL, NULL);
-    eglChooseConfig(display, attribute_list, &config, 1, &num_config);
-
-    eglBindAPI(EGL_OPENGL_API);
-
-    return kCGLNoError;
+    pthread_mutex_unlock(&g_displaysMutex);
+    if (result == kCGLNoError && !eglBindAPI(EGL_OPENGL_API))
+        return kCGLBadState;
+    return result;
 }
 
 static struct _CGLDisplay* getCGLDisplay(CGSConnectionID cid)
@@ -199,17 +204,17 @@ CGLContextObj CGLGetCurrentContext(void) {
 }
 
 CGLError CGLSetCurrentContext(CGLContextObj context) {
-    pthread_key_t key = get_current_context_key();
-    pthread_setspecific(key, context);
-
+    EGLBoolean bound;
     if (context != NULL) {
         EGLSurface surface = context->egl_surface;
-        eglMakeCurrent(display, surface, surface, context->egl_context);
+        bound = eglMakeCurrent(display, surface, surface, context->egl_context);
     } else {
-        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        bound = eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
-
-    return kCGLNoError; // FIXME
+    if (!bound)
+        return kCGLBadState;
+    pthread_setspecific(get_current_context_key(), context);
+    return kCGLNoError;
 }
 
 CGLError CGLChoosePixelFormat(
@@ -292,6 +297,12 @@ GLuint CGLGetPixelFormatRetainCount(CGLPixelFormatObj pixelFormat) {
 
 CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CGLContextObj *resultp) {
 
+    // EGL's client API binding is per-thread. VLC creates its playback
+    // context on a different thread from the display registration.
+    if (!eglBindAPI(EGL_OPENGL_API)) {
+        return kCGLBadContext;
+    }
+
     EGLContext egl_share = EGL_NO_CONTEXT;
     if (share != NULL) {
         egl_share = share->egl_context;
@@ -303,9 +314,27 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CG
     }
 
     CGLContextObj context = malloc(sizeof(struct _CGLContextObj));
+    if (!context) {
+        eglDestroyContext(display, egl_context);
+        return kCGLBadAlloc;
+    }
+
+    // AppKit can redraw a view on the thread that already owns its context.
+    pthread_mutexattr_t attributes;
+    int error = pthread_mutexattr_init(&attributes);
+    if (!error) {
+        error = pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+        if (!error)
+            error = pthread_mutex_init(&context->lock, &attributes);
+        pthread_mutexattr_destroy(&attributes);
+    }
+    if (error) {
+        free(context);
+        eglDestroyContext(display, egl_context);
+        return kCGLBadAlloc;
+    }
 
     context->retain_count = 1;
-    pthread_mutex_init(&(context->lock), NULL);
     context->egl_context = egl_context;
     context->egl_surface = NULL;
     context->swap_interval = 1;
@@ -361,18 +390,23 @@ CGLError CGLDestroyContext(CGLContextObj context) {
 }
 
 CGLError CGLLockContext(CGLContextObj context) {
-    pthread_mutex_lock(&(context->lock));
-    return kCGLNoError;
+    if (!context)
+        return kCGLBadContext;
+    return pthread_mutex_lock(&context->lock) == 0 ? kCGLNoError : kCGLBadState;
 }
 
 CGLError CGLUnlockContext(CGLContextObj context) {
-    pthread_mutex_unlock(&(context->lock));
-    return kCGLNoError;
+    if (!context)
+        return kCGLBadContext;
+    return pthread_mutex_unlock(&context->lock) == 0 ? kCGLNoError : kCGLBadState;
 }
 
 CGLError CGLFlushDrawable(CGLContextObj context) {
-    eglSwapBuffers(display,context->egl_surface);
-    return kCGLNoError;
+    if (!context)
+        return kCGLBadContext;
+    if (context->egl_surface == EGL_NO_SURFACE)
+        return kCGLBadDrawable;
+    return eglSwapBuffers(display, context->egl_surface) ? kCGLNoError : kCGLBadState;
 }
 
 CGLError CGLSetParameter(CGLContextObj context, CGLContextParameter parameter, const GLint *value) {
