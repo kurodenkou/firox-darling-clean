@@ -58,6 +58,7 @@ cmake -S "$BUILD_DIR/../dynarmic-src" -B "$BUILD_DIR" \
     -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DDYNARMIC_TESTS=OFF \
+    -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
     -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON
 
 echo "==> Building Dynarmic..."
@@ -73,4 +74,4 @@ echo "    Libraries: $INSTALL_PREFIX/lib64/libdynarmic.a (and deps)"
 echo "    Headers:   $INSTALL_PREFIX/include/dynarmic/"
 echo ""
 echo "    Now configure Darling with:"
-echo "      cmake .. -DMLDR_ARM64=ON"
+echo "      cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON"

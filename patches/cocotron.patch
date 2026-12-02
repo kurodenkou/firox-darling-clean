@@ -3046,10 +3046,10 @@ index c4839cae6a7ad2f1613a9769367cb1eec3150513..2f451b8deed01ab55ff2235ee23448f6
 +- (void)_detachClient;
 +@end
 diff --git a/Cocoa/CMakeLists.txt b/Cocoa/CMakeLists.txt
-index becb065e3569480b3d53f98e676c1ea5e985e30a..54bc331c18075b2b88262152084219e10d3be109 100644
+index becb065e3569480b3d53f98e676c1ea5e985e30a..9099f72031f4aa96d66c409831ba1b8268767754 100644
 --- a/Cocoa/CMakeLists.txt
 +++ b/Cocoa/CMakeLists.txt
-@@ -31,3 +31,14 @@ add_framework(Cocoa
+@@ -31,3 +31,16 @@ add_framework(Cocoa
  		AppKit
  		CoreData
  )
@@ -3060,7 +3060,9 @@ index becb065e3569480b3d53f98e676c1ea5e985e30a..54bc331c18075b2b88262152084219e1
 +	target_link_options(Cocoa_arm64_firstpass PRIVATE
 +		-Wl,-no_implicit_dylibs
 +		"-Wl,-dylib_file,/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation:$<TARGET_FILE:CoreFoundation_arm64_firstpass>"
-+		"-Wl,-dylib_file,/usr/lib/libobjc.A.dylib:$<TARGET_FILE:objc_arm64_firstpass>")
++		"-Wl,-dylib_file,/usr/lib/libobjc.A.dylib:$<TARGET_FILE:objc_arm64_firstpass>"
++		# Foundation re-exports CFNetwork too
++		"-Wl,-dylib_file,/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork:$<TARGET_FILE:CFNetwork_arm64_firstpass>")
 +	target_link_libraries(Cocoa_arm64_firstpass PRIVATE
 +		Foundation_arm64_firstpass AppKit_arm64_firstpass)
 +endif ()

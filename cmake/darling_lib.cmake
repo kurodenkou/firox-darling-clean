@@ -68,6 +68,16 @@ ENDFUNCTION(add_darling_library)
 function(add_darling_arm64_library name)
 	set(DARLING_LIB_ARM64_ONLY TRUE)
 	add_darling_library(${name} ${ARGN})
+	if (DYLIB_INSTALL_NAME)
+		darling_arm64_install_slice(${name} "${DYLIB_INSTALL_NAME}")
+	endif ()
+endfunction()
+
+# make install adds target's file, an ARM64 build, to the installed file
+# at install_name (inside Darling's root) as its arm64 slice. See
+# src/arm64-slices.
+function(darling_arm64_install_slice target install_name)
+	set_property(GLOBAL APPEND PROPERTY DARLING_ARM64_SLICES "${install_name}|${target}")
 endfunction()
 
 FUNCTION(make_fat)

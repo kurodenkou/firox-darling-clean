@@ -1,0 +1,88 @@
+Firox changes to src/external/metal/deps/indium
+Upstream: https://github.com/darlinghq/indium.git @ 8423a7d2f053167030d2bc4a227f96243c740667
+Apply inside src/external/metal/deps/indium (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8d958634340f1bcfe99f9fa23eb6b40611950528..c0291bd3072862e5dfadbcd2c512924e3c11f597 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -123,6 +123,17 @@ target_include_directories(iridium PRIVATE
+ separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND ${LLVM_DEFINITIONS})
+ target_compile_definitions(iridium PRIVATE ${LLVM_DEFINITIONS_LIST})
+ 
++# LLVM 23 replaced the LLVMBr opcode with LLVMUncondBr and LLVMCondBr.
++foreach(dir ${LLVM_INCLUDE_DIRS})
++	if (EXISTS "${dir}/llvm-c/Core.h")
++		file(READ "${dir}/llvm-c/Core.h" IRIDIUM_LLVM_CORE_H)
++		if (IRIDIUM_LLVM_CORE_H MATCHES "LLVMCondBr")
++			target_compile_definitions(iridium PRIVATE IRIDIUM_LLVM_SPLIT_BR)
++		endif()
++		break()
++	endif()
++endforeach()
++
+ if (DARLING)
+ 	target_link_libraries(indium PRIVATE
+ 		iridium
+diff --git a/src/iridium/air.cpp b/src/iridium/air.cpp
+index 21c501fe9c7177c204bcd44843dc8e306221cb06..db1854b306e75e1dad0bb2ce9eecf6457f35ee6d 100644
+--- a/src/iridium/air.cpp
++++ b/src/iridium/air.cpp
+@@ -5,6 +5,17 @@
+ 
+ #include <llvm-c/BitReader.h>
+ 
++// LLVM 23 split the LLVMBr opcode into LLVMUncondBr and LLVMCondBr
++// (CMake defines IRIDIUM_LLVM_SPLIT_BR when the headers have them).
++// LLVMIsConditional() still tells the two apart either way.
++static inline bool isBranchOpcode(LLVMOpcode opcode) {
++#ifdef IRIDIUM_LLVM_SPLIT_BR
++	return opcode == LLVMUncondBr || opcode == LLVMCondBr;
++#else
++	return opcode == LLVMBr;
++#endif
++}
++
+ namespace DynamicLLVM = Iridium::DynamicLLVM;
+ 
+ // special thanks to https://github.com/YuAo/MetalLibraryArchive for information on the library format
+@@ -974,7 +985,7 @@ void Iridium::AIR::Function::analyze(SPIRV::Builder& builder, OutputInfo& output
+ 
+ 		CFGInfo cfgInfo {};
+ 
+-		if (lastInstOpcode == LLVMBr && DynamicLLVM::LLVMIsConditional(lastInst)) {
++		if (isBranchOpcode(lastInstOpcode) && DynamicLLVM::LLVMIsConditional(lastInst)) {
+ 			// check if this is a basic conditional/selection (i.e. an `if`)
+ 			auto firstBlock = DynamicLLVM::LLVMGetSuccessor(lastInst, 0);
+ 			auto secondBlock = DynamicLLVM::LLVMGetSuccessor(lastInst, 1);
+@@ -987,7 +998,7 @@ void Iridium::AIR::Function::analyze(SPIRV::Builder& builder, OutputInfo& output
+ 			SPIRV::ResultID mergeBlock = SPIRV::ResultIDInvalid;
+ 
+ 			// check if the first block is the special block
+-			if (lastInstOpcodeFirstBlock == LLVMBr && !DynamicLLVM::LLVMIsConditional(lastInstFirstBlock)) {
++			if (isBranchOpcode(lastInstOpcodeFirstBlock) && !DynamicLLVM::LLVMIsConditional(lastInstFirstBlock)) {
+ 				// make sure the target block is the same
+ 				auto block = DynamicLLVM::LLVMGetSuccessor(lastInstFirstBlock, 0);
+ 
+@@ -995,7 +1006,7 @@ void Iridium::AIR::Function::analyze(SPIRV::Builder& builder, OutputInfo& output
+ 					// perfect, the second block is the merge block then
+ 					mergeBlock = builder.lookupResultID(reinterpret_cast<uintptr_t>(secondBlock));
+ 				}
+-			} else if (lastInstOpcodeSecondBlock == LLVMBr && !DynamicLLVM::LLVMIsConditional(lastInstSecondBlock)) {
++			} else if (isBranchOpcode(lastInstOpcodeSecondBlock) && !DynamicLLVM::LLVMIsConditional(lastInstSecondBlock)) {
+ 				// make sure the target block is the same
+ 				auto block = DynamicLLVM::LLVMGetSuccessor(lastInstSecondBlock, 0);
+ 
+@@ -1386,7 +1397,12 @@ void Iridium::AIR::Function::analyze(SPIRV::Builder& builder, OutputInfo& output
+ 					builder.setResultType(resID, type);
+ 				} break;
+ 
++#ifdef IRIDIUM_LLVM_SPLIT_BR
++				case LLVMUncondBr:
++				case LLVMCondBr: {
++#else
+ 				case LLVMBr: {
++#endif
+ 					if (DynamicLLVM::LLVMIsConditional(inst)) {
+ 						auto condition = DynamicLLVM::LLVMGetCondition(inst);
+ 						auto trueLabel = DynamicLLVM::LLVMBasicBlockAsValue(DynamicLLVM::LLVMGetSuccessor(inst, 0));
