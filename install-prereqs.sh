@@ -31,8 +31,10 @@ DARLING_PKGS=(
 # This fork's extras: mldr's ARM64 JIT with X11 output, Dynarmic
 # (built with GCC by build-dynarmic.sh, linked against libc++), and the
 # 32-bit LLVM headers (llvm-config-i386.h) for Metal's 32-bit iridium.
+# fuse and xdg-user-dirs are for running Darling: fusermount opens .dmg
+# files, and Darling asks xdg-user-dir where your folders are.
 FORK_PKGS=(
-    lld libX11-devel llvm-devel.i686
+    lld libX11-devel llvm-devel.i686 fuse xdg-user-dirs
     gcc gcc-c++ boost-devel fmt-devel xbyak-devel zydis-devel libcxx-devel
 )
 
