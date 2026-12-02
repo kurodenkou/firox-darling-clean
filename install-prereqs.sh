@@ -32,12 +32,13 @@ DARLING_PKGS=(
 # (built with GCC by build-dynarmic.sh, linked against libc++), and the
 # 32-bit LLVM headers (llvm-config-i386.h) for Metal's 32-bit iridium.
 # fuse and xdg-user-dirs are for running Darling: fusermount opens .dmg
-# files, and Darling asks xdg-user-dir where your folders are.
+# files, and Darling asks xdg-user-dir where your folders are. procps-ng
+# is ps and friends, for seeing what is running in the container.
 # LLVM is named for both architectures: each ships its own
 # llvm-config-<arch>.h, and with only "llvm-devel" next to
 # "llvm-devel.i686", dnf can install the i686 one alone.
 FORK_PKGS=(
-    lld libX11-devel fuse xdg-user-dirs
+    lld libX11-devel fuse xdg-user-dirs procps-ng
     llvm.x86_64 llvm-devel.x86_64 llvm-devel.i686
     gcc gcc-c++ boost-devel fmt-devel xbyak-devel zydis-devel libcxx-devel
 )
