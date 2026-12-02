@@ -16,6 +16,7 @@ DYNARMIC_REPO="${DYNARMIC_REPO:-https://github.com/lioncash/dynarmic.git}"
 DYNARMIC_REF="${DYNARMIC_REF:-${DYNARMIC_TAG:-a41c380246d3d9f9874f0f792d234dc0cc17c180}}"
 INSTALL_PREFIX="${INSTALL_PREFIX:-/usr/local}"
 BUILD_DIR="${BUILD_DIR:-/tmp/dynarmic-build}"
+DYNARMIC_BUILD_TYPE="${DYNARMIC_BUILD_TYPE:-Release}"
 
 # --- dependencies ---------------------------------------------------------
 echo "==> Checking / installing system dependencies..."
@@ -56,6 +57,7 @@ cmake -S "$BUILD_DIR/../dynarmic-src" -B "$BUILD_DIR" \
     -DCMAKE_CXX_COMPILER=g++ \
     -DCMAKE_C_COMPILER=gcc \
     -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
+    -DCMAKE_BUILD_TYPE="$DYNARMIC_BUILD_TYPE" \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DDYNARMIC_TESTS=OFF \
     -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
@@ -74,4 +76,4 @@ echo "    Libraries: $INSTALL_PREFIX/lib64/libdynarmic.a (and deps)"
 echo "    Headers:   $INSTALL_PREFIX/include/dynarmic/"
 echo ""
 echo "    Now configure Darling with:"
-echo "      cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON"
+echo "      cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON -DMLDR_DYNARMIC_ROOT=\"$INSTALL_PREFIX\""

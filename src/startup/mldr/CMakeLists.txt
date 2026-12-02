@@ -5,7 +5,8 @@ cmake_minimum_required(VERSION 3.13)
 option(MLDR_ARM64 "Build the arm64 emulation path for mldr using Dynarmic" ON)
 
 if(MLDR_ARM64)
-    message(STATUS "MLDR_ARM64: using pre-installed Dynarmic at /usr/local")
+    set(MLDR_DYNARMIC_ROOT "/usr/local" CACHE PATH "Prefix containing the Dynarmic headers and static libraries")
+    message(STATUS "MLDR_ARM64: using pre-installed Dynarmic at ${MLDR_DYNARMIC_ROOT}")
     find_package(Boost 1.57 REQUIRED)
 endif()
 
@@ -58,12 +59,12 @@ target_compile_definitions(mldr PRIVATE ${mldr_definitions})
 target_link_libraries(mldr PRIVATE -lrt -ldl mldr_dserver_rpc -lm)
 
 if(MLDR_ARM64)
-    target_include_directories(mldr PRIVATE /usr/local/include ${Boost_INCLUDE_DIRS})
+    target_include_directories(mldr PRIVATE ${MLDR_DYNARMIC_ROOT}/include ${Boost_INCLUDE_DIRS})
     target_link_libraries(mldr PRIVATE
-        /usr/local/lib64/libdynarmic.a
-        /usr/local/lib64/libZydis.a
-        /usr/local/lib64/libfmt.a
-        /usr/local/lib64/libmcl.a
+        ${MLDR_DYNARMIC_ROOT}/lib64/libdynarmic.a
+        ${MLDR_DYNARMIC_ROOT}/lib64/libZydis.a
+        ${MLDR_DYNARMIC_ROOT}/lib64/libfmt.a
+        ${MLDR_DYNARMIC_ROOT}/lib64/libmcl.a
         c++ pthread)
     target_compile_definitions(mldr PRIVATE MLDR_ARM64)
     target_compile_definitions(mldr_dserver_rpc PRIVATE MLDR_ARM64)

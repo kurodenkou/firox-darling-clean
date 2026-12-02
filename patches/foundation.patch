@@ -427,10 +427,52 @@ index 1bd5386ff56d7e6a0432a666157633722201c63c..81f62d6f351f78560ab68aa4164d8dc2
  		_launchInfo[key] = info;
  	}
 diff --git a/src/NSThread.m b/src/NSThread.m
-index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..599131c145338d7b1de76d0d4d283b98d1a5db1a 100644
+index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999d5e8a677 100644
 --- a/src/NSThread.m
 +++ b/src/NSThread.m
-@@ -394,7 +394,7 @@ static void *__NSThread__main__(NSThread *thread)
+@@ -14,8 +14,9 @@
+ #import <Foundation/NSRunLoop.h>
+ #import <Foundation/NSString.h>
+ #import <CoreFoundation/CFRunLoop.h>
+ #import <CoreFoundation/CFNumber.h>
++#import <dispatch/dispatch.h>
+ #import <pthread.h>
+ #import <unistd.h>
+ #import <objc/message.h>
+ #import <execinfo.h>
+@@ -48,11 +49,9 @@ CF_PRIVATE
+     id target;
+     SEL selector;
+     id argument;
+     NSMutableArray *modes;
+-    NSCondition *waiter;
+-    BOOL *signalled;
+-    CFRunLoopSourceRef source;
++    dispatch_semaphore_t waiter;
+ }
+ @end
+
+ @implementation _NSThreadPerformInfo
+@@ -64,15 +63,10 @@ CF_PRIVATE
+     [argument release];
+     argument = nil;
+     [modes release];
+     modes = nil;
+-    [waiter release];
+-    waiter = nil;
+-    if (source != NULL)
+-    {
+-        CFRelease(source);
+-        source = NULL;
+-    }
++    if (waiter)
++        dispatch_release(waiter);
+     [super dealloc];
+ }
+
+ @end
+@@ -393,32 +387,25 @@ static void *__NSThread__main__(NSThread *thread)
+ - (void)main
  {
      if (_target && _selector)
      {
@@ -438,8 +480,67 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..599131c145338d7b1de76d0d4d283b98
 +        ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, _argument);
      }
  }
- 
-@@ -471,7 +471,7 @@ static void NSThreadPerform(id self, SEL aSelector, NSThread *thr, id arg, BOOL
+
+ static void __NSThreadInfoPerformer(void *info)
+ {
+     _NSThreadPerformInfo *performInfo = (_NSThreadPerformInfo *)info;
+     @autoreleasepool {
+         NSThread *t = [NSThread currentThread];
+-        [performInfo->target performSelector:performInfo->selector withObject:performInfo->argument];
+-        if (performInfo->waiter) // this check is to ensure that the signaled variable will not be stale (without interfering with a potentially dead object for the waiter)
+-        {
+-            [performInfo->waiter lock];
+-            *performInfo->signalled = YES;
+-            [performInfo->waiter signal];
+-            [performInfo->waiter unlock];
+-        }
+-        for (NSString *mode in performInfo->modes)
+-        {
+-            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), performInfo->source, (CFStringRef)mode);
+-        }
+-        performInfo->source = NULL;
+-        @synchronized(t) {
+-            [t->_performers removeObject:performInfo];
++        @try {
++            [performInfo->target performSelector:performInfo->selector withObject:performInfo->argument];
++        } @finally {
++            if (performInfo->waiter)
++                dispatch_semaphore_signal(performInfo->waiter);
++            @synchronized(t) {
++                [t->_performers removeObject:performInfo];
++            }
+         }
+     }
+ }
+
+@@ -426,21 +413,12 @@ static void __NSThreadInfoPerformer(void *info)
+ {
+     @synchronized(self) {
+         [_performers addObject:info];
+     }
+-    CFRunLoopRef rl = _CFRunLoopGet0(_thread);
+-    for (NSString *mode in info->modes)
+-    {
+-        CFRunLoopSourceContext ctx = {
+-            .version = 0,
+-            .info = info,
+-            .perform = &__NSThreadInfoPerformer,
+-        };
+-        info->source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+-        CFRunLoopAddSource(rl, info->source, (CFStringRef)mode);
+-        CFRelease(info->source);
+-        CFRunLoopSourceSignal(info->source);
+-    }
++    CFRunLoopRef rl = [self isMainThread] ? CFRunLoopGetMain() : _CFRunLoopGet0(_thread);
++    CFRunLoopPerformBlock(rl, (CFArrayRef)info->modes, ^{
++        __NSThreadInfoPerformer(info);
++    });
+     CFRunLoopWakeUp(rl);
+ }
+
+ @end
+@@ -470,36 +448,21 @@ static void __NSThreadInfoPerformer(void *info)
+ static void NSThreadPerform(id self, SEL aSelector, NSThread *thr, id arg, BOOL waitUntilDone, NSArray *modes)
  {
      if ([NSThread currentThread] == thr && waitUntilDone)
      {
@@ -447,4 +548,35 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..599131c145338d7b1de76d0d4d283b98
 +        ((void (*)(id, SEL, id))objc_msgSend)(self, aSelector, arg);
          return;
      }
-     BOOL signalled = NO;
+-    BOOL signalled = NO;
+     _NSThreadPerformInfo *info = [[_NSThreadPerformInfo alloc] init];
+     info->target = [self retain];
+     info->selector = aSelector;
+     info->argument = [arg retain];
+     info->modes = [modes copy];
+-    info->signalled = &signalled;
+     if (waitUntilDone)
+-    {
+-        info->waiter = [[NSCondition alloc] init];
+-    }
+-    else
+-    {
+-        info->waiter = NULL;
+-    }
++        info->waiter = dispatch_semaphore_create(0);
+     [thr _nq:info];
+-    if (waitUntilDone)
+-    {
+-        [info->waiter lock];
+-        if (!signalled)
+-        {
+-            [info->waiter wait];
+-        }
+-        [info->waiter unlock];
+-    }
++    if (info->waiter)
++        dispatch_semaphore_wait(info->waiter, DISPATCH_TIME_FOREVER);
+     [info release];
+ }
+
+ - (void)performSelector:(SEL)aSelector onThread:(NSThread *)thr withObject:(id)arg waitUntilDone:(BOOL)waitUntilDone modes:(NSArray *)modes
