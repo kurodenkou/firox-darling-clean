@@ -401,11 +401,17 @@ void spawnShell(int fd)
 	}
 
 	// Reap the child
-	int wstatus;
+	int wstatus, exit_code = 1;
 	if (waitpid(shell_pid, &wstatus, 0) != shell_pid)
 		perror("waitpid");
-	wstatus = WEXITSTATUS(wstatus);
-	
+	else if (WIFSIGNALED(wstatus))
+		// like a shell: 128 + the signal (137 for SIGKILL, 139 for a
+		// segfault), rather than WEXITSTATUS's 0, which looked like success
+		exit_code = 128 + WTERMSIG(wstatus);
+	else
+		exit_code = WEXITSTATUS(wstatus);
+	wstatus = exit_code;
+
 	// Report exit code back to the client
 	write(fd, &wstatus, sizeof(int));
 
