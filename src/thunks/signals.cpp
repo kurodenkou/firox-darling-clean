@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <mutex>
 #include <cerrno>
 #include <cstring>
 
@@ -66,6 +67,8 @@ struct GuestAction {
 };
 
 GuestAction g_actions[32];  // by Darwin signal number
+int g_watch[32];            // dispatch signal sources per Darwin signal (under g_watch_mu)
+std::mutex g_watch_mu;
 std::atomic<uint64_t> g_pending{0};  // bit n = Linux signal n
 siginfo_t g_info[65];                // last siginfo per Linux signal
 
@@ -125,7 +128,11 @@ int install(int dsig, const DarwinSigaction& act) {
     struct sigaction sa {};
     sa.sa_mask = dw::sigset_to_linux(act.mask);
     sa.sa_flags = flags_to_linux(act.flags);
-    if (act.handler <= 1) {
+    if (act.handler <= 1 && g_watch[dsig] > 0) {
+        // A dispatch source watches this signal: keep catching it.
+        sa.sa_sigaction = host_handler;
+        sa.sa_flags |= SA_SIGINFO | SA_RESTART;
+    } else if (act.handler <= 1) {
         sa.sa_handler = act.handler ? SIG_IGN : SIG_DFL;
     } else if (synchronous(lsig)) {
         // These come from boxARM's own faults, not the guest's; leave them.
@@ -266,6 +273,16 @@ void add(ThunkManager& m, const char* name, ThunkHandler h) {
 
 thread_local int t_delivering = 0;
 
+bool default_kills_or_stops(int lsig) {
+    switch (lsig) {
+    case SIGCHLD:
+    case SIGWINCH:
+    case SIGURG:
+    case SIGCONT: return false;
+    default: return true;
+    }
+}
+
 }  // namespace
 
 void deliver_signals(Cpu& cpu) {
@@ -276,6 +293,20 @@ void deliver_signals(Cpu& cpu) {
         const int dsig = dw::signal_from_linux(lsig);
         if (dsig < 1 || dsig > 31) continue;
         const GuestAction a = g_actions[dsig];
+        if (g_watch[dsig] > 0) {
+            signal_sources_fire(dsig);
+            if (a.handler == 0 && default_kills_or_stops(lsig)) {
+                // Sources don't change the disposition: SIG_DFL still applies.
+                ::signal(lsig, SIG_DFL);
+                sigset_t one;
+                sigemptyset(&one);
+                sigaddset(&one, lsig);
+                ::pthread_sigmask(SIG_UNBLOCK, &one, nullptr);
+                ::raise(lsig);
+                std::lock_guard lk(g_watch_mu);
+                install(dsig, {a.handler, a.mask, a.flags});  // resumed after a stop
+            }
+        }
         if (!a.set || a.handler <= 1) continue;  // changed since it was raised
 
         sigset_t block = dw::sigset_to_linux(a.mask), old;
@@ -302,6 +333,23 @@ void deliver_signals(Cpu& cpu) {
         ::pthread_sigmask(SIG_SETMASK, &old, nullptr);
         if (finish_unwind(cpu)) return;  // the handler longjmp'd further out
     }
+}
+
+void signal_source_watch(int dsig, bool on) {
+    if (dsig < 1 || dsig > 31) return;
+    std::lock_guard lk(g_watch_mu);
+    const int before = g_watch[dsig];
+    g_watch[dsig] += on ? 1 : -1;
+    if (g_watch[dsig] < 0) g_watch[dsig] = 0;
+    if ((before == 0) != (g_watch[dsig] == 0)) {
+        const DarwinSigaction cur = current(dsig, dw::signal_to_linux(dsig));
+        install(dsig, cur);  // re-evaluates whether a host handler is needed
+    }
+}
+
+void poll_guest_signals() {
+    if (!g_pending.load()) return;
+    if (Cpu* c = current_thread().cpu) deliver_signals(*c);
 }
 
 void register_signals(ThunkManager& m) {

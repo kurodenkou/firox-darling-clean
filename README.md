@@ -22,7 +22,7 @@ tools/fetch-bottles.py ~/arm64-brew bash pigz   # arm64_sequoia bottles + deps, 
 build/boxarm ~/arm64-brew/bin/bash
 ```
 
-771 libSystem/libiconv/libz/CoreFoundation exports are implemented: most go
+871 libSystem/libiconv/libz/CoreFoundation exports are implemented: most go
 through the generic signature-driven marshaller, the rest are hand-written
 where Darwin's structs, flags or constants differ from glibc's.
 
@@ -73,6 +73,17 @@ What works:
     decode, are emulated with host atomics. Exclusive pairs (LDXR/STXR) use
     one exclusive monitor shared by every thread.
   - Homebrew's `pigz` compresses and decompresses on 1–32 threads.
+- **Grand Central Dispatch and blocks:**
+  - The blocks runtime: `_Block_copy`/`_Block_release`, `__block` variables,
+    captured blocks.
+  - libdispatch, natively: the main queue (served by `dispatch_main`), global
+    queues, serial and concurrent queues with barriers, target queues,
+    inactive/suspended queues and queue-specific data.
+  - `dispatch_sync`/`async`/`after`/`apply`/`once` and their `_f` forms; groups
+    (wait, notify); semaphores; `dispatch_time`/`dispatch_walltime`.
+  - Sources: timer, data add/or/replace, read/write, process exit and signal.
+  - Work runs on a pool of guest worker threads, which grows past the CPU
+    count when its workers block.
 - **zlib:** `/usr/lib/libz.1.dylib` binds to the host's zlib (custom
   allocators and `inflateBack` callbacks are routed back into guest code).
 - **exec:** arm64 Mach-O programs (and `#!` scripts with an arm64 interpreter)
@@ -88,14 +99,15 @@ What works:
     getopt globals.
   - `_FORTIFY_SOURCE` entry points, stack protector, setjmp/longjmp, terminal ioctls.
 - **Callbacks into guest code** (qsort, tsearch, atexit, pthread_once,
-  signal handlers, key destructors) run on a nested Dynarmic instance
+  signal handlers, key destructors, blocks) run on a nested Dynarmic instance
   belonging to the calling thread.
 - **Speed:**
   - Dynarmic fastmem over the identity map: direct host loads and stores.
   - A tight bash loop runs about 9× slower than native bash; startup is ~0.14 s.
 
-Not yet: `pthread_cancel`, Grand Central Dispatch (libdispatch), guest
-handlers for synchronous faults, `dlopen` of arm64 plugins, C++ runtime, Objective-C,
+Not yet: `pthread_cancel`, dispatch I/O and `dispatch_data`, vnode and Mach
+port dispatch sources, `dispatch_block_create` and its wait/notify/cancel,
+guest handlers for synchronous faults, `dlopen` of arm64 plugins, C++ runtime, Objective-C,
 frameworks beyond the CoreFoundation stubs libintl needs, the commpage,
 arm64e.
 
@@ -151,7 +163,7 @@ src/macho/     Mach-O definitions, loader and import binding
 src/cpu/       Dynarmic wrapper: one Cpu per guest thread (plus nested ones for callbacks)
 src/darwin/    Process setup (stack, TSD, entry), svc dispatch, Darwin<->Linux ABI values
 src/thunks/    Thunk runtime (stubs, marshalling, callbacks), the libSystem tables,
-               signals, exec, threads, zlib
+               signals, exec, threads, blocks, libdispatch, zlib
 tests/guest/   arm64 test programs: freestanding (raw svc), libSystem-based, a dylib
 tests/sdk/     Mini Darwin-ABI headers used to build the libSystem-based tests
 tests/brew/    Smoke tests for Homebrew's bash and pigz (optional)

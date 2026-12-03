@@ -90,6 +90,7 @@ add_sdk_guest(missing guest/missing.c LDFLAGS -undefined dynamic_lookup)
 add_sdk_guest(posix_suite guest/posix_suite.c LDFLAGS -fixup_chains)
 add_sdk_guest(signals guest/signals.c)
 add_sdk_guest(threads guest/threads.c)
+add_sdk_guest(dispatch guest/dispatch.c)
 
 # An arm64 dylib found through @rpath, slid, rebased and initialized; built
 # with chained fixups and with classic opcodes (rebase opcodes + slide).
@@ -168,6 +169,9 @@ add_test(NAME signals COMMAND ${RUN} 0
 add_test(NAME threads COMMAND ${RUN} 0
     "create/join/atomics ok\ncond ok\nonce/mutex types ok\ntls/keys ok\nexit/detach ok\nattr/identity ok\nos_unfair_lock ok\n80 checks, 0 failed\n"
     ${GUEST_threads})
+add_test(NAME dispatch COMMAND ${RUN} 0
+    "queues ok\napply/once/_f ok\nsemaphore/after/group ok\ntargets/specific/suspend ok\nblocks ok\nsources ok\nmain queue ok\n47 checks, 0 failed\n"
+    ${GUEST_dispatch})
 set(DYLIB_OUT "hello main from the dylib (initialized=1)\ncounter=15 add=16 word=dylib fn=42\nafter store: add=101\n")
 add_test(NAME dylib_chained COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_chained/main)
 add_test(NAME dylib_opcodes COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_opcodes/main)

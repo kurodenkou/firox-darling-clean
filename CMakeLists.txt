@@ -40,6 +40,8 @@ add_executable(boxarm
     src/thunks/signals.cpp
     src/thunks/threads.cpp
     src/thunks/zlib.cpp
+    src/thunks/blocks.cpp
+    src/thunks/dispatch.cpp
     src/thunks/libsystem_generic.c
 )
 target_include_directories(boxarm PRIVATE src)

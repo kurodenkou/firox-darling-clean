@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -190,6 +191,19 @@ bool threads_main_exited();                   // the main thread called pthread_
 int threads_alive();                          // secondary threads still running
 void threads_wait_all();
 void threads_main_exit_hooks();               // TLV/TSD destructors of the calling thread
+// Starts a detached host thread set up as a guest thread (guest stack, TSD,
+// a Cpu for call_guest) that runs `body`. Asynchronous signals are blocked
+// on it. False if it could not be created.
+bool start_guest_worker(std::function<void()> body, uint64_t stack_size = 512u << 10);
+void register_blocks(ThunkManager& m);           // called by register_libsystem
+void register_dispatch(ThunkManager& m);         // called by register_libsystem
+// Blocks runtime (blocks.cpp): _Block_copy / _Block_release on guest blocks.
+uint64_t block_copy(uint64_t block);
+void block_release(uint64_t block);
+// Guest signal sources (dispatch.cpp <-> signals.cpp).
+void signal_sources_fire(int dsig);           // from deliver_signals, outside signal context
+void signal_source_watch(int dsig, bool on);  // keep a host handler installed for dsig
+void poll_guest_signals();                    // deliver pending signals now (blocking thunks)
 // Delivers pending guest signals on `cpu` (its interrupt hook).
 void deliver_signals(Cpu& cpu);
 

@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -218,6 +219,50 @@ void* thread_main(void* p) {
         g_live--;
     }
     g_live_cv.notify_all();
+    return nullptr;
+}
+
+// Host-driven guest threads (libdispatch workers): a guest stack, TSD and a
+// Cpu to call guest code from, but no start routine of their own.
+std::atomic<int> g_workers{0};
+
+struct WorkerStart {
+    ThreadRec* rec;
+    std::function<void()> body;
+};
+
+void* worker_main(void* p) {
+    std::unique_ptr<WorkerStart> ws(static_cast<WorkerStart*>(p));
+    ThreadRec* r = ws->rec;
+    {
+        std::lock_guard lk(r->mu);
+        r->host = ::pthread_self();
+    }
+    // Like GCD's workers: asynchronous signals go to the program's own threads.
+    sigset_t all;
+    sigfillset(&all);
+    for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP}) sigdelset(&all, s);
+    ::pthread_sigmask(SIG_BLOCK, &all, nullptr);
+    t_self = r;
+    r->tid = static_cast<pid_t>(::syscall(SYS_gettid));
+    r->tsd[3] = static_cast<uint64_t>(r->tid);
+    r->cpu = g_proc->new_cpu(64u << 20);
+    Cpu& cpu = *r->cpu;
+    cpu.tpidrro_el0() = hp(r->tsd);
+    cpu.set_sp((r->stack_lo + r->stack_size) & ~uint64_t(15));
+    GuestThread& t = current_thread();
+    t = GuestThread{};
+    t.proc = g_proc;
+    t.cpu = &cpu;
+    ws->body();
+    t.exiting = false;
+    run_exit_hooks(r);
+    t = GuestThread{};
+    g_proc->release_thread_cpus();
+    r->cpu.reset();
+    t_self = nullptr;
+    free_thread(r);
+    g_workers--;
     return nullptr;
 }
 
@@ -806,7 +851,39 @@ void threads_process_started(Process& proc) {
 }
 
 bool threads_main_exited() { return g_main_exited; }
-int threads_alive() { return g_live.load(); }
+int threads_alive() { return g_live.load() + g_workers.load(); }
+
+bool start_guest_worker(std::function<void()> body, uint64_t stack_size) {
+    auto* r = new ThreadRec;
+    r->tsd[0] = hp(r);
+    r->detached = true;
+    const uint64_t size = (std::max(stack_size, kMinStack) + kPage - 1) & ~(kPage - 1);
+    const uint64_t guard = kDefaultGuard;
+    void* m = ::mmap(nullptr, size + guard, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (m == MAP_FAILED || ::mprotect(static_cast<uint8_t*>(m) + guard, size, PROT_READ | PROT_WRITE) != 0) {
+        if (m != MAP_FAILED) ::munmap(m, size + guard);
+        delete r;
+        return false;
+    }
+    r->stack_map = m;
+    r->stack_map_size = size + guard;
+    r->stack_lo = hp(m) + guard;
+    r->stack_size = size;
+    pthread_attr_t ha;
+    ::pthread_attr_init(&ha);
+    ::pthread_attr_setstacksize(&ha, 8u << 20);
+    ::pthread_attr_setdetachstate(&ha, PTHREAD_CREATE_DETACHED);
+    g_workers++;
+    pthread_t host;
+    const int e = ::pthread_create(&host, &ha, worker_main, new WorkerStart{r, std::move(body)});
+    ::pthread_attr_destroy(&ha);
+    if (e != 0) {
+        g_workers--;
+        free_thread(r);
+        return false;
+    }
+    return true;
+}
 
 void threads_wait_all() {
     std::unique_lock lk(g_live_mu);

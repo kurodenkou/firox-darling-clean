@@ -1007,6 +1007,8 @@ void register_libsystem(ThunkManager& m) {
     register_signals(m);
     register_threads(m);
     register_zlib(m);
+    register_blocks(m);
+    register_dispatch(m);
 }
 
 void libsystem_process_started(Process& proc) {

@@ -206,3 +206,42 @@ was simplified on purpose.
   process (`_exit` while other threads run, so host static destructors do
   not race them). When the main thread calls `pthread_exit`, the process
   waits for the other threads and then exits 0, as on Darwin.
+
+## Implementation notes (Grand Central Dispatch)
+
+- **Blocks.** `_Block_copy` follows libclosure: a stack block is copied by
+  its descriptor's size, gets `BLOCK_NEEDS_FREE` and a reference count, and
+  its guest copy helper runs via `call_guest`; `__block` variables (24-byte
+  byref header) move to the heap on first copy and the stack copy's
+  `forwarding` is pointed at them. Captured objects are not retained
+  (there is no Objective-C runtime).
+- **libdispatch is native**, not emulated: Apple's libdispatch relies on
+  kernel workqueues and kevent, which Linux lacks, and its objects never
+  need to be shared with native code. Guest-visible objects are host
+  pointers carrying a magic word; the main queue, the concurrent-queue
+  attribute and the source types are data cells, because the headers take
+  their addresses (`&_dispatch_main_q`).
+- **Workers** are host threads set up as guest threads with
+  `start_guest_worker` (guest stack, TSD, a Cpu used only as the base for
+  `call_guest`) and asynchronous signals blocked, as GCD's are. The pool
+  grows to the CPU count as work queues up; a watchdog adds threads past it
+  (up to 255) when work waits, nobody is idle and nothing completed for
+  50 ms, which is how GCD avoids deadlock when blocks wait on each other.
+- **Queues.** A private queue is a FIFO plus a running count and a barrier
+  flag; a serial queue treats every item as a barrier. Items of a queue
+  whose target is a private queue are submitted to the target as items, so
+  targets serialize. `dispatch_sync` enqueues a marker; when the queue lets
+  the marker through, the waiting thread runs the block itself.
+- **Main queue.** `dispatch_main` drains it forever on the main thread,
+  waking every 50 ms to deliver pending guest signals (the main thread is
+  inside a thunk, so the usual block-boundary delivery cannot happen).
+- **Time.** `dispatch_time_t` uses Darwin's encoding: mach ticks of the same
+  24 MHz clock `mach_absolute_time` reports, negated nanoseconds with bits
+  63 and 62 set for wall time, bit 63 for continuous time.
+- **Sources.** Timers share one timer thread (missed intervals add to the
+  data count). Read/write sources register a `dup` of the descriptor
+  one-shot in one epoll thread and re-arm after the handler; process-exit
+  sources use a pidfd. Signal sources keep a host handler installed even
+  when the guest ignores the signal, and are fired from `deliver_signals`;
+  with `SIG_DFL` the default action still happens. Event handlers of one
+  source never overlap.
