@@ -39,6 +39,7 @@ void usage(FILE* out) {
         "  --print-libsystem-tbd\n"
         "                  print a libSystem.tbd stub listing every export boxARM\n"
         "                  implements (to link test programs against)\n"
+        "  --argv0 <name>  run the program with argv[0] set to <name>\n"
         "  -h, --help      show this help\n"
         "\n"
         "environment:\n"
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
     int verbose = 0;
     std::vector<std::string> library_path;
     std::string homebrew_prefix;
+    const char* argv0 = nullptr;
     for (; i < argc && argv[i][0] == '-'; i++) {
         const char* a = argv[i];
         if (!std::strcmp(a, "--")) {
@@ -124,6 +126,8 @@ int main(int argc, char** argv) {
             library_path.push_back(argv[++i]);
         } else if (!std::strncmp(a, "-L", 2) && a[2]) {
             library_path.push_back(a + 2);
+        } else if (!std::strcmp(a, "--argv0") && i + 1 < argc) {
+            argv0 = argv[++i];
         } else if (!std::strcmp(a, "--homebrew-prefix") && i + 1 < argc) {
             homebrew_prefix = argv[++i];
         } else if (!std::strcmp(a, "-s") || !std::strcmp(a, "--strace")) {
@@ -166,14 +170,32 @@ int main(int argc, char** argv) {
         library_path.push_back(homebrew_prefix + "/lib");
     }
 
+    // ncurses in Homebrew bottles looks for terminfo under /opt/homebrew;
+    // point it at the prefix and the host's databases (same file format).
+    if (!getenv("TERMINFO") && !getenv("TERMINFO_DIRS")) {
+        std::string dirs;
+        if (!homebrew_prefix.empty()) dirs = homebrew_prefix + "/opt/ncurses/share/terminfo:";
+        dirs += "/etc/terminfo:/lib/terminfo:/usr/share/terminfo";
+        setenv("TERMINFO_DIRS", dirs.c_str(), 1);
+    }
+
     boxarm::macho::LoaderOptions opts;
     opts.is_native = is_native_library;
     opts.native = [&](const boxarm::macho::BindRequest& req) { return thunks->resolve(req); };
     opts.homebrew_prefix = homebrew_prefix;
     opts.library_path = library_path;
     auto image = boxarm::macho::load_program(guest_argv[0], opts);
+
+    // Children that exec arm64 programs come back through boxarm with the
+    // same loader settings.
+    std::vector<std::string> launcher;
+    if (!homebrew_prefix.empty()) launcher.insert(launcher.end(), {"--homebrew-prefix", homebrew_prefix});
+    for (const auto& d : library_path)
+        if (d != homebrew_prefix + "/lib") launcher.insert(launcher.end(), {"-L", d});
+    boxarm::set_exec_launcher(std::move(launcher));
+    if (argv0) guest_argv[0] = argv0;
     if (!thunks->unimplemented().empty())
-        BOXARM_WARN("%zu imported function(s) are not implemented and will trap if called (-v lists them)",
+        BOXARM_INFO("%zu imported function(s) are not implemented and will trap if called",
                     thunks->unimplemented().size());
 
     boxarm::Process proc(std::move(image), std::move(thunks), std::make_unique<boxarm::LinuxBackend>());

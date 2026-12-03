@@ -362,8 +362,11 @@ uint64_t call_guest(uint64_t fn, std::initializer_list<uint64_t> args) {
     const GuestThread saved = t;
     t.cpu = &inner;
     t.depth++;
+    t.entry_sp = inner.sp();
     inner.run();
+    const auto unwind = t.unwind;
     t = saved;
+    t.unwind = unwind;
     return inner.reg(0);
 }
 

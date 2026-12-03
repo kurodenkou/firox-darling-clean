@@ -126,8 +126,8 @@ const struct boxarm_generic_thunk boxarm_generic_thunks[] = {
     T(symlink, "i:pp"), T(readlink, "l:ppL"), T(chmod, "i:pu"), T(fchmod, "i:iu"), T(chown, "i:puu"),
     T(fchown, "i:iuu"), T(lchown, "i:puu"), T(umask, "u:u"), T(truncate, "i:pl"), T(ftruncate, "i:il"),
     T(fsync, "i:i"), T(getpagesize, "i:"), T(gethostname, "i:pL"), T(getlogin, "p:"), T(ttyname, "p:i"),
-    T(alarm, "u:u"), T(pause, "i:"), T(fork, "i:"), T(execv, "i:pp"), T(execvp, "i:pp"),
-    T(execve, "i:ppp"), T(basename, "p:p"), T(dirname, "p:p"),
+    T(alarm, "u:u"), T(pause, "i:"), T(fork, "i:"),
+    T(basename, "p:p"), T(dirname, "p:p"),
     T(opendir, "p:p"), T(fdopendir, "p:i"), T(closedir, "i:p"), T(rewinddir, "v:p"), T(dirfd, "i:p"),
 
     /* locale.h */

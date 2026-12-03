@@ -141,10 +141,24 @@ Cpu::Cpu(SvcHandler svc, size_t code_cache_size) : callbacks_(std::make_unique<C
 
 Cpu::~Cpu() = default;
 
+namespace {
+thread_local Cpu* t_running = nullptr;
+}
+
+Cpu* Cpu::running() { return t_running; }
+
 void Cpu::run() {
     halted_ = false;
-    while (!halted_) jit_->Run();
+    Cpu* const outer = t_running;
+    t_running = this;
+    while (!halted_) {
+        jit_->Run();
+        if (!halted_ && interrupt_hook_) interrupt_hook_(*this);
+    }
+    t_running = outer;
 }
+
+void Cpu::interrupt() { jit_->HaltExecution(); }
 
 void Cpu::halt() {
     halted_ = true;

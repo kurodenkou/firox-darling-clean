@@ -503,19 +503,11 @@ void h_select(CallCtx& c) {
     c.ret(sext32(r));
 }
 
-sigset_t sigset_to_linux(uint32_t d) {
-    sigset_t s;
-    sigemptyset(&s);
-    for (int i = 1; i <= 32; i++)
-        if (d & (1u << (i - 1))) sigaddset(&s, dw::signal_to_linux(i));
-    return s;
-}
-
 void h_pselect(CallCtx& c) {
     const auto* ts = gp<const timespec>(c.arg(4));  // same layout
     const auto* mask = gp<const uint32_t>(c.arg(5));
     sigset_t s;
-    if (mask) s = sigset_to_linux(*mask);
+    if (mask) s = dw::sigset_to_linux(*mask);
     c.ret(sext32(::pselect(int(c.arg(0)), gp<fd_set>(c.arg(1)), gp<fd_set>(c.arg(2)), gp<fd_set>(c.arg(3)), ts,
                            mask ? &s : nullptr)));
 }

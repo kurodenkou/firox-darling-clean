@@ -23,6 +23,12 @@ int at_flags_to_linux(int darwin_flags);
 // signals (1-15 match, the rest differ)
 int signal_to_linux(int darwin_sig);
 int signal_from_linux(int linux_sig);
+}  // namespace boxarm::darwin
+#include <signal.h>
+namespace boxarm::darwin {
+// Darwin sigset_t is a 32-bit mask (bit n-1 = signal n)
+sigset_t sigset_to_linux(uint32_t darwin_set);
+uint32_t sigset_from_linux(const sigset_t& s);
 
 // clock_gettime() clock ids; returns -1 if unknown
 int clock_to_linux(int darwin_clock);

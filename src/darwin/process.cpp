@@ -64,8 +64,11 @@ Cpu& Process::nested_cpu(int depth) {
     if (depth < 1) fatal("nested_cpu(%d)", depth);
     if (depth > 64) fatal("guest callbacks nested more than 64 deep");
     while (static_cast<int>(nested_.size()) < depth)
+    {
         nested_.push_back(std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); },
                                                 32u << 20));
+        nested_.back()->set_interrupt_hook(deliver_signals);
+    }
     return *nested_[depth - 1];
 }
 
@@ -151,12 +154,15 @@ void Process::run_initializers() {
 
 int Process::run(const std::vector<std::string>& argv, char** envp) {
     main_cpu_ = std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); });
+    main_cpu_->set_interrupt_hook(deliver_signals);
     setup_main_thread(*main_cpu_, argv, envp);
-    current_thread() = {this, main_cpu_.get(), 0};
+    current_thread() = GuestThread{};
+    current_thread().proc = this;
+    current_thread().cpu = main_cpu_.get();
     libsystem_process_started(*this);
     run_initializers();
     if (!exited_) main_cpu_->run();
-    current_thread() = {};
+    current_thread() = GuestThread{};
     return exited_ ? exit_status_ : 0;
 }
 

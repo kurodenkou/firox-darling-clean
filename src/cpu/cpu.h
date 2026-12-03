@@ -27,6 +27,15 @@ public:
     void run();
     void halt();
 
+    // Async-signal-safe: stop at the next block boundary and call the
+    // interrupt hook (then keep running unless it halted us).
+    void interrupt();
+    using InterruptHook = std::function<void(Cpu&)>;
+    void set_interrupt_hook(InterruptHook h) { interrupt_hook_ = std::move(h); }
+    // The Cpu running guest code on this host thread (innermost), or nullptr.
+    static Cpu* running();
+    bool halted() const { return halted_; }
+
     uint64_t reg(int i) const;  // x0..x30
     void set_reg(int i, uint64_t v);
     uint64_t sp() const;
@@ -55,6 +64,7 @@ private:
     uint64_t tpidr_el0_ = 0;
     uint64_t tpidrro_el0_ = 0;
     bool halted_ = false;
+    InterruptHook interrupt_hook_;
 };
 
 }  // namespace boxarm

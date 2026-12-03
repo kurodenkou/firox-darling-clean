@@ -104,12 +104,14 @@ int at_flags_to_linux(int f) {
 int signal_to_linux(int s) {
     for (auto [l, d] : kSignals)
         if (d == s) return l;
-    return s;  // 1-9, 11, 13-15 match; 29 (SIGINFO) and 7 (SIGEMT) have no Linux twin
+    if (s == 7 || s == 29 || s < 0 || s > 31) return -1;  // SIGEMT, SIGINFO: no Linux twin
+    return s;  // 0-6, 8, 9, 11, 13-15 match
 }
 
 int signal_from_linux(int s) {
     for (auto [l, d] : kSignals)
         if (l == s) return d;
+    if (s == SIGSTKFLT || s == SIGPWR || s < 0 || s > 31) return -1;
     return s;
 }
 
@@ -284,6 +286,30 @@ void termios_to_linux(const Termios& in, struct ::termios& out) {
     }
     cfsetispeed(&out, speed_to(in.c_ispeed));
     cfsetospeed(&out, speed_to(in.c_ospeed));
+}
+
+}  // namespace boxarm::darwin
+
+namespace boxarm::darwin {
+
+sigset_t sigset_to_linux(uint32_t d) {
+    sigset_t s;
+    sigemptyset(&s);
+    for (int i = 1; i <= 32; i++)
+        if (d & (1u << (i - 1))) {
+            const int l = signal_to_linux(i);
+            if (l > 0) sigaddset(&s, l);
+        }
+    return s;
+}
+
+uint32_t sigset_from_linux(const sigset_t& s) {
+    uint32_t d = 0;
+    for (int i = 1; i <= 32; i++) {
+        const int l = signal_to_linux(i);
+        if (l > 0 && sigismember(&s, l) == 1) d |= 1u << (i - 1);
+    }
+    return d;
 }
 
 }  // namespace boxarm::darwin

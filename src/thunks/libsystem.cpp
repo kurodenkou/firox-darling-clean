@@ -305,6 +305,10 @@ void h_ioctl(CallCtx& c) {  // ioctl(fd, request, ...)
     case 0x80047476: return c.ret(sext32(::ioctl(fd, TIOCSPGRP, arg)));   // TIOCSPGRP
     case 0x20007461: return c.ret(sext32(::ioctl(fd, TIOCSCTTY, 0)));     // TIOCSCTTY
     case 0x20007471: return c.ret(sext32(::ioctl(fd, TIOCNOTTY, 0)));     // TIOCNOTTY
+    case 0x2000746e: return c.ret(sext32(::tcflow(fd, TCOON)));           // TIOCSTART
+    case 0x2000746f: return c.ret(sext32(::tcflow(fd, TCOOFF)));          // TIOCSTOP
+    case 0x40047403: return c.ret(sext32(::ioctl(fd, TIOCOUTQ, arg)));    // TIOCOUTQ
+    case 0x80047462: return c.ret(sext32(::ioctl(fd, TIOCSTI, arg)));     // TIOCSTI
     case dw::kTiocgeta: {
         struct termios t;
         if (::tcgetattr(fd, &t) != 0) return c.ret(static_cast<uint64_t>(-1));
@@ -593,30 +597,6 @@ void h_setrlimit(CallCtx& c) {
 void h_raise(CallCtx& c) { c.ret(sext32(::raise(dw::signal_to_linux(int(c.arg(0)))))); }
 void h_kill(CallCtx& c) { c.ret(sext32(::kill(pid_t(c.arg(0)), dw::signal_to_linux(int(c.arg(1)))))); }
 
-// Guest signal handlers are not delivered yet (needs async entry into the
-// JIT). Default/ignore dispositions are honoured.
-void h_signal(CallCtx& c) {
-    const int sig = dw::signal_to_linux(int(c.arg(0)));
-    const uint64_t handler = c.arg(1);
-    if (handler <= 1) return c.ret(hp(reinterpret_cast<void*>(::signal(sig, reinterpret_cast<sighandler_t>(handler)))));
-    BOXARM_WARN("signal(%d, guest handler): guest signal handlers are not delivered yet", int(c.arg(0)));
-    c.ret(0);
-}
-
-void h_sigaction(CallCtx& c) {  // Darwin struct sigaction: { handler; sigset_t(u32) mask; int flags; }
-    const int sig = dw::signal_to_linux(int(c.arg(0)));
-    const auto* act = gp<const uint64_t>(c.arg(1));
-    if (auto* old = gp<uint8_t>(c.arg(2))) std::memset(old, 0, 16);
-    if (act) {
-        if (act[0] <= 1) {
-            ::signal(sig, reinterpret_cast<sighandler_t>(act[0]));
-        } else {
-            BOXARM_WARN("sigaction(%d, guest handler): guest signal handlers are not delivered yet", int(c.arg(0)));
-        }
-    }
-    c.ret(0);
-}
-
 void h_sigemptyset(CallCtx& c) {
     *gp<uint32_t>(c.arg(0)) = 0;
     c.ret(0);
@@ -641,10 +621,6 @@ void h_sigismember(CallCtx& c) {
     const int s = int(c.arg(1));
     if (s < 1 || s > 32) return fail(c, EINVAL);
     c.ret((*gp<uint32_t>(c.arg(0)) >> (s - 1)) & 1);
-}
-void h_sigprocmask(CallCtx& c) {  // masks are not applied to the host yet
-    if (auto* old = gp<uint32_t>(c.arg(2))) *old = 0;
-    c.ret(0);
 }
 
 // ---------------------------------------------------------------------------
@@ -799,21 +775,39 @@ void h_pthread_setspecific(CallCtx& c) {
 // ---------------------------------------------------------------------------
 
 // jmp_buf (ours; Darwin reserves 192 bytes): x19-x28, x29, x30, sp, d8-d15
-void h_setjmp(CallCtx& c) {
+// Darwin jmp_buf (192 bytes): we use slots 0-20 for x19-x30, sp, d8-d15;
+// slot 21 holds the saved signal mask, slot 22 whether it was saved.
+void setjmp_common(CallCtx& c, bool save_mask) {
     auto* b = gp<uint64_t>(c.arg(0));
     for (int i = 0; i < 12; i++) b[i] = c.cpu.reg(19 + i);
     b[12] = c.cpu.sp();
     for (int i = 0; i < 8; i++) b[13 + i] = c.cpu.vec(8 + i)[0];
+    b[22] = save_mask;
+    if (save_mask) {
+        sigset_t cur;
+        pthread_sigmask(SIG_SETMASK, nullptr, &cur);
+        b[21] = dw::sigset_from_linux(cur);
+    }
     c.ret(0);
 }
+void h_setjmp(CallCtx& c) { setjmp_common(c, true); }
+void h__setjmp(CallCtx& c) { setjmp_common(c, false); }
+void h_sigsetjmp(CallCtx& c) { setjmp_common(c, c.arg(1) != 0); }
 
 void h_longjmp(CallCtx& c) {
     const auto* b = gp<const uint64_t>(c.arg(0));
     const int val = int(c.arg(1));
-    for (int i = 0; i < 12; i++) c.cpu.set_reg(19 + i, b[i]);  // includes x30: the stub's `ret` goes there
-    c.cpu.set_sp(b[12]);
-    for (int i = 0; i < 8; i++) c.cpu.set_vec(8 + i, {b[13 + i], 0});
-    c.ret(static_cast<uint32_t>(val ? val : 1));
+    GuestThread& t = current_thread();
+    if (t.depth > 0 && b[12] >= t.entry_sp) {
+        // The target frame belongs to an outer Cpu (e.g. leaving a signal
+        // handler): stop this one and let call_guest's caller unwind.
+        t.unwind.active = true;
+        std::memcpy(t.unwind.buf, b, sizeof(t.unwind.buf));
+        t.unwind.val = val;
+        c.cpu.halt();
+        return;
+    }
+    apply_longjmp(c.cpu, b, val);
 }
 
 void h_chkstk_darwin(CallCtx&) {}  // stack probing: our stacks are fully mapped
@@ -941,6 +935,30 @@ void add_data(ThunkManager& m, const char* name, size_t size, void (*init)(void*
 
 }  // namespace
 
+void apply_longjmp(Cpu& cpu, const uint64_t* b, int val) {
+    for (int i = 0; i < 12; i++) cpu.set_reg(19 + i, b[i]);  // includes x30: the stub's `ret` goes there
+    cpu.set_sp(b[12]);
+    for (int i = 0; i < 8; i++) cpu.set_vec(8 + i, {b[13 + i], 0});
+    if (b[22] == 1) {
+        const sigset_t m = dw::sigset_to_linux(static_cast<uint32_t>(b[21]));
+        pthread_sigmask(SIG_SETMASK, &m, nullptr);
+    }
+    cpu.set_reg(0, static_cast<uint32_t>(val ? val : 1));
+    cpu.set_pc(b[11]);  // x30: resume where setjmp returned
+}
+
+bool finish_unwind(Cpu& cpu) {
+    GuestThread& t = current_thread();
+    if (!t.unwind.active) return false;
+    if (t.depth > 0 && t.unwind.buf[12] >= t.entry_sp) {
+        cpu.halt();  // further out still
+        return true;
+    }
+    t.unwind.active = false;
+    apply_longjmp(cpu, t.unwind.buf, t.unwind.val);
+    return false;
+}
+
 void register_libsystem(ThunkManager& m) {
     for (unsigned long i = 0; i < boxarm_generic_thunks_count; i++) {
         const auto& g = boxarm_generic_thunks[i];
@@ -1023,14 +1041,11 @@ void register_libsystem(ThunkManager& m) {
     add(m, "setrlimit", h_setrlimit);
     add(m, "raise", h_raise);
     add(m, "kill", h_kill);
-    add(m, "signal", h_signal);
-    add(m, "sigaction", h_sigaction);
     add(m, "sigemptyset", h_sigemptyset);
     add(m, "sigfillset", h_sigfillset);
     add(m, "sigaddset", h_sigaddset);
     add(m, "sigdelset", h_sigdelset);
     add(m, "sigismember", h_sigismember);
-    add(m, "sigprocmask", h_sigprocmask);
     add(m, "getopt", h_getopt);
     add(m, "getopt_long", h_getopt_long);
     add(m, "__darwin_check_fd_set_overflow", h_check_fd_set_overflow);
@@ -1057,8 +1072,8 @@ void register_libsystem(ThunkManager& m) {
 
     // guest registers / runtime
     add(m, "setjmp", h_setjmp);
-    add(m, "_setjmp", h_setjmp);
-    add(m, "sigsetjmp", h_setjmp);
+    add(m, "_setjmp", h__setjmp);
+    add(m, "sigsetjmp", h_sigsetjmp);
     add(m, "longjmp", h_longjmp);
     add(m, "_longjmp", h_longjmp);
     add(m, "siglongjmp", h_longjmp);
@@ -1099,6 +1114,8 @@ void register_libsystem(ThunkManager& m) {
     add_data(m, "environ", 8, nullptr);
 
     register_libsystem_posix(m);
+    register_exec(m);
+    register_signals(m);
 }
 
 void libsystem_process_started(Process& proc) {

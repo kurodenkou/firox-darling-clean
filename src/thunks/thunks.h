@@ -149,8 +149,22 @@ struct GuestThread {
     Process* proc = nullptr;
     Cpu* cpu = nullptr;
     int depth = 0;
+    uint64_t entry_sp = 0;  // SP the innermost call_guest() started at (depth > 0)
+    // A longjmp from a nested callback to a frame of an outer Cpu (signal
+    // handlers leaving via siglongjmp): applied by whoever made the call.
+    struct {
+        bool active = false;
+        uint64_t buf[24];
+        int val = 0;
+    } unwind;
 };
 GuestThread& current_thread();
+
+// Applies a setjmp buffer to `cpu` (and restores its saved signal mask).
+void apply_longjmp(Cpu& cpu, const uint64_t* buf, int val);
+// After a call_guest() returned on `cpu`: performs or forwards a pending
+// cross-Cpu longjmp. True if `cpu` must stop (it was forwarded outward).
+bool finish_unwind(Cpu& cpu);
 
 // Darwin errno for the current thread; __error() returns its address.
 int* darwin_errno_location();
@@ -158,5 +172,12 @@ int* darwin_errno_location();
 // Populates `m` with every libSystem export boxARM implements.
 void register_libsystem(ThunkManager& m);
 void register_libsystem_posix(ThunkManager& m);  // called by register_libsystem
+void register_exec(ThunkManager& m);             // called by register_libsystem
+void register_signals(ThunkManager& m);          // called by register_libsystem
+// Delivers pending guest signals on `cpu` (its interrupt hook).
+void deliver_signals(Cpu& cpu);
+
+// boxarm options a re-launched Mach-O child should get (exec.cpp).
+void set_exec_launcher(std::vector<std::string> options);
 
 }  // namespace boxarm
