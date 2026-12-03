@@ -389,6 +389,17 @@ ThunkManager::ThunkManager() {
 
 void ThunkManager::add(ThunkDef def) {
     const std::string key = def.raw_name ? def.name : macho_name(def.name);
+    if (!def.handler && def.native && def.sig.size() >= 2 && def.sig[1] == ':') {
+        const std::string args = def.sig.substr(2);
+        const bool ret_ok = std::strchr("viulLp", def.sig[0]) != nullptr;
+        bool args_ok = args.size() <= 6;
+        for (char ch : args) args_ok &= std::strchr("iulLp", ch) != nullptr;
+        if (ret_ok && args_ok) {
+            def.fast_nargs = static_cast<int8_t>(args.size());
+            def.fast_ret = def.sig[0];
+            std::memcpy(def.fast_args, args.data(), args.size());
+        }
+    }
     funcs_[key] = std::move(def);
 }
 
@@ -452,10 +463,31 @@ void ThunkManager::invoke(Process& proc, Cpu& cpu) {
     strace("call %s(%#" PRIx64 ", %#" PRIx64 ", %#" PRIx64 ")", stub.name.c_str(), cpu.reg(0), cpu.reg(1),
            cpu.reg(2));
 
-    CallCtx ctx{proc, cpu, *stub.def};
+    const ThunkDef& def = *stub.def;
     const int before = darwin::errno_to_linux(t_darwin_errno);
     errno = before;
-    (stub.def->handler ? stub.def->handler : generic_handler)(ctx);
+    if (def.fast_nargs >= 0) {
+        uint64_t a[6] = {};
+        for (int i = 0; i < def.fast_nargs; i++) {
+            const uint64_t v = cpu.reg(i);
+            switch (def.fast_args[i]) {
+            case 'i': a[i] = sext32(v); break;
+            case 'u': a[i] = zext32(v); break;
+            default: a[i] = v; break;
+            }
+        }
+        using Fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+        const uint64_t r = reinterpret_cast<Fn>(def.native)(a[0], a[1], a[2], a[3], a[4], a[5]);
+        switch (def.fast_ret) {
+        case 'v': break;
+        case 'i': cpu.set_reg(0, sext32(r)); break;
+        case 'u': cpu.set_reg(0, zext32(r)); break;
+        default: cpu.set_reg(0, r); break;
+        }
+    } else {
+        CallCtx ctx{proc, cpu, def};
+        (def.handler ? def.handler : generic_handler)(ctx);
+    }
     if (errno != before) t_darwin_errno = darwin::errno_from_linux(errno);
 }
 

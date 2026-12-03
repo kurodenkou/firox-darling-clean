@@ -4,6 +4,7 @@
 
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include <dynarmic/interface/A64/a64.h>
@@ -136,6 +137,16 @@ Cpu::Cpu(SvcHandler svc, size_t code_cache_size) : callbacks_(std::make_unique<C
     cfg.enable_cycle_counting = false;
     cfg.define_unpredictable_behaviour = true;
     cfg.code_cache_size = code_cache_size;
+    // Fastmem: guest addresses are host addresses, so loads and stores can be
+    // emitted as direct host accesses based at 0 across the whole 64-bit
+    // space. A faulting access falls back to the memory callbacks (and its
+    // block is recompiled without fastmem).
+    if (!getenv("BOXARM_NO_FASTMEM")) {
+        cfg.fastmem_pointer = 0;
+        cfg.fastmem_address_space_bits = 64;
+        cfg.silently_mirror_fastmem = false;
+        cfg.fastmem_exclusive_access = true;
+    }
     jit_ = std::make_unique<Dynarmic::A64::Jit>(cfg);
 }
 

@@ -45,6 +45,13 @@ struct ThunkDef {
     ThunkHandler handler = nullptr;  // custom handler; nullptr = generic
     const void* data = nullptr;      // handler-specific
     bool raw_name = false;           // `name` is already the Mach-O spelling (asm symbols)
+
+    // Filled in by ThunkManager::add for generic thunks whose signature is
+    // only integer/pointer arguments (at most 6, no varargs): called
+    // directly without re-parsing `sig`.
+    int8_t fast_nargs = -1;
+    char fast_ret = 0;
+    char fast_args[6] = {};
 };
 
 struct DataDef {
