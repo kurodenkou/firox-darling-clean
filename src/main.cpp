@@ -5,6 +5,9 @@
 // Runs arm64 Mach-O executables. Imports from libSystem are bound to thunks
 // that call native x86_64 code; raw `svc #0x80` traps go to the syscall layer.
 
+#include <climits>
+#include <cstdlib>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -28,6 +31,11 @@ void usage(FILE* out) {
         "options:\n"
         "  -v, --verbose   more logging (repeatable)\n"
         "  -s, --strace    log every guest syscall, Mach trap and thunk call\n"
+        "  -L <dir>        search <dir> for arm64 dylibs by file name (repeatable)\n"
+        "  --homebrew-prefix <dir>\n"
+        "                  Homebrew prefix that @@HOMEBREW_PREFIX@@ in bottle\n"
+        "                  install names stands for (default: guessed from a\n"
+        "                  .../Cellar/... program path, else $BOXARM_HOMEBREW_PREFIX)\n"
         "  --print-libsystem-tbd\n"
         "                  print a libSystem.tbd stub listing every export boxARM\n"
         "                  implements (to link test programs against)\n"
@@ -35,7 +43,8 @@ void usage(FILE* out) {
         "\n"
         "environment:\n"
         "  BOXARM_LOG=0..3     log level (default 1)\n"
-        "  BOXARM_STRACE=1     same as --strace\n",
+        "  BOXARM_STRACE=1     same as --strace\n"
+        "  BOXARM_LIBRARY_PATH=dir:dir  same as -L for each dir\n",
         out);
 }
 
@@ -59,6 +68,36 @@ void print_tbd() {
     std::puts("...");
 }
 
+// Libraries whose imports bind to boxARM's native thunks rather than to
+// arm64 code.
+bool is_native_library(const std::string& name) {
+    static const char* const kNative[] = {
+        "/usr/lib/libSystem.",
+        "/usr/lib/system/",
+        "/usr/lib/libiconv.",
+        "/usr/lib/libcharset.",
+        "/usr/lib/libz.",
+        "/usr/lib/libc++",
+        "/usr/lib/libobjc.",
+        "/usr/lib/libresolv.",
+        "/System/Library/Frameworks/CoreFoundation.framework/",
+        "/System/Library/Frameworks/CoreServices.framework/",
+        "/System/Library/Frameworks/Foundation.framework/",
+    };
+    for (const char* n : kNative)
+        if (name.compare(0, std::strlen(n), n) == 0) return true;
+    return false;
+}
+
+// <prefix>/Cellar/<formula>/<version>/... -> <prefix>
+std::string guess_homebrew_prefix(const std::string& program) {
+    char real[PATH_MAX];
+    if (!::realpath(program.c_str(), real)) return "";
+    const std::string r = real;
+    const auto pos = r.rfind("/Cellar/");
+    return pos == std::string::npos ? "" : r.substr(0, pos);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -66,6 +105,8 @@ int main(int argc, char** argv) {
 
     int i = 1;
     int verbose = 0;
+    std::vector<std::string> library_path;
+    std::string homebrew_prefix;
     for (; i < argc && argv[i][0] == '-'; i++) {
         const char* a = argv[i];
         if (!std::strcmp(a, "--")) {
@@ -79,6 +120,12 @@ int main(int argc, char** argv) {
         } else if (!std::strcmp(a, "--print-libsystem-tbd")) {
             print_tbd();
             return 0;
+        } else if (!std::strcmp(a, "-L") && i + 1 < argc) {
+            library_path.push_back(argv[++i]);
+        } else if (!std::strncmp(a, "-L", 2) && a[2]) {
+            library_path.push_back(a + 2);
+        } else if (!std::strcmp(a, "--homebrew-prefix") && i + 1 < argc) {
+            homebrew_prefix = argv[++i];
         } else if (!std::strcmp(a, "-s") || !std::strcmp(a, "--strace")) {
             setenv("BOXARM_STRACE", "1", 1);
         } else {
@@ -102,8 +149,29 @@ int main(int argc, char** argv) {
 
     auto thunks = std::make_unique<boxarm::ThunkManager>();
     boxarm::register_libsystem(*thunks);
-    auto image = boxarm::macho::load_executable(
-        guest_argv[0], [&](const boxarm::macho::BindRequest& req) { return thunks->resolve(req); });
+    if (const char* lp = getenv("BOXARM_LIBRARY_PATH")) {
+        std::string all = lp;
+        size_t pos = 0;
+        while (pos <= all.size()) {
+            const size_t colon = std::min(all.find(':', pos), all.size());
+            if (colon > pos) library_path.push_back(all.substr(pos, colon - pos));
+            pos = colon + 1;
+        }
+    }
+    if (homebrew_prefix.empty()) homebrew_prefix = guess_homebrew_prefix(guest_argv[0]);
+    if (homebrew_prefix.empty())
+        if (const char* hp = getenv("BOXARM_HOMEBREW_PREFIX")) homebrew_prefix = hp;
+    if (!homebrew_prefix.empty()) {
+        BOXARM_INFO("Homebrew prefix %s", homebrew_prefix.c_str());
+        library_path.push_back(homebrew_prefix + "/lib");
+    }
+
+    boxarm::macho::LoaderOptions opts;
+    opts.is_native = is_native_library;
+    opts.native = [&](const boxarm::macho::BindRequest& req) { return thunks->resolve(req); };
+    opts.homebrew_prefix = homebrew_prefix;
+    opts.library_path = library_path;
+    auto image = boxarm::macho::load_program(guest_argv[0], opts);
     if (!thunks->unimplemented().empty())
         BOXARM_WARN("%zu imported function(s) are not implemented and will trap if called (-v lists them)",
                     thunks->unimplemented().size());

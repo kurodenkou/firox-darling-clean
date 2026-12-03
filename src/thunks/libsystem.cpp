@@ -8,6 +8,7 @@
 #include <locale.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdio_ext.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -27,6 +28,7 @@
 #include "cpu/cpu.h"
 #include "darwin/abi.h"
 #include "darwin/process.h"
+#include "darwin/stdio.h"
 #include "log.h"
 #include "thunks/libsystem_generic.h"
 #include "thunks/thunks.h"
@@ -879,6 +881,38 @@ void add(ThunkManager& m, const char* name, ThunkHandler h, const char* sig = ""
     m.add(std::move(d));
 }
 
+// --- stdio facades (darwin/stdio.h) -------------------------------------------
+
+void h_fclose(CallCtx& c) {
+    FILE* f = darwin::host_file(c.arg(0));
+    const int r = f ? std::fclose(f) : (errno = EBADF, EOF);
+    darwin::forget_file(c.arg(0));
+    c.ret(static_cast<uint64_t>(static_cast<int64_t>(r)));
+}
+void h_pclose(CallCtx& c) {
+    FILE* f = darwin::host_file(c.arg(0));
+    const int r = f ? ::pclose(f) : (errno = EBADF, -1);
+    darwin::forget_file(c.arg(0));
+    // pclose returns a wait status; the encoding matches Darwin's.
+    c.ret(static_cast<uint64_t>(static_cast<int64_t>(r)));
+}
+// Inline putc_unlocked/getc_unlocked land here because _w/_r stay 0.
+void h_swbuf(CallCtx& c) {
+    const int r = std::fputc(static_cast<int>(c.arg(0)), darwin::host_file(c.arg(1)));
+    darwin::sync_file(c.arg(1));
+    c.ret(static_cast<uint64_t>(static_cast<int64_t>(r)));
+}
+void h_srget(CallCtx& c) {
+    const int r = std::fgetc(darwin::host_file(c.arg(0)));
+    darwin::sync_file(c.arg(0));
+    c.ret(static_cast<uint64_t>(static_cast<int64_t>(r)));
+}
+void h_fpurge(CallCtx& c) {
+    if (FILE* f = darwin::host_file(c.arg(0))) ::__fpurge(f);
+    darwin::sync_file(c.arg(0));
+    c.ret(0);
+}
+
 void add_data(ThunkManager& m, const char* name, size_t size, void (*init)(void*)) {
     m.add_data({name, size, init});
 }
@@ -1011,14 +1045,21 @@ void register_libsystem(ThunkManager& m) {
     add(m, "__assert_rtn", h_assert_rtn);
     add(m, "dyld_stub_binder", h_dyld_stub_binder, "", /*raw=*/true);
 
+    // stdio facades
+    add(m, "fclose", h_fclose);
+    add(m, "pclose", h_pclose);
+    add(m, "__swbuf", h_swbuf);
+    add(m, "__srget", h_srget);
+    add(m, "fpurge", h_fpurge);
+
     // ctype
     add(m, "__maskrune", h_maskrune);
     add(m, "__runetype", h_runetype);
 
     // data
-    add_data(m, "__stdinp", 8, [](void* p) { *static_cast<FILE**>(p) = stdin; });
-    add_data(m, "__stdoutp", 8, [](void* p) { *static_cast<FILE**>(p) = stdout; });
-    add_data(m, "__stderrp", 8, [](void* p) { *static_cast<FILE**>(p) = stderr; });
+    add_data(m, "__stdinp", 8, [](void* p) { *static_cast<darwin::DarwinFile**>(p) = &darwin::std_files()[0]; });
+    add_data(m, "__stdoutp", 8, [](void* p) { *static_cast<darwin::DarwinFile**>(p) = &darwin::std_files()[1]; });
+    add_data(m, "__stderrp", 8, [](void* p) { *static_cast<darwin::DarwinFile**>(p) = &darwin::std_files()[2]; });
     add_data(m, "__stack_chk_guard", 8, [](void* p) {
         uint64_t v = 0;
         if (::getentropy(&v, sizeof(v)) != 0) v = 0x00f1e2d3c4b5a697ull;

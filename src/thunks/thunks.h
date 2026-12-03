@@ -27,7 +27,7 @@ constexpr uint32_t kCallbackReturnSvc = 0xb0b;  // guest callback returned to na
 // Apple arm64 ABI passes them).
 //
 //   v void   i int32   u uint32   l int64/long   L uint64/size_t   p pointer
-//   f float  d double
+//   f float  d double   F FILE* (Darwin facade <-> host FILE*, see darwin/stdio.h)
 //   V  printf-style varargs (format = previous argument)
 //   A  printf-style va_list argument (format = previous argument)
 //   W  scanf-style varargs   B  scanf-style va_list argument

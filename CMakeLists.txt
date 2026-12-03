@@ -32,6 +32,7 @@ add_executable(boxarm
     src/darwin/abi.cpp
     src/darwin/process.cpp
     src/darwin/syscalls.cpp
+    src/darwin/stdio.cpp
     src/thunks/thunks.cpp
     src/thunks/libsystem.cpp
     src/thunks/libsystem_generic.c

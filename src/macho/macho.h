@@ -18,18 +18,36 @@ constexpr uint32_t CPU_SUBTYPE_ARM64_ALL = 0;
 constexpr uint32_t CPU_SUBTYPE_ARM64E = 2;
 
 constexpr uint32_t MH_EXECUTE = 2;
+constexpr uint32_t MH_DYLIB = 6;
+constexpr uint32_t MH_BUNDLE = 8;
 constexpr uint32_t MH_PIE = 0x200000;
 
 constexpr uint32_t LC_REQ_DYLD = 0x80000000;
 constexpr uint32_t LC_UNIXTHREAD = 0x5;
 constexpr uint32_t LC_LOAD_DYLIB = 0xc;
+constexpr uint32_t LC_ID_DYLIB = 0xd;
 constexpr uint32_t LC_LOAD_DYLINKER = 0xe;
 constexpr uint32_t LC_LOAD_WEAK_DYLIB = 0x18 | LC_REQ_DYLD;
 constexpr uint32_t LC_SEGMENT_64 = 0x19;
 constexpr uint32_t LC_REEXPORT_DYLIB = 0x1f | LC_REQ_DYLD;
+constexpr uint32_t LC_RPATH = 0x1c | LC_REQ_DYLD;
+constexpr uint32_t LC_LAZY_LOAD_DYLIB = 0x20;
+constexpr uint32_t LC_DYLD_INFO = 0x22;
+constexpr uint32_t LC_LOAD_UPWARD_DYLIB = 0x23 | LC_REQ_DYLD;
 constexpr uint32_t LC_DYLD_INFO_ONLY = 0x22 | LC_REQ_DYLD;
 constexpr uint32_t LC_MAIN = 0x28 | LC_REQ_DYLD;
+constexpr uint32_t LC_DYLD_EXPORTS_TRIE = 0x33 | LC_REQ_DYLD;
 constexpr uint32_t LC_DYLD_CHAINED_FIXUPS = 0x34 | LC_REQ_DYLD;
+
+constexpr uint32_t SECTION_TYPE = 0xff;
+constexpr uint32_t S_MOD_INIT_FUNC_POINTERS = 0x9;
+constexpr uint32_t S_INIT_FUNC_OFFSETS = 0x16;
+
+constexpr uint64_t EXPORT_SYMBOL_FLAGS_KIND_MASK = 0x03;
+constexpr uint64_t EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL = 0x01;
+constexpr uint64_t EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE = 0x02;
+constexpr uint64_t EXPORT_SYMBOL_FLAGS_REEXPORT = 0x08;
+constexpr uint64_t EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER = 0x10;
 
 constexpr int32_t VM_PROT_READ = 1;
 constexpr int32_t VM_PROT_WRITE = 2;
@@ -87,6 +105,19 @@ struct segment_command_64 {
     int32_t initprot;
     uint32_t nsects;
     uint32_t flags;
+};
+
+struct section_64 {
+    char sectname[16];
+    char segname[16];
+    uint64_t addr;
+    uint64_t size;
+    uint32_t offset;
+    uint32_t align;
+    uint32_t reloff;
+    uint32_t nreloc;
+    uint32_t flags;
+    uint32_t reserved1, reserved2, reserved3;
 };
 
 struct entry_point_command {

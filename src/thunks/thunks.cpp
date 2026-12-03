@@ -10,6 +10,7 @@
 #include "cpu/cpu.h"
 #include "darwin/abi.h"
 #include "darwin/process.h"
+#include "darwin/stdio.h"
 #include "log.h"
 
 namespace boxarm {
@@ -46,6 +47,8 @@ void generic_handler(CallCtx& c) {
     int last_int_index = -1;
     bool in_varargs = false;
     uint64_t* va = nullptr;
+    uint64_t files[4];
+    int nfiles = 0;
 
     for (size_t i = colon + 1; i < sig.size(); i++) {
         const char t = sig[i];
@@ -70,6 +73,12 @@ void generic_handler(CallCtx& c) {
         case 'l':
         case 'L':
         case 'p': na.add_int(last_int = r.next_int(8)); break;
+        case 'F': {  // Darwin FILE* facade -> host FILE*
+            const uint64_t g = r.next_int(8);
+            if (nfiles < 4) files[nfiles++] = g;
+            na.add_int(last_int = reinterpret_cast<uint64_t>(darwin::host_file(g)));
+            break;
+        }
         case 'f': na.add_fp(r.next_fp(4)); break;
         case 'd': na.add_fp(r.next_fp(8)); break;
         case 'V':
@@ -102,10 +111,12 @@ void generic_handler(CallCtx& c) {
     case 'l':
     case 'L':
     case 'p': c.ret(call_native_int(c.def.native, na)); break;
+    case 'F': c.ret(darwin::guest_file(reinterpret_cast<FILE*>(call_native_int(c.def.native, na)))); break;
     case 'f': c.ret_fp(zext32(call_native_fp(c.def.native, na))); break;
     case 'd': c.ret_fp(call_native_fp(c.def.native, na)); break;
     default: fatal("thunk %s: bad return type '%c'", c.def.name.c_str(), ret);
     }
+    for (int i = 0; i < nfiles; i++) darwin::sync_file(files[i]);
 }
 
 // --- format parsing ------------------------------------------------------------

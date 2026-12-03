@@ -15,7 +15,7 @@ namespace boxarm {
 // imports are bound to, and how traps are serviced.
 class Process {
 public:
-    Process(macho::LoadedImage image, std::unique_ptr<ThunkManager> thunks, std::unique_ptr<SyscallBackend> backend);
+    Process(macho::Program program, std::unique_ptr<ThunkManager> thunks, std::unique_ptr<SyscallBackend> backend);
     ~Process();
 
     // Builds the initial stack and registers, runs the main thread, returns
@@ -23,7 +23,8 @@ public:
     int run(const std::vector<std::string>& argv, char** envp);
 
     void request_exit(int status, Cpu& cpu);
-    const macho::LoadedImage& image() const { return image_; }
+    const macho::LoadedImage& image() const { return program_.main(); }
+    const macho::Program& program() const { return program_; }
     ThunkManager& thunks() { return *thunks_; }
 
     // CPU used for guest callbacks at nesting depth `depth` (>= 1).
@@ -34,13 +35,14 @@ public:
 
     // The guest's own argc/argv/envp/progname (for _NSGetArgv & co.).
     int guest_argc = 0;
-    uint64_t guest_argv = 0, guest_envp = 0, guest_progname = 0;
+    uint64_t guest_argv = 0, guest_envp = 0, guest_progname = 0, guest_apple = 0;
 
 private:
     void setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, char** envp);
     void handle_svc(Cpu& cpu, uint32_t imm);
+    void run_initializers();
 
-    macho::LoadedImage image_;
+    macho::Program program_;
     std::unique_ptr<ThunkManager> thunks_;
     std::unique_ptr<SyscallBackend> backend_;
     std::unique_ptr<Cpu> main_cpu_;

@@ -33,6 +33,7 @@
 
 #define T(name, sig) {#name, sig, (void*)(name)}
 #define TN(name, sig, native) {#name, sig, (void*)(native)}
+#define TS(str, sig, native) {str, sig, (void*)(native)}
 
 const struct boxarm_generic_thunk boxarm_generic_thunks[] = {
     /* string.h / strings.h */
@@ -62,20 +63,20 @@ const struct boxarm_generic_thunk boxarm_generic_thunks[] = {
     TN(_Exit, "v:i", _exit), T(getsubopt, "i:ppp"),
 
     /* stdio.h */
-    T(fopen, "p:pp"), T(fdopen, "p:ip"), T(freopen, "p:ppp"), T(fclose, "i:p"), T(fflush, "i:p"),
-    T(fread, "L:pLLp"), T(fwrite, "L:pLLp"), T(fgets, "p:pip"), T(fputs, "i:pp"), T(puts, "i:p"),
-    T(fputc, "i:ip"), T(putc, "i:ip"), T(putchar, "i:i"), T(fgetc, "i:p"), T(getc, "i:p"), T(getchar, "i:"),
-    T(ungetc, "i:ip"), T(putc_unlocked, "i:ip"), T(getc_unlocked, "i:p"), T(putchar_unlocked, "i:i"),
-    T(getchar_unlocked, "i:"), T(flockfile, "v:p"), T(funlockfile, "v:p"), T(fseek, "i:pli"), T(ftell, "l:p"),
-    T(fseeko, "i:pli"), T(ftello, "l:p"), T(rewind, "v:p"), T(feof, "i:p"), T(ferror, "i:p"),
-    T(clearerr, "v:p"), T(fileno, "i:p"), T(setvbuf, "i:ppiL"), T(setbuf, "v:pp"), T(setbuffer, "v:ppi"),
-    T(getline, "l:ppp"), T(getdelim, "l:ppip"), T(perror, "v:p"), T(remove, "i:p"),
-    T(rename, "i:pp"), T(tmpfile, "p:"), T(popen, "p:pp"), T(pclose, "i:p"), T(fmemopen, "p:pLp"),
-    T(open_memstream, "p:pp"), T(printf, "i:pV"), T(fprintf, "i:ppV"), T(sprintf, "i:ppV"),
+    T(fopen, "F:pp"), TS("fopen$DARWIN_EXTSN", "F:pp", fopen), T(fdopen, "F:ip"), T(freopen, "F:ppF"), T(fflush, "i:F"),
+    T(fread, "L:pLLF"), T(fwrite, "L:pLLF"), T(fgets, "p:piF"), T(fputs, "i:pF"), T(puts, "i:p"),
+    T(fputc, "i:iF"), T(putc, "i:iF"), T(putchar, "i:i"), T(fgetc, "i:F"), T(getc, "i:F"), T(getchar, "i:"),
+    T(ungetc, "i:iF"), T(putc_unlocked, "i:iF"), T(getc_unlocked, "i:F"), T(putchar_unlocked, "i:i"),
+    T(getchar_unlocked, "i:"), T(flockfile, "v:F"), T(funlockfile, "v:F"), T(fseek, "i:Fli"), T(ftell, "l:F"),
+    T(fseeko, "i:Fli"), T(ftello, "l:F"), T(rewind, "v:F"), T(feof, "i:F"), T(ferror, "i:F"),
+    T(clearerr, "v:F"), T(fileno, "i:F"), T(setvbuf, "i:FpiL"), T(setbuf, "v:Fp"), T(setbuffer, "v:Fpi"),
+    T(getline, "l:ppF"), T(getdelim, "l:ppiF"), T(perror, "v:p"), T(remove, "i:p"),
+    T(rename, "i:pp"), T(tmpfile, "F:"), T(popen, "F:pp"), T(fmemopen, "F:pLp"),
+    T(open_memstream, "F:pp"), T(printf, "i:pV"), T(fprintf, "i:FpV"), T(sprintf, "i:ppV"),
     T(snprintf, "i:pLpV"), T(dprintf, "i:ipV"), T(asprintf, "i:ppV"), TN(vprintf, "i:pA", printf),
-    TN(vfprintf, "i:ppA", fprintf), TN(vsprintf, "i:ppA", sprintf), TN(vsnprintf, "i:pLpA", snprintf),
-    TN(vasprintf, "i:ppA", asprintf), TN(vdprintf, "i:ipA", dprintf), T(scanf, "i:pW"), T(fscanf, "i:ppW"),
-    T(sscanf, "i:ppW"), TN(vscanf, "i:pB", scanf), TN(vfscanf, "i:ppB", fscanf), TN(vsscanf, "i:ppB", sscanf),
+    TN(vfprintf, "i:FpA", fprintf), TN(vsprintf, "i:ppA", sprintf), TN(vsnprintf, "i:pLpA", snprintf),
+    TN(vasprintf, "i:ppA", asprintf), TN(vdprintf, "i:ipA", dprintf), T(scanf, "i:pW"), T(fscanf, "i:FpW"),
+    T(sscanf, "i:ppW"), TN(vscanf, "i:pB", scanf), TN(vfscanf, "i:FpB", fscanf), TN(vsscanf, "i:ppB", sscanf),
 
     /* err.h */
     T(err, "v:ipV"), T(errx, "v:ipV"), T(warn, "v:pV"), T(warnx, "v:pV"), TN(verr, "v:ipA", err),

@@ -44,9 +44,9 @@ private:
 
 }  // namespace
 
-Process::Process(macho::LoadedImage image, std::unique_ptr<ThunkManager> thunks,
+Process::Process(macho::Program program, std::unique_ptr<ThunkManager> thunks,
                  std::unique_ptr<SyscallBackend> backend)
-    : image_(std::move(image)), thunks_(std::move(thunks)), backend_(std::move(backend)) {}
+    : program_(std::move(program)), thunks_(std::move(thunks)), backend_(std::move(backend)) {}
 
 Process::~Process() = default;
 
@@ -82,7 +82,7 @@ void Process::request_exit(int status, Cpu& cpu) {
 
 void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, char** envp) {
     // Stack, with an inaccessible guard region below it.
-    uint64_t stack_size = image_.stack_size ? image_.stack_size : kDefaultStackSize;
+    uint64_t stack_size = image().stack_size ? image().stack_size : kDefaultStackSize;
     stack_size = (stack_size + kPage - 1) & ~(kPage - 1);
     auto* base = static_cast<uint8_t*>(map_anon(stack_size + kGuardSize, PROT_NONE, "guest stack"));
     if (::mprotect(base + kGuardSize, stack_size, PROT_READ | PROT_WRITE) != 0)
@@ -95,14 +95,14 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
     std::vector<uint64_t> argv_ptrs, env_ptrs, apple_ptrs;
     for (const auto& a : argv) argv_ptrs.push_back(sb.push_string(a));
     for (char** e = envp; e && *e; e++) env_ptrs.push_back(sb.push_string(*e));
-    apple_ptrs.push_back(sb.push_string("executable_path=" + image_.path));
+    apple_ptrs.push_back(sb.push_string("executable_path=" + image().path));
 
     // Pointer area: [mach_header]? argc argv... 0 envp... 0 apple... 0
-    const bool push_mh = image_.entry_is_main;  // dyld-style start receives the header
+    const bool push_mh = image().entry_is_main;  // dyld-style start receives the header
     const size_t nwords = (push_mh ? 1 : 0) + 1 + argv_ptrs.size() + 1 + env_ptrs.size() + 1 + apple_ptrs.size() + 1;
     uint64_t sp = (sb.cur() - nwords * 8) & ~uint64_t(15);
     auto* w = reinterpret_cast<uint64_t*>(sp);
-    if (push_mh) *w++ = image_.mach_header;
+    if (push_mh) *w++ = image().mach_header;
     *w++ = argv_ptrs.size();
     const uint64_t argv_addr = reinterpret_cast<uint64_t>(w);
     for (auto p : argv_ptrs) *w++ = p;
@@ -118,13 +118,14 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
     guest_argv = argv_addr;
     guest_envp = env_addr;
     guest_progname = argv_ptrs.empty() ? 0 : argv_ptrs[0];
+    guest_apple = apple_addr;
 
     // Thread-specific data: Darwin's libpthread finds it through TPIDRRO_EL0.
     cpu.tpidrro_el0() = reinterpret_cast<uint64_t>(map_anon(kPage, PROT_READ | PROT_WRITE, "TSD"));
 
     cpu.set_sp(sp);
-    cpu.set_pc(image_.entry);
-    if (image_.entry_is_main) {
+    cpu.set_pc(image().entry);
+    if (image().entry_is_main) {
         auto* tramp = static_cast<uint32_t*>(map_anon(kPage, PROT_READ | PROT_WRITE, "exit trampoline"));
         std::memcpy(tramp, kExitTrampoline, sizeof(kExitTrampoline));
         ::mprotect(tramp, kPage, PROT_READ);
@@ -136,12 +137,25 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
     }
 }
 
+void Process::run_initializers() {
+    // As dyld does: dependencies first, each image's initializers in order,
+    // with (argc, argv, envp, apple, program vars).
+    for (const auto* img : program_.init_order) {
+        for (uint64_t fn : img->initializers) {
+            if (exited_) return;
+            BOXARM_INFO("initializer %#lx (%s)", fn, img->path.c_str());
+            call_guest(fn, {static_cast<uint64_t>(guest_argc), guest_argv, guest_envp, guest_apple, 0});
+        }
+    }
+}
+
 int Process::run(const std::vector<std::string>& argv, char** envp) {
     main_cpu_ = std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); });
     setup_main_thread(*main_cpu_, argv, envp);
     current_thread() = {this, main_cpu_.get(), 0};
     libsystem_process_started(*this);
-    main_cpu_->run();
+    run_initializers();
+    if (!exited_) main_cpu_->run();
     current_thread() = {};
     return exited_ ? exit_status_ : 0;
 }
