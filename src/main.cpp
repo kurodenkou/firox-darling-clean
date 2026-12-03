@@ -5,6 +5,8 @@
 // Runs arm64 Mach-O executables. Imports from libSystem are bound to thunks
 // that call native x86_64 code; raw `svc #0x80` traps go to the syscall layer.
 
+#include <dirent.h>
+
 #include <climits>
 #include <cstdlib>
 #include <algorithm>
@@ -162,12 +164,22 @@ int main(int argc, char** argv) {
             pos = colon + 1;
         }
     }
+    const std::vector<std::string> user_library_path = library_path;
     if (homebrew_prefix.empty()) homebrew_prefix = guess_homebrew_prefix(guest_argv[0]);
     if (homebrew_prefix.empty())
         if (const char* hp = getenv("BOXARM_HOMEBREW_PREFIX")) homebrew_prefix = hp;
     if (!homebrew_prefix.empty()) {
         BOXARM_INFO("Homebrew prefix %s", homebrew_prefix.c_str());
         library_path.push_back(homebrew_prefix + "/lib");
+        // Keg-only formulae (ncurses, readline...) are only under opt/.
+        if (DIR* d = opendir((homebrew_prefix + "/opt").c_str())) {
+            std::vector<std::string> kegs;
+            while (dirent* e = readdir(d))
+                if (e->d_name[0] != '.') kegs.push_back(homebrew_prefix + "/opt/" + e->d_name + "/lib");
+            closedir(d);
+            std::sort(kegs.begin(), kegs.end());
+            library_path.insert(library_path.end(), kegs.begin(), kegs.end());
+        }
     }
 
     // ncurses in Homebrew bottles looks for terminfo under /opt/homebrew;
@@ -190,8 +202,7 @@ int main(int argc, char** argv) {
     // same loader settings.
     std::vector<std::string> launcher;
     if (!homebrew_prefix.empty()) launcher.insert(launcher.end(), {"--homebrew-prefix", homebrew_prefix});
-    for (const auto& d : library_path)
-        if (d != homebrew_prefix + "/lib") launcher.insert(launcher.end(), {"-L", d});
+    for (const auto& d : user_library_path) launcher.insert(launcher.end(), {"-L", d});
     boxarm::set_exec_launcher(std::move(launcher));
     if (argv0) guest_argv[0] = argv0;
     if (!thunks->unimplemented().empty())

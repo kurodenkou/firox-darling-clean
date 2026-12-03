@@ -1,0 +1,17 @@
+bash 5.3 on darwin24.6.0
+1^2=1 2^2=4 3^2=9 
+3 two v
+hello, world HELLO, WORLD Hell0, W0rld World
+f(21) -> 42
+regex b
+extglob
+a b c 
+nested subst
+here|string
+procsub
+caught USR1
+killed: 143
+subshell: 7
+child bash N != parent
+sum 499500
+exit trap

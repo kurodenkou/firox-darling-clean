@@ -25,6 +25,8 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
+#include <cwchar>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -824,6 +826,43 @@ void h_twalk(CallCtx& c) {
 }
 
 // ---------------------------------------------------------------------------
+// swprintf: the wide format is narrowed (ASCII formats only), formatted by
+// the printf marshaller (wchar_t is 32-bit on both sides, so %ls/%lc pass
+// through), and widened back.
+// ---------------------------------------------------------------------------
+
+void swprintf_common(CallCtx& c, const uint64_t* slots) {
+    auto* out = gp<wchar_t>(c.arg(0));
+    const size_t n = c.arg(1);
+    const auto* wfmt = gp<const wchar_t>(c.arg(2));
+    std::string fmt;
+    for (const wchar_t* p = wfmt; *p; p++) {
+        if (*p > 0x7f) return fail(c, EILSEQ);
+        fmt += static_cast<char>(*p);
+    }
+    std::vector<char> buf(4096);
+    NativeArgs na;
+    na.add_int(hp(buf.data()));
+    na.add_int(buf.size());
+    na.add_int(0);
+    std::string storage;
+    na.ints[2] = hp(marshal_printf(fmt.c_str(), slots, na, storage));
+    const int len = static_cast<int>(call_native_int(reinterpret_cast<void*>(&::snprintf), na));
+    if (len < 0 || static_cast<size_t>(len) >= buf.size()) return fail(c, EOVERFLOW);
+    const size_t wn = ::mbstowcs(nullptr, buf.data(), 0);
+    if (wn == static_cast<size_t>(-1)) return fail(c, EILSEQ);
+    if (wn >= n) {
+        if (n) out[0] = 0;
+        return fail(c, EOVERFLOW);
+    }
+    ::mbstowcs(out, buf.data(), n);
+    c.ret(wn);
+}
+
+void h_swprintf(CallCtx& c) { swprintf_common(c, c.stack()); }
+void h_vswprintf(CallCtx& c) { swprintf_common(c, gp<const uint64_t>(c.arg(3))); }
+
+// ---------------------------------------------------------------------------
 // CoreFoundation: just enough for libintl's language lookup to conclude
 // "no preferences" (it checks every result for NULL).
 // ---------------------------------------------------------------------------
@@ -922,6 +961,9 @@ void register_libsystem_posix(ThunkManager& m) {
     add(m, "tfind", h_tree<tfind_>);
     add(m, "tdelete", h_tree<tdelete_>);
     add(m, "twalk", h_twalk);
+
+    add(m, "swprintf", h_swprintf);
+    add(m, "vswprintf", h_vswprintf);
 
     // CoreFoundation (libintl)
     add(m, "CFPreferencesCopyAppValue", h_ret0);

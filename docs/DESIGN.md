@@ -130,3 +130,38 @@ was simplified on purpose.
   were checked against Apple's open-source Libc/xnu headers, and link them
   against a `libSystem.tbd` generated from the thunk table, so they carry the
   same load commands and binds as programs built with Apple's SDK.
+
+## Implementation notes (Homebrew bash)
+
+- **Multiple images.** The executable keeps its preferred address. Each
+  dylib gets one reservation for its whole span and its segments are mapped
+  inside it, so the slide is one number. Chained `DYLD_CHAINED_PTR_64`
+  targets are vmaddrs (add the slide); `_64_OFFSET` targets are offsets (add
+  the header). Classic images run their rebase opcodes when slid. Every
+  image is mapped before any is bound, so binding can look at all export
+  tries; initializers then run dependencies-first, via `call_guest`.
+- **Native or emulated** is decided by install name: libSystem,
+  `/usr/lib/system/*`, libiconv and CoreFoundation/Foundation are native
+  thunks. Anything else is looked for as an arm64 file, and other `/usr/lib`
+  or `/System` names fall back to thunks (unknown functions trap with their
+  name). The thunk namespace is flat; per-library namespaces come with
+  Darling's frameworks.
+- **FILE facades.** Darwin inlines `__sputc`/`__sgetc`; a facade with `_r`
+  and `_w` pinned at 0 forces every inline access through `__swbuf`/`__srget`
+  without needing to share buffers with glibc. Thunks taking a `FILE*` use
+  the `F` signature letter.
+- **Signals** never run guest code in host signal context. The host handler
+  sets a pending bit and calls Dynarmic's `HaltExecution` on the running Cpu
+  (async-signal-safe: an atomic OR); `Run` returns at the next block, or
+  after the current svc callback. The Cpu's interrupt hook then calls the
+  guest handler on a nested Cpu, so the interrupted state is untouched and
+  resuming is just `Run` again. A siglongjmp whose target SP lies above the
+  nested Cpu's entry SP is recorded, the nested Cpu halts, and the outer Cpu
+  applies the jump. Signals for faults (SEGV, BUS, ILL, FPE, TRAP) are left
+  to boxARM/Dynarmic.
+- **exec** goes back through `/proc/self/exe --argv0 <name> -- <program>`,
+  passing on `--homebrew-prefix` and `-L`, because the kernel cannot exec
+  Mach-O. `fork` needs nothing: the whole emulator forks.
+- **Fastmem.** Dynarmic's `fastmem_pointer = 0` over a 64-bit space is exact
+  for an identity map; faults fall back to the callbacks (and that block is
+  recompiled without fastmem).

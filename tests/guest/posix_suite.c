@@ -109,6 +109,9 @@ static void test_locale_and_ids(void) {
     CHECK(confstr(_CS_PATH, path, sizeof path) > 1 && strstr(path, "/bin"));
     CHECK(pathconf("/", _PC_NAME_MAX) >= 255);
     CHECK(wcslen(L"wide") == 4 && wcscmp(L"a", L"b") < 0 && *wcschr(L"xyz", L'y') == L'y');
+    wchar_t wbuf[32];
+    CHECK(swprintf(wbuf, 32, L"%d-%ls-%s", 42, L"wide", "narrow") == 14 && wcscmp(wbuf, L"42-wide-narrow") == 0);
+    CHECK(swprintf(wbuf, 4, L"%s", "too long") == -1);
     imaxdiv_t d = imaxdiv(-17, 5);
     CHECK(d.quot == -3 && d.rem == -2);
     printf("locale/ids ok\n");

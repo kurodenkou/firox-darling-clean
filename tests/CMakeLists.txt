@@ -159,7 +159,7 @@ add_test(NAME missing_symbol COMMAND ${RUN} 127 "before the missing call\n" ${GU
 add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
     ${GUEST_syscalls})
 add_test(NAME posix_suite COMMAND ${RUN} 0
-    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n75 checks, 0 failed\n"
+    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n77 checks, 0 failed\n"
     ${GUEST_posix_suite} ${GUEST_DIR}/posix_suite.tmp)
 add_test(NAME signals COMMAND ${RUN} 0
     "delivery ok\nmasks ok\nasync ok\nsigchld ok\nresethand ok\nsiglongjmp ok\n21 checks, 0 failed\n"
@@ -169,4 +169,13 @@ add_test(NAME dylib_chained COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_c
 add_test(NAME dylib_opcodes COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_opcodes/main)
 if(LIPO)
     add_test(NAME universal_binary COMMAND ${RUN} 0 "Hello, boxARM!\n" ${GUEST_DIR}/fat_hello)
+endif()
+
+# Optional: real Homebrew bottles (tools/fetch-bottles.py <prefix> bash), e.g.
+#   cmake -DBOXARM_BREW_PREFIX=$HOME/arm64-brew ..
+set(BOXARM_BREW_PREFIX "" CACHE PATH "Homebrew prefix with arm64 bottles (bash) for extra tests")
+if(BOXARM_BREW_PREFIX AND EXISTS ${BOXARM_BREW_PREFIX}/bin/bash)
+    add_test(NAME brew_bash_smoke
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/brew/run_bash_smoke.sh $<TARGET_FILE:boxarm> ${BOXARM_BREW_PREFIX}/bin/bash
+                ${CMAKE_CURRENT_SOURCE_DIR}/brew)
 endif()

@@ -5,41 +5,81 @@ Darling is the OS layer (the "Wine"); boxARM translates arm64 to x86_64 with
 [Dynarmic](https://github.com/yuzu-mirror/dynarmic) (the "Box64/Rosetta").
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and milestones.
 
-## Status: Milestone 2 (CLI tools using libSystem)
+## Status: Homebrew's arm64 bash runs
 
-arm64 command-line programs that use libSystem run: their imports are bound
-to thunks that call native x86_64 glibc, translating the Darwin ABI on the
-way. 454 libSystem exports are implemented (339 through the generic
-signature-driven marshaller, 102 hand-written, 13 data symbols).
+Homebrew's arm64 bash 5.3 bottle runs under boxARM, with its arm64 dylibs
+(readline, history, ncursesw, libintl) emulated too. That covers both
+`bash -c`/scripts and interactive use: readline editing, history, tab
+completion, Ctrl-C, Ctrl-Z/`fg` job control, traps, pipes, command
+substitution, and running both Linux programs and other arm64 Mach-O
+programs. (`$MACHTYPE` says `aarch64-apple-darwin24.6.0`.)
+
+```bash
+tools/fetch-bottles.py ~/arm64-brew bash      # arm64_sequoia bottles + deps, SHA-256 checked
+```
+
+```bash
+build/boxarm ~/arm64-brew/bin/bash
+```
+
+639 libSystem/libiconv/CoreFoundation exports are implemented: most go
+through the generic signature-driven marshaller, the rest are hand-written
+where Darwin's structs, flags or constants differ from glibc's.
 
 What works:
 
-- **Loader:** thin arm64 or the arm64 slice of a universal binary, mapped at
-  its preferred addresses (guest address = host address). Rebases and binds
-  in both `LC_DYLD_CHAINED_FIXUPS` and classic `LC_DYLD_INFO_ONLY` form
-  (including lazy binds, resolved eagerly). Unknown imports bind to a stub
-  that names the function if it is ever called.
-- **Thunks:** each import is an 8-byte arm64 stub (`svc; ret`). Arguments are
-  moved from Apple arm64 (x0–x7, v0–v7, packed stack args, variadic args in
-  8-byte stack slots, `va_list` = pointer) to x86_64 SysV. printf- and
-  scanf-family calls are marshalled by parsing the format string (positional
-  args, `*` widths, Apple's 64-bit `long double`). errno is kept in Darwin
-  numbering on the guest side.
-- **Callbacks into guest code** (qsort/bsearch comparators, atexit,
-  pthread_once) run on a nested Dynarmic instance.
-- **Darwin ABI translation:** errno values, open/fcntl/`*at` flags,
-  `struct stat`, `struct dirent`, clock ids, sysconf names, signal numbers,
-  locale categories, rlimits, utsname, sysctlbyname (hw.ncpu, hw.memsize…),
-  pthread mutex/once layouts and static initializers, Darwin getopt globals
-  (no argv permutation, `optreset`), inline ctype via `_DefaultRuneLocale`,
-  `_FORTIFY_SOURCE` `__*_chk` entry points, stack protector, setjmp/longjmp
-  on guest registers, `__assert_rtn`, `_NSGetArgv` & co.
-- **Raw traps:** `svc #0x80` BSD syscalls and Mach traps still work for code
-  that issues them directly.
+- **Loader (a small dyld):**
+  - Loads a thin arm64 executable, or the arm64 slice of a universal binary, at its
+    preferred address (guest address = host address).
+  - Loads the arm64 dylibs it links: slid into free address space, with chained
+    or classic rebases.
+  - Binds two-level against those dylibs' export tries (re-exports, flat and weak lookups).
+  - Runs initializers dependencies-first.
+  - Install names are found through `@rpath`/`@loader_path`/`@executable_path`,
+    the `@@HOMEBREW_PREFIX@@` placeholder in bottles (prefix guessed from a
+    `.../Cellar/...` path, or `--homebrew-prefix`), `-L` dirs, and aliases for
+    macOS system libraries shipped under other names
+    (`/usr/lib/libncurses.5.4.dylib` → `libncursesw.6.dylib`).
+  - libSystem, libiconv and CoreFoundation bind to native thunks.
+- **Thunks:**
+  - Each import is an 8-byte arm64 stub (`svc; ret`).
+  - Arguments are moved from Apple arm64 (x0–x7, v0–v7, packed stack args,
+    variadic args in 8-byte stack slots, `va_list` = pointer) to x86_64 SysV.
+  - printf/scanf/swprintf calls are marshalled by parsing the format string.
+  - Integer-only signatures take a direct-call fast path.
+  - errno stays in Darwin numbering on the guest side.
+- **Darwin `FILE`:** the guest sees Darwin-layout `struct __sFILE` facades over host
+  streams, so Darwin's inline `getc_unlocked`/`putc_unlocked`/`feof_unlocked`
+  macros work.
+- **Signals:**
+  - Guest handlers run at the next block boundary, or as soon as the blocking call
+    returns, on a nested CPU with the handler's mask applied.
+  - Host masks are real (`sigprocmask`, `sigsuspend`, `sigpending`).
+  - siglongjmp out of a handler unwinds correctly.
+  - `SA_RESETHAND`, `SA_RESTART` and siginfo are supported, as are wait statuses with
+    translated signal numbers.
+- **exec:** arm64 Mach-O programs (and `#!` scripts with an arm64 interpreter)
+  are re-launched through boxarm with the same loader settings. Linux
+  programs exec natively.
+- **Darwin ABI translation:**
+  - Values and flags: errno, open/fcntl/`*at` flags, clocks, sysconf/pathconf/confstr,
+    nl_langinfo, locale_t masks.
+  - Structs: `struct stat`, `struct dirent`, termios (flags, c_cc, speeds), regex
+    (`regex_t`, 64-bit `regmatch_t`), passwd, sockaddr (`sa_len`) and addrinfo,
+    timeval-taking calls.
+  - fnmatch flags, rlimits, utsname and sysctl, pthread mutex/rwlock/once layouts,
+    getopt globals.
+  - `_FORTIFY_SOURCE` entry points, stack protector, setjmp/longjmp, terminal ioctls.
+- **Callbacks into guest code** (qsort, tsearch, atexit, pthread_once,
+  signal handlers) run on a nested Dynarmic instance.
+- **Speed:**
+  - Dynarmic fastmem over the identity map: direct host loads and stores.
+  - A tight bash loop runs about 9× slower than native bash; startup is ~0.14 s.
 
-Not yet: threads (`pthread_create` fails with EAGAIN), delivery of guest
-signal handlers, thread-local variables (`__tlv_bootstrap`), C++ runtime,
-Objective-C, frameworks beyond libSystem, the commpage, arm64e.
+Not yet: threads (`pthread_create` fails with EAGAIN), thread-local variables
+(`__tlv_bootstrap`), `dlopen` of arm64 plugins, C++ runtime, Objective-C,
+frameworks beyond the CoreFoundation stubs libintl needs, the commpage,
+arm64e.
 
 The native side is the host's glibc for now. Darling's x86_64 libSystem is
 the intended target for full macOS semantics; the thunk layer does not
@@ -69,6 +109,9 @@ ninja -C build
 cd build && ctest --output-on-failure
 ```
 
+With bottles fetched (see above), `-DBOXARM_BREW_PREFIX=<prefix>` adds a
+test that runs a bash script through the real Homebrew bash.
+
 ## Run
 
 ```bash
@@ -88,9 +131,12 @@ build/boxarm -v -s build/tests/guest/hello_libc
 src/macho/     Mach-O definitions, loader and import binding
 src/cpu/       Dynarmic wrapper: one Cpu per guest thread (plus nested ones for callbacks)
 src/darwin/    Process setup (stack, TSD, entry), svc dispatch, Darwin<->Linux ABI values
-src/thunks/    Thunk runtime (stubs, marshalling, callbacks) and the libSystem tables
-tests/guest/   arm64 test programs: freestanding (raw svc) and libSystem-based
+src/thunks/    Thunk runtime (stubs, marshalling, callbacks), the libSystem tables,
+               signals, exec
+tests/guest/   arm64 test programs: freestanding (raw svc), libSystem-based, a dylib
 tests/sdk/     Mini Darwin-ABI headers used to build the libSystem-based tests
+tests/brew/    Smoke test for Homebrew's bash (optional)
+tools/         fetch-bottles.py: arm64 Homebrew bottles into a prefix
 externals/     Dynarmic (submodule)
 ```
 
