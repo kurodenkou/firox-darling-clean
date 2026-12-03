@@ -45,6 +45,49 @@ add_guest(syscalls guest/syscalls.c)
 add_guest(imports guest/imports.c -undefined dynamic_lookup)
 add_guest(imports_chained guest/imports.c -undefined dynamic_lookup -fixup_chains)
 
+# --- Milestone 2: programs built against the mini SDK and libSystem.tbd ------
+# libSystem.tbd is generated from the thunk table, so test programs link
+# exactly like macOS programs: LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib and
+# two-level-namespace binds.
+execute_process(COMMAND ${GUEST_CLANG} -print-resource-dir OUTPUT_VARIABLE CLANG_RESOURCE_DIR
+                OUTPUT_STRIP_TRAILING_WHITESPACE)
+set(LIBSYSTEM_TBD ${GUEST_DIR}/libSystem.tbd)
+add_custom_command(
+    OUTPUT ${LIBSYSTEM_TBD}
+    COMMAND $<TARGET_FILE:boxarm> --print-libsystem-tbd > ${LIBSYSTEM_TBD}
+    DEPENDS boxarm
+    COMMENT "Generating libSystem.tbd from the thunk table"
+    VERBATIM)
+add_custom_target(libsystem_tbd ALL DEPENDS ${LIBSYSTEM_TBD})
+
+set(SDK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
+file(GLOB_RECURSE SDK_HEADERS ${SDK_DIR}/*.h)
+
+# add_sdk_guest(<name> <source> [LDFLAGS flags...])
+function(add_sdk_guest name src)
+    cmake_parse_arguments(ARG "" "" "LDFLAGS" ${ARGN})
+    set(obj ${GUEST_DIR}/${name}.o)
+    set(exe ${GUEST_DIR}/${name})
+    set(cflags ${GUEST_TARGET} -nostdinc -isystem ${CLANG_RESOURCE_DIR}/include -isystem ${SDK_DIR}
+               -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wall)
+    add_custom_command(
+        OUTPUT ${exe}
+        COMMAND ${GUEST_CLANG} ${cflags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${src} -o ${obj}
+        COMMAND ${GUEST_LINK} -arch arm64 -platform_version macos 11.0 11.0 ${ARG_LDFLAGS} ${obj}
+                ${LIBSYSTEM_TBD} -o ${exe}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${SDK_HEADERS} ${LIBSYSTEM_TBD}
+        COMMENT "Building arm64 Mach-O ${name} (mini SDK)"
+        VERBATIM)
+    add_custom_target(guest_${name} ALL DEPENDS ${exe})
+    set(GUEST_${name} ${exe} PARENT_SCOPE)
+endfunction()
+
+add_sdk_guest(hello_libc guest/hello_libc.c)
+add_sdk_guest(libc_suite guest/libc_suite.c LDFLAGS -fixup_chains)
+add_sdk_guest(libc_suite_opcodes guest/libc_suite.c)
+add_sdk_guest(wc guest/wc.c)
+add_sdk_guest(missing guest/missing.c LDFLAGS -undefined dynamic_lookup)
+
 # A universal binary with an x86_64 slice first, to prove slice selection.
 if(LIPO)
     add_custom_command(
@@ -70,9 +113,23 @@ add_test(NAME cmain_opcodes COMMAND ${RUN} 42
     "argc=1\nargv[0]=${GUEST_cmain_opcodes}\nfib(20)=6765\ndescending: 21 13 8 5 3 2 1\n"
     ${GUEST_cmain_opcodes})
 set_tests_properties(cmain_args PROPERTIES ENVIRONMENT "BOXARM_TEST=yes")
-# Images that import symbols must be refused cleanly until Milestone 2.
-add_test(NAME imports_rejected COMMAND ${RUN} 127 "" ${GUEST_imports})
-add_test(NAME imports_rejected_chained COMMAND ${RUN} 127 "" ${GUEST_imports_chained})
+# Flat-namespace imports bind by name.
+add_test(NAME flat_lookup COMMAND ${RUN} 0 "flat lookup ok\n" ${GUEST_imports})
+add_test(NAME flat_lookup_chained COMMAND ${RUN} 0 "flat lookup ok\n" ${GUEST_imports_chained})
+
+# Milestone 2
+add_test(NAME hello_libc COMMAND ${RUN} 2
+    "Hello from arm64! 2 + 3 = 5, pi ~ 3.14159, e ~ 2.71828\nputs works too\n" ${GUEST_hello_libc} a b)
+set(SUITE_OUT "strings ok\nprintf ok\nconversions ok\nmemory ok\ncallbacks ok\nctype ok\nerrno ok\nfiles ok\ntime ok\nmath ok\nsetjmp ok\npthread ok\ngetopt ok\nsystem ok\natexit handler ran (117 checks, 0 failed)\n")
+add_test(NAME libc_suite COMMAND ${RUN} 0 "${SUITE_OUT}" ${GUEST_libc_suite})
+add_test(NAME libc_suite_opcodes COMMAND ${RUN} 0 "${SUITE_OUT}" ${GUEST_libc_suite_opcodes})
+set_tests_properties(libc_suite libc_suite_opcodes PROPERTIES ENVIRONMENT "BOXARM_TEST=yes")
+set(DATA ${CMAKE_CURRENT_SOURCE_DIR}/data)
+add_test(NAME wc COMMAND ${RUN} 0
+    "       4       9      45 ${DATA}/sample.txt\n       1       3      14 ${DATA}/small.txt\n       5      12      59 total\n"
+    ${GUEST_wc} ${DATA}/sample.txt ${DATA}/small.txt)
+add_test(NAME wc_lines COMMAND ${RUN} 0 "       4 ${DATA}/sample.txt\n" ${GUEST_wc} -l ${DATA}/sample.txt)
+add_test(NAME missing_symbol COMMAND ${RUN} 127 "before the missing call\n" ${GUEST_missing})
 add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
     ${GUEST_syscalls})
 if(LIPO)

@@ -1,0 +1,161 @@
+// Box64-style "wrapped libraries": guest imports bind to tiny arm64 stubs
+// (`svc #kThunkSvc; ret`). The svc lands here, the arguments are marshalled
+// from the Apple arm64 calling convention to x86_64 SysV and a native
+// function runs. Native library code = native speed.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "macho/loader.h"
+
+namespace boxarm {
+
+class Cpu;
+class Process;
+class ThunkManager;
+
+constexpr uint32_t kThunkSvc = 0xb0a;           // guest called a thunk stub
+constexpr uint32_t kCallbackReturnSvc = 0xb0b;  // guest callback returned to native code
+
+// ---------------------------------------------------------------------------
+// Signatures. Return type, ':', named argument types, optional '.' and the
+// types of variadic arguments (read from the stack, 8 bytes each, as the
+// Apple arm64 ABI passes them).
+//
+//   v void   i int32   u uint32   l int64/long   L uint64/size_t   p pointer
+//   f float  d double
+//   V  printf-style varargs (format = previous argument)
+//   A  printf-style va_list argument (format = previous argument)
+//   W  scanf-style varargs   B  scanf-style va_list argument
+//
+// e.g. "L:p" strlen, "i:pV" printf, "i:pA" vprintf, "i:pi.i" open.
+// ---------------------------------------------------------------------------
+
+struct CallCtx;
+using ThunkHandler = void (*)(CallCtx&);
+
+struct ThunkDef {
+    std::string name;       // C name, without the Mach-O leading underscore
+    std::string sig;        // for the generic handler (and documentation)
+    void* native = nullptr; // native function for the generic handler
+    ThunkHandler handler = nullptr;  // custom handler; nullptr = generic
+    const void* data = nullptr;      // handler-specific
+    bool raw_name = false;           // `name` is already the Mach-O spelling (asm symbols)
+};
+
+struct DataDef {
+    std::string name;
+    size_t size;
+    void (*init)(void* cell);
+};
+
+// Native argument lists for x86_64 SysV: integer class and SSE class.
+struct NativeArgs {
+    static constexpr int kMaxInt = 16, kMaxFp = 8;
+    uint64_t ints[kMaxInt] = {};
+    uint64_t fps[kMaxFp] = {};  // raw bits; floats in the low 32
+    int nint = 0, nfp = 0;
+
+    void add_int(uint64_t v);
+    void add_fp(uint64_t bits);
+};
+
+uint64_t call_native_int(void* fn, const NativeArgs& a);
+uint64_t call_native_fp(void* fn, const NativeArgs& a);  // returns xmm0 bits
+
+// Reads guest arguments in order following AAPCS64 as modified by Apple:
+// x0-x7 / v0-v7, then the stack, where named arguments are packed at their
+// natural size and alignment and variadic ones take 8-byte slots.
+class GuestArgReader {
+public:
+    explicit GuestArgReader(Cpu& cpu);
+    uint64_t next_int(int size = 8);
+    uint64_t next_fp(int size = 8);
+    uint64_t* varargs();  // first variadic slot (after the named stack args)
+
+private:
+    Cpu& cpu_;
+    int ngrn_ = 0, nsrn_ = 0;
+    uint64_t stack_off_ = 0;
+};
+
+struct CallCtx {
+    Process& proc;
+    Cpu& cpu;
+    const ThunkDef& def;
+
+    uint64_t arg(int i) const;       // x0..x7
+    uint64_t fp_arg(int i) const;    // v0..v7 low 64 bits
+    uint64_t* stack() const;         // guest sp
+    void ret(uint64_t v);
+    void ret_fp(uint64_t bits);
+};
+
+// printf/scanf marshalling: classifies conversions in `fmt`, pulls the
+// matching 8-byte slots from `slots`, and appends them to `out`. May rewrite
+// the format (Apple long double == double); returns the format to pass.
+const char* marshal_printf(const char* fmt, const uint64_t* slots, NativeArgs& out, std::string& storage);
+void marshal_scanf(const char* fmt, const uint64_t* slots, NativeArgs& out, std::string& storage);
+
+// Runs guest code at `fn` from inside a native call (callbacks: qsort
+// comparators, atexit handlers, pthread_once...). Returns x0.
+uint64_t call_guest(uint64_t fn, std::initializer_list<uint64_t> args);
+
+class ThunkManager {
+public:
+    ThunkManager();
+
+    void add(ThunkDef def);
+    void add_data(DataDef def);
+
+    // Binds an import to a stub or data cell. Unknown symbols get a stub that
+    // reports the name if the guest ever calls it.
+    uint64_t resolve(const macho::BindRequest& req);
+
+    // svc #kThunkSvc entry point.
+    void invoke(Process& proc, Cpu& cpu);
+
+    uint64_t callback_return_stub() const { return stub_base_; }
+    void* data_cell(const std::string& name) const;  // after resolve(); nullptr if never bound
+
+    // Every exported name, Mach-O spelling, sorted (for libSystem.tbd).
+    std::vector<std::string> exported_names() const;
+    const std::vector<std::string>& unimplemented() const { return missing_; }
+
+private:
+    struct Stub {
+        const ThunkDef* def;  // nullptr = unimplemented
+        std::string name;
+    };
+
+    uint64_t new_stub(const ThunkDef* def, const std::string& name);
+
+    std::unordered_map<std::string, ThunkDef> funcs_;    // key: Mach-O name
+    std::unordered_map<std::string, DataDef> data_;      // key: Mach-O name
+    std::unordered_map<std::string, uint64_t> bound_;    // key: Mach-O name -> address
+    std::vector<Stub> stubs_;
+    std::vector<std::string> missing_;
+    uint64_t stub_base_ = 0, stub_cap_ = 0;
+    uint8_t* data_base_ = nullptr;
+    size_t data_used_ = 0, data_cap_ = 0;
+};
+
+// The guest thread currently executing on this host thread.
+struct GuestThread {
+    Process* proc = nullptr;
+    Cpu* cpu = nullptr;
+    int depth = 0;
+};
+GuestThread& current_thread();
+
+// Darwin errno for the current thread; __error() returns its address.
+int* darwin_errno_location();
+
+// Populates `m` with every libSystem export boxARM implements.
+void register_libsystem(ThunkManager& m);
+
+}  // namespace boxarm

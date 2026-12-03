@@ -18,7 +18,7 @@ public:
     // Called for `svc #imm`. PC already points past the svc.
     using SvcHandler = std::function<void(Cpu&, uint32_t imm)>;
 
-    explicit Cpu(SvcHandler svc);
+    explicit Cpu(SvcHandler svc, size_t code_cache_size = 128u << 20);
     ~Cpu();
     Cpu(const Cpu&) = delete;
     Cpu& operator=(const Cpu&) = delete;
@@ -33,6 +33,8 @@ public:
     void set_sp(uint64_t v);
     uint64_t pc() const;
     void set_pc(uint64_t v);
+    std::array<uint64_t, 2> vec(int i) const;  // v0..v31 as {low, high}
+    void set_vec(int i, std::array<uint64_t, 2> v);
     uint32_t nzcv() const;
     void set_nzcv(uint32_t v);
     void set_carry(bool c);

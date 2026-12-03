@@ -21,9 +21,11 @@ void* map_anon(uint64_t size, int prot, const char* what) {
     return p;
 }
 
-// `mov x16, #1 ; svc #0x80` — returning from main() lands here and calls
-// exit(x0), as dyld's start does.
-constexpr uint32_t kExitTrampoline[] = {0xd2800030, 0xd4001001};
+// Returning from main() lands here: `svc #kMainReturnSvc`, which runs the
+// libSystem exit path (atexit handlers) with x0 as the status, as dyld's
+// start does by calling exit().
+constexpr uint32_t kMainReturnSvc = 0xb0c;
+constexpr uint32_t kExitTrampoline[] = {0xd4000001 | (kMainReturnSvc << 5), 0xd4000001 | (kMainReturnSvc << 5)};
 
 class StackBuilder {
 public:
@@ -42,10 +44,35 @@ private:
 
 }  // namespace
 
-Process::Process(macho::LoadedImage image, std::unique_ptr<SyscallBackend> backend)
-    : image_(std::move(image)), backend_(std::move(backend)) {}
+Process::Process(macho::LoadedImage image, std::unique_ptr<ThunkManager> thunks,
+                 std::unique_ptr<SyscallBackend> backend)
+    : image_(std::move(image)), thunks_(std::move(thunks)), backend_(std::move(backend)) {}
 
 Process::~Process() = default;
+
+void Process::handle_svc(Cpu& cpu, uint32_t imm) {
+    switch (imm) {
+    case 0x80: dispatch_svc(*this, *backend_, cpu, imm); break;
+    case kThunkSvc: thunks_->invoke(*this, cpu); break;
+    case kCallbackReturnSvc: cpu.halt(); break;
+    case kMainReturnSvc: libsystem_main_returned(*this, cpu, static_cast<int>(cpu.reg(0))); break;
+    default: dispatch_svc(*this, *backend_, cpu, imm); break;  // reports the bad svc
+    }
+}
+
+Cpu& Process::nested_cpu(int depth) {
+    if (depth < 1) fatal("nested_cpu(%d)", depth);
+    if (depth > 64) fatal("guest callbacks nested more than 64 deep");
+    while (static_cast<int>(nested_.size()) < depth)
+        nested_.push_back(std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); },
+                                                32u << 20));
+    return *nested_[depth - 1];
+}
+
+void Process::invalidate(uint64_t addr, uint64_t size) {
+    if (main_cpu_) main_cpu_->invalidate(addr, size);
+    for (auto& c : nested_) c->invalidate(addr, size);
+}
 
 void Process::request_exit(int status, Cpu& cpu) {
     exit_status_ = status;
@@ -87,6 +114,11 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
     for (auto p : apple_ptrs) *w++ = p;
     *w++ = 0;
 
+    guest_argc = static_cast<int>(argv_ptrs.size());
+    guest_argv = argv_addr;
+    guest_envp = env_addr;
+    guest_progname = argv_ptrs.empty() ? 0 : argv_ptrs[0];
+
     // Thread-specific data: Darwin's libpthread finds it through TPIDRRO_EL0.
     cpu.tpidrro_el0() = reinterpret_cast<uint64_t>(map_anon(kPage, PROT_READ | PROT_WRITE, "TSD"));
 
@@ -105,10 +137,12 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
 }
 
 int Process::run(const std::vector<std::string>& argv, char** envp) {
-    main_cpu_ = std::make_unique<Cpu>(
-        [this](Cpu& cpu, uint32_t imm) { dispatch_svc(*this, *backend_, cpu, imm); });
+    main_cpu_ = std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); });
     setup_main_thread(*main_cpu_, argv, envp);
+    current_thread() = {this, main_cpu_.get(), 0};
+    libsystem_process_started(*this);
     main_cpu_->run();
+    current_thread() = {};
     return exited_ ? exit_status_ : 0;
 }
 

@@ -91,3 +91,42 @@ was simplified on purpose.
   the URL to a Firox-owned fork once patches are needed.
 - **Not done yet:** commpage, arm64e (non-hint PAC instructions), signals,
   threads, `stat`-family struct translation.
+
+## Implementation notes (Milestone 2)
+
+- **Native target.** Darling is not part of this environment, so thunks call
+  the host's glibc and translate the Darwin ABI themselves. The thunk layer
+  (stubs, marshalling, callbacks) does not care what it calls; pointing it at
+  Darling's x86_64 libSystem later replaces the translation code, not the
+  mechanism.
+- **Binding.** The loader walks chained fixups or classic bind/lazy-bind
+  opcodes and asks a resolver for each import. Lazy binds are resolved at
+  load time, so `dyld_stub_binder` is never reached. Weak binds (coalescing
+  across images) are skipped. Unknown imports get a stub that stops with the
+  symbol's name when called, as Box64 does; loading never fails on them.
+- **Stubs.** `svc #0xb0a; ret` per import, 8 bytes each, in one area; the
+  stub index comes from the PC. x30 is untouched, so the stub's `ret` returns
+  to the caller, and handlers that change registers (longjmp) just set them.
+- **Signatures.** Box64-style strings (`"i:pV"` = int printf(ptr, ...)).
+  Integer and FP arguments are classified separately (both ABIs do this), so
+  order within each class carries over. The native call goes through a
+  variadic prototype with 6 integer + 8 FP register arguments + 10 stack
+  integers, so the compiler sets `%al` for variadic natives like printf.
+- **printf/scanf.** The format is parsed to learn each argument's class;
+  Apple passes all variadic arguments in 8-byte stack slots and `va_list` is
+  a plain pointer to them, so `v*printf` reuses the same path and calls the
+  non-`v` native. `long double` is 64-bit on Apple arm64: printf drops `L`,
+  scanf turns `%Lf` into `%lf`. More than 8 FP arguments in one call is not
+  supported yet.
+- **errno.** The guest sees a thread-local Darwin errno (`__error()`); each
+  thunk call loads it into host errno (translated) and stores it back only if
+  the native call changed it.
+- **Callbacks.** `call_guest()` runs guest code on a second Dynarmic instance
+  per nesting depth (Dynarmic's `Run` is not re-entrant), with SP below the
+  caller's frame and LR at a stub that halts that instance.
+- **main() returning** goes through a trampoline that runs the guest's
+  atexit handlers before exiting, as dyld's `start` does via `exit()`.
+- **Tests** build Mach-O programs on Linux against a mini SDK whose layouts
+  were checked against Apple's open-source Libc/xnu headers, and link them
+  against a `libSystem.tbd` generated from the thunk table, so they carry the
+  same load commands and binds as programs built with Apple's SDK.

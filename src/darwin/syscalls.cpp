@@ -23,6 +23,7 @@
 #include <cstring>
 
 #include "cpu/cpu.h"
+#include "darwin/abi.h"
 #include "darwin/process.h"
 #include "log.h"
 
@@ -30,58 +31,12 @@ namespace boxarm {
 
 namespace {
 
-// --- errno -------------------------------------------------------------------
-
-struct ErrnoPair {
-    int linux_value, darwin_value;
-};
-constexpr ErrnoPair kErrnoMap[] = {
-    {EAGAIN, 35},       {EDEADLK, 11},       {ENAMETOOLONG, 63},   {ENOLCK, 77},        {ENOSYS, 78},
-    {ENOTEMPTY, 66},    {ELOOP, 62},         {EOPNOTSUPP, 102},    {EINPROGRESS, 36},   {EALREADY, 37},
-    {ENOTSOCK, 38},     {EDESTADDRREQ, 39},  {EMSGSIZE, 40},       {EPROTOTYPE, 41},    {ENOPROTOOPT, 42},
-    {EPROTONOSUPPORT, 43}, {EAFNOSUPPORT, 47}, {EADDRINUSE, 48},   {EADDRNOTAVAIL, 49}, {ENETDOWN, 50},
-    {ENETUNREACH, 51},  {ECONNABORTED, 53},  {ECONNRESET, 54},     {ENOBUFS, 55},       {EISCONN, 56},
-    {ENOTCONN, 57},     {ETIMEDOUT, 60},     {ECONNREFUSED, 61},   {EHOSTUNREACH, 65},  {EOVERFLOW, 84},
-    {EILSEQ, 92},       {ECANCELED, 89},     {EDQUOT, 69},         {ESTALE, 70},        {EIDRM, 90},
-    {ENOMSG, 91},
-};
-
 constexpr int kDarwinENOSYS = 78;
 
-// --- flag translation ----------------------------------------------------------
-
 namespace dw {
-constexpr int D_O_NONBLOCK = 0x4, D_O_APPEND = 0x8, D_O_NOFOLLOW = 0x100, D_O_CREAT = 0x200, D_O_TRUNC = 0x400,
-              D_O_EXCL = 0x800, D_O_NOCTTY = 0x20000, D_O_DIRECTORY = 0x100000, D_O_CLOEXEC = 0x1000000;
-constexpr int D_MAP_SHARED = 0x1, D_MAP_PRIVATE = 0x2, D_MAP_FIXED = 0x10, D_MAP_NORESERVE = 0x40, D_MAP_JIT = 0x800,
+constexpr int D_MAP_SHARED = 0x1, D_MAP_PRIVATE = 0x2, D_MAP_FIXED = 0x10, D_MAP_NORESERVE = 0x40,
               D_MAP_ANON = 0x1000;
-constexpr int D_F_DUPFD_CLOEXEC = 67;
-constexpr int D_AT_FDCWD = -2;
-constexpr unsigned long D_TIOCGWINSZ = 0x40087468, D_TIOCGETA = 0x40487413;
 }  // namespace dw
-
-struct FlagPair {
-    int darwin_value, linux_value;
-};
-constexpr FlagPair kOpenFlags[] = {
-    {dw::D_O_NONBLOCK, O_NONBLOCK}, {dw::D_O_APPEND, O_APPEND},     {dw::D_O_NOFOLLOW, O_NOFOLLOW},
-    {dw::D_O_CREAT, O_CREAT},       {dw::D_O_TRUNC, O_TRUNC},       {dw::D_O_EXCL, O_EXCL},
-    {dw::D_O_NOCTTY, O_NOCTTY},     {dw::D_O_DIRECTORY, O_DIRECTORY}, {dw::D_O_CLOEXEC, O_CLOEXEC},
-};
-
-int open_flags_to_linux(int f) {
-    int out = f & O_ACCMODE;
-    for (auto [d, l] : kOpenFlags)
-        if (f & d) out |= l;
-    return out;
-}
-
-int open_flags_to_darwin(int f) {
-    int out = f & O_ACCMODE;
-    for (auto [d, l] : kOpenFlags)
-        if (f & l) out |= d;
-    return out;
-}
 
 int map_flags_to_linux(int f) {
     int out = 0;
@@ -90,7 +45,7 @@ int map_flags_to_linux(int f) {
     if (f & dw::D_MAP_FIXED) out |= MAP_FIXED;
     if (f & dw::D_MAP_NORESERVE) out |= MAP_NORESERVE;
     if (f & dw::D_MAP_ANON) out |= MAP_ANONYMOUS;
-    // MAP_JIT: guest code never runs natively, nothing to do.
+    // MAP_JIT (0x800): guest code never runs natively, nothing to do.
     return out;
 }
 
@@ -101,10 +56,6 @@ int prot_to_linux(int p) { return p & (PROT_READ | PROT_WRITE); }
 BsdResult from_linux(long r) {
     if (r < 0) return BsdResult::err(darwin_errno(errno));
     return BsdResult::ok(static_cast<uint64_t>(r));
-}
-
-int linux_dirfd(uint64_t fd) {
-    return static_cast<int>(fd) == dw::D_AT_FDCWD ? AT_FDCWD : static_cast<int>(fd);
 }
 
 const char* gstr(uint64_t p) { return reinterpret_cast<const char*>(p); }
@@ -118,13 +69,7 @@ uint32_t g_next_reply_port = 0x1003;
 
 }  // namespace
 
-int darwin_errno(int linux_errno) {
-    if (linux_errno >= 1 && linux_errno <= 34 && linux_errno != EAGAIN) return linux_errno;
-    for (auto [l, d] : kErrnoMap)
-        if (l == linux_errno) return d;
-    BOXARM_WARN("no Darwin mapping for Linux errno %d", linux_errno);
-    return 5;  // EIO
-}
+int darwin_errno(int linux_errno) { return darwin::errno_from_linux(linux_errno); }
 
 void dispatch_svc(Process& proc, SyscallBackend& backend, Cpu& cpu, uint32_t imm) {
     if (imm != 0x80) {
@@ -175,10 +120,10 @@ BsdResult LinuxBackend::bsd(Process& proc, Cpu& cpu, int number, const uint64_t*
 
     case 5:    // open
     case 398:  // open_nocancel
-        return from_linux(::open(gstr(a[0]), open_flags_to_linux(int(a[1])), mode_t(a[2])));
+        return from_linux(::open(gstr(a[0]), darwin::open_flags_to_linux(int(a[1])), mode_t(a[2])));
 
     case 463:  // openat
-        return from_linux(::openat(linux_dirfd(a[0]), gstr(a[1]), open_flags_to_linux(int(a[2])), mode_t(a[3])));
+        return from_linux(::openat(darwin::at_fd_to_linux(int64_t(a[0])), gstr(a[1]), darwin::open_flags_to_linux(int(a[2])), mode_t(a[3])));
 
     case 6:    // close
     case 399:  // close_nocancel
@@ -198,14 +143,14 @@ BsdResult LinuxBackend::bsd(Process& proc, Cpu& cpu, int number, const uint64_t*
     case 33:  // access
         return from_linux(::access(gstr(a[0]), int(a[1])));
 
-    case 37:  // kill (signal numbers 1-15 match; others need a table)
-        return from_linux(::kill(pid_t(a[0]), int(a[1])));
+    case 37:  // kill
+        return from_linux(::kill(pid_t(a[0]), darwin::signal_to_linux(int(a[1]))));
 
     case 54: {  // ioctl
         const int fd = int(a[0]);
         switch (a[1]) {
-        case dw::D_TIOCGWINSZ: return from_linux(::ioctl(fd, TIOCGWINSZ, reinterpret_cast<void*>(a[2])));
-        case dw::D_TIOCGETA:
+        case darwin::kTiocgwinsz: return from_linux(::ioctl(fd, TIOCGWINSZ, reinterpret_cast<void*>(a[2])));
+        case darwin::kTiocgeta:
             // isatty() probe. Darwin's struct termios differs from Linux's;
             // report "is a tty" with zeroed settings until translated properly.
             if (!::isatty(fd)) return BsdResult::err(darwin_errno(errno));
@@ -225,10 +170,10 @@ BsdResult LinuxBackend::bsd(Process& proc, Cpu& cpu, int number, const uint64_t*
         case F_SETFD: return from_linux(::fcntl(fd, cmd, int(a[2])));
         case F_GETFL: {
             const int r = ::fcntl(fd, F_GETFL);
-            return r < 0 ? BsdResult::err(darwin_errno(errno)) : BsdResult::ok(open_flags_to_darwin(r));
+            return r < 0 ? BsdResult::err(darwin_errno(errno)) : BsdResult::ok(darwin::open_flags_from_linux(r));
         }
-        case F_SETFL: return from_linux(::fcntl(fd, F_SETFL, open_flags_to_linux(int(a[2]))));
-        case dw::D_F_DUPFD_CLOEXEC: return from_linux(::fcntl(fd, F_DUPFD_CLOEXEC, int(a[2])));
+        case F_SETFL: return from_linux(::fcntl(fd, F_SETFL, darwin::open_flags_to_linux(int(a[2]))));
+        case darwin::kFDupfdCloexec: return from_linux(::fcntl(fd, F_DUPFD_CLOEXEC, int(a[2])));
         default:
             BOXARM_WARN("fcntl cmd %d not translated", cmd);
             return BsdResult::err(22);  // EINVAL
@@ -254,16 +199,16 @@ BsdResult LinuxBackend::bsd(Process& proc, Cpu& cpu, int number, const uint64_t*
         const int fd = (dflags & dw::D_MAP_ANON) ? -1 : int(a[4]);
         void* r = ::mmap(reinterpret_cast<void*>(a[0]), a[1], prot_to_linux(int(a[2])), lflags, fd, off_t(a[5]));
         if (r == MAP_FAILED) return BsdResult::err(darwin_errno(errno));
-        if (dflags & dw::D_MAP_FIXED) cpu.invalidate(a[0], a[1]);
+        if (dflags & dw::D_MAP_FIXED) proc.invalidate(a[0], a[1]);
         return BsdResult::ok(reinterpret_cast<uint64_t>(r));
     }
 
     case 73:  // munmap
-        cpu.invalidate(a[0], a[1]);
+        proc.invalidate(a[0], a[1]);
         return from_linux(::munmap(reinterpret_cast<void*>(a[0]), a[1]));
 
     case 74:  // mprotect
-        cpu.invalidate(a[0], a[1]);
+        proc.invalidate(a[0], a[1]);
         return from_linux(::mprotect(reinterpret_cast<void*>(a[0]), a[1], prot_to_linux(int(a[2]))));
 
     case 199:  // lseek

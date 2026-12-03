@@ -106,36 +106,115 @@ struct DeferredProtect {
     int prot;
 };
 
-[[noreturn]] void reject_imports(const std::string& path, const std::vector<std::string>& symbols);
+class Binder {
+public:
+    Binder(const SymbolResolver& resolve, const std::vector<std::string>& dylibs, const std::string& path)
+        : resolve_(resolve), dylibs_(dylibs), path_(path) {}
 
-// Applies chained-fixup rebases in place for an image loaded at its preferred
-// address. Binds (imports) are rejected: they need Milestone 2's thunks.
+    // Returns the address to store (before addend). Unresolved strong symbols
+    // are collected and reported together by finish().
+    uint64_t resolve(const std::string& symbol, int ordinal, bool weak) {
+        BindRequest req{symbol, library_name(ordinal), weak};
+        const uint64_t addr = resolve_(req);
+        if (addr == 0 && !weak) {
+            bool seen = false;
+            for (const auto& m : missing_) seen |= m == symbol;
+            if (!seen) missing_.push_back(symbol);
+        }
+        binds_++;
+        return addr;
+    }
+
+    void finish() const {
+        if (missing_.empty()) return;
+        BOXARM_ERROR("%s: %zu unresolved symbol(s):", path_.c_str(), missing_.size());
+        for (size_t i = 0; i < missing_.size() && i < 32; i++) BOXARM_ERROR("  %s", missing_[i].c_str());
+        if (missing_.size() > 32) BOXARM_ERROR("  ...");
+        fatal("cannot run %s", path_.c_str());
+    }
+
+    size_t binds() const { return binds_; }
+
+private:
+    std::string library_name(int ordinal) const {
+        if (ordinal >= 1 && size_t(ordinal) <= dylibs_.size()) return dylibs_[ordinal - 1];
+        switch (ordinal) {
+        case 0: return "<self>";
+        case -1: return "<main executable>";
+        case -2: return "<flat lookup>";
+        case -3: return "<weak lookup>";
+        default: return "<ordinal " + std::to_string(ordinal) + ">";
+        }
+    }
+
+    const SymbolResolver& resolve_;
+    const std::vector<std::string>& dylibs_;
+    std::string path_;
+    std::vector<std::string> missing_;
+    size_t binds_ = 0;
+};
+
+// Applies chained fixups (rebases and binds) in place, for an image loaded at
+// its preferred address.
 void apply_chained_fixups(const uint8_t* image, uint64_t image_size, const linkedit_data_command& cmd,
-                          const std::vector<segment_command_64>& segs, uint64_t base, const std::string& path) {
+                          uint64_t base, Binder& binder, const std::string& path) {
     if (uint64_t(cmd.dataoff) + cmd.datasize > image_size) fatal("%s: chained fixups out of range", path.c_str());
     const uint8_t* blob = image + cmd.dataoff;
+    const uint8_t* blob_end = blob + cmd.datasize;
     dyld_chained_fixups_header h;
     std::memcpy(&h, blob, sizeof(h));
     if (h.fixups_version != 0) fatal("%s: unknown chained fixups version %u", path.c_str(), h.fixups_version);
+    if (h.symbols_format != 0) fatal("%s: compressed chained-fixup symbols not supported", path.c_str());
 
-    if (h.imports_count != 0) {
-        std::vector<std::string> names;
-        for (uint32_t i = 0; i < h.imports_count; i++) {
-            if (h.imports_format != 1) {  // only DYLD_CHAINED_IMPORT carries names this simply
-                names.push_back("<import #" + std::to_string(i) + ">");
-                continue;
-            }
+    // Resolve every import once, up front.
+    struct Import {
+        uint64_t value;  // resolved address + import addend
+    };
+    std::vector<Import> imports(h.imports_count);
+    for (uint32_t i = 0; i < h.imports_count; i++) {
+        int ordinal;
+        bool weak;
+        uint32_t name_off;
+        int64_t addend = 0;
+        switch (h.imports_format) {
+        case 1:    // DYLD_CHAINED_IMPORT
+        case 2: {  // DYLD_CHAINED_IMPORT_ADDEND
+            const size_t stride = h.imports_format == 1 ? 4 : 8;
             uint32_t imp;
-            std::memcpy(&imp, blob + h.imports_offset + i * 4, 4);
-            names.emplace_back(reinterpret_cast<const char*>(blob + h.symbols_offset + (imp >> 9)));
+            std::memcpy(&imp, blob + h.imports_offset + i * stride, 4);
+            ordinal = static_cast<int8_t>(imp & 0xff);
+            weak = (imp >> 8) & 1;
+            name_off = imp >> 9;
+            if (h.imports_format == 2) {
+                int32_t a;
+                std::memcpy(&a, blob + h.imports_offset + i * stride + 4, 4);
+                addend = a;
+            }
+            break;
         }
-        reject_imports(path, names);
+        case 3: {  // DYLD_CHAINED_IMPORT_ADDEND64
+            uint64_t imp;
+            std::memcpy(&imp, blob + h.imports_offset + i * 16, 8);
+            ordinal = static_cast<int16_t>(imp & 0xffff);
+            weak = (imp >> 16) & 1;
+            name_off = static_cast<uint32_t>(imp >> 32);
+            std::memcpy(&addend, blob + h.imports_offset + i * 16 + 8, 8);
+            break;
+        }
+        default:
+            fatal("%s: chained imports format %u not supported", path.c_str(), h.imports_format);
+        }
+        const uint8_t* name = blob + h.symbols_offset + name_off;
+        if (name >= blob_end) fatal("%s: import name out of range", path.c_str());
+        const std::string sym(reinterpret_cast<const char*>(name), strnlen(reinterpret_cast<const char*>(name), blob_end - name));
+        const uint64_t addr = binder.resolve(sym, ordinal, weak);
+        imports[i].value = addr ? addr + addend : 0;
     }
 
     const uint8_t* starts = blob + h.starts_offset;
     uint32_t seg_count;
     std::memcpy(&seg_count, starts, 4);
-    for (uint32_t s = 0; s < seg_count && s < segs.size(); s++) {
+    for (uint32_t s = 0; s < seg_count; s++) {
         uint32_t seg_info_off;
         std::memcpy(&seg_info_off, starts + 4 + s * 4, 4);
         if (seg_info_off == 0) continue;
@@ -160,12 +239,19 @@ void apply_chained_fixups(const uint8_t* image, uint64_t image_size, const linke
             for (;;) {
                 uint64_t raw;
                 std::memcpy(&raw, reinterpret_cast<void*>(loc), 8);
-                if (raw >> 63) fatal("%s: unexpected bind in chained fixups", path.c_str());
                 const uint64_t next = (raw >> 51) & 0xfff;
-                uint64_t target = raw & 0xfffffffffULL;
-                const uint64_t high8 = (raw >> 36) & 0xff;
-                if (pointer_format == DYLD_CHAINED_PTR_64_OFFSET) target += base;
-                const uint64_t value = target | (high8 << 56);
+                uint64_t value;
+                if (raw >> 63) {  // bind: ordinal:24 addend:8
+                    const uint32_t ordinal = raw & 0xffffff;
+                    const uint64_t addend = (raw >> 24) & 0xff;
+                    if (ordinal >= imports.size()) fatal("%s: bind ordinal %u out of range", path.c_str(), ordinal);
+                    value = imports[ordinal].value ? imports[ordinal].value + addend : 0;
+                } else {  // rebase: target:36 high8:8
+                    uint64_t target = raw & 0xfffffffffULL;
+                    const uint64_t high8 = (raw >> 36) & 0xff;
+                    if (pointer_format == DYLD_CHAINED_PTR_64_OFFSET) target += base;
+                    value = target | (high8 << 56);
+                }
                 std::memcpy(reinterpret_cast<void*>(loc), &value, 8);
                 if (next == 0) break;
                 loc += next * 4;
@@ -186,43 +272,94 @@ uint64_t read_uleb(const uint8_t*& p, const uint8_t* end) {
     return v;
 }
 
-// Collects the symbol names a classic (LC_DYLD_INFO) bind opcode stream binds.
-void collect_bind_symbols(const uint8_t* p, const uint8_t* end, std::vector<std::string>& out) {
+int64_t read_sleb(const uint8_t*& p, const uint8_t* end) {
+    int64_t v = 0;
+    int shift = 0;
+    uint8_t b = 0;
+    while (p < end) {
+        b = *p++;
+        if (shift < 64) v |= int64_t(b & 0x7f) << shift;
+        shift += 7;
+        if (!(b & 0x80)) break;
+    }
+    if (shift < 64 && (b & 0x40)) v |= -(int64_t(1) << shift);
+    return v;
+}
+
+// Runs a classic (LC_DYLD_INFO) bind opcode stream: regular or lazy binds.
+void run_bind_opcodes(const uint8_t* p, const uint8_t* end, const std::vector<segment_command_64>& segs,
+                      Binder& binder, const std::string& path) {
+    int ordinal = 0;
+    std::string symbol;
+    bool weak = false;
+    int64_t addend = 0;
+    uint32_t seg_index = 0;
+    uint64_t offset = 0;
+
+    auto do_bind = [&]() {
+        if (seg_index >= segs.size()) fatal("%s: bind segment %u out of range", path.c_str(), seg_index);
+        const auto& sc = segs[seg_index];
+        if (offset + 8 > sc.vmsize) fatal("%s: bind offset %#lx outside %s", path.c_str(), offset, sc.segname);
+        const uint64_t addr = binder.resolve(symbol, ordinal, weak);
+        const uint64_t value = addr ? addr + addend : 0;
+        std::memcpy(reinterpret_cast<void*>(sc.vmaddr + offset), &value, 8);
+    };
+
     while (p < end) {
         const uint8_t op = *p & 0xf0, imm = *p & 0x0f;
         p++;
         switch (op) {
-        case 0x00: break;                                         // DONE (separates lazy entries)
-        case 0x10: case 0x30: case 0x50: case 0x90: case 0xb0: break;  // immediate-only opcodes
-        case 0x20: case 0x60: case 0x80: case 0xa0: read_uleb(p, end); break;  // one (s)leb
-        case 0x70: read_uleb(p, end); break;                       // SET_SEGMENT_AND_OFFSET_ULEB
-        case 0xc0: read_uleb(p, end); read_uleb(p, end); break;    // ULEB_TIMES_SKIPPING_ULEB
-        case 0xd0: if (imm == 0) read_uleb(p, end); break;         // THREADED
-        case 0x40: {                                               // SET_SYMBOL_TRAILING_FLAGS_IMM
+        case 0x00: break;  // DONE: also separates lazy-bind entries, so keep going
+        case 0x10: ordinal = imm; break;                              // SET_DYLIB_ORDINAL_IMM
+        case 0x20: ordinal = static_cast<int>(read_uleb(p, end)); break;  // SET_DYLIB_ORDINAL_ULEB
+        case 0x30: ordinal = imm ? static_cast<int8_t>(0xf0 | imm) : 0; break;  // SET_DYLIB_SPECIAL_IMM
+        case 0x40: {  // SET_SYMBOL_TRAILING_FLAGS_IMM
             const char* name = reinterpret_cast<const char*>(p);
             const size_t len = strnlen(name, end - p);
-            std::string sym(name, len);
-            bool seen = false;
-            for (const auto& s : out) seen |= s == sym;
-            if (!seen) out.push_back(sym);
+            symbol.assign(name, len);
+            weak = imm & 1;  // BIND_SYMBOL_FLAGS_WEAK_IMPORT
             p += len + 1;
             break;
         }
-        default: return;  // unknown opcode: stop rather than misparse
+        case 0x50:  // SET_TYPE_IMM
+            if (imm != 1) fatal("%s: bind type %u not supported", path.c_str(), imm);
+            break;
+        case 0x60: addend = read_sleb(p, end); break;  // SET_ADDEND_SLEB
+        case 0x70:                                       // SET_SEGMENT_AND_OFFSET_ULEB
+            seg_index = imm;
+            offset = read_uleb(p, end);
+            break;
+        case 0x80: offset += read_uleb(p, end); break;  // ADD_ADDR_ULEB
+        case 0x90:                                      // DO_BIND
+            do_bind();
+            offset += 8;
+            break;
+        case 0xa0:  // DO_BIND_ADD_ADDR_ULEB
+            do_bind();
+            offset += 8 + read_uleb(p, end);
+            break;
+        case 0xb0:  // DO_BIND_ADD_ADDR_IMM_SCALED
+            do_bind();
+            offset += 8 + uint64_t(imm) * 8;
+            break;
+        case 0xc0: {  // DO_BIND_ULEB_TIMES_SKIPPING_ULEB
+            const uint64_t count = read_uleb(p, end);
+            const uint64_t skip = read_uleb(p, end);
+            for (uint64_t i = 0; i < count; i++) {
+                do_bind();
+                offset += 8 + skip;
+            }
+            break;
+        }
+        default:
+            fatal("%s: bind opcode %#x not supported", path.c_str(), op);
         }
     }
 }
 
-[[noreturn]] void reject_imports(const std::string& path, const std::vector<std::string>& symbols) {
-    BOXARM_ERROR("%s imports %zu symbol(s); dynamic linking arrives in Milestone 2:", path.c_str(), symbols.size());
-    for (size_t i = 0; i < symbols.size() && i < 16; i++) BOXARM_ERROR("  %s", symbols[i].c_str());
-    if (symbols.size() > 16) BOXARM_ERROR("  ...");
-    fatal("cannot run %s yet", path.c_str());
-}
-
 }  // namespace
 
-LoadedImage load_executable(const std::string& path) {
+LoadedImage load_executable(const std::string& path, const SymbolResolver& resolve) {
     const FileView file = map_file(path);
     const auto [slice_off, slice_size] = select_arm64_slice(file, path);
     const uint8_t* image = file.data + slice_off;
@@ -318,7 +455,7 @@ LoadedImage load_executable(const std::string& path) {
         cp += lc.cmdsize;
     }
 
-    for (const auto& d : out.dylibs) BOXARM_INFO("links %s (ignored until Milestone 2)", d.c_str());
+    for (const auto& d : out.dylibs) BOXARM_INFO("links %s", d.c_str());
 
     // Map segments read-write first, so fixups can be applied, then restrict.
     std::vector<DeferredProtect> protects;
@@ -362,22 +499,22 @@ LoadedImage load_executable(const std::string& path) {
     if (!have_text) fatal("%s: no segment maps the Mach-O header", path.c_str());
     out.mach_header = text_vmaddr;
 
+    Binder binder(resolve, out.dylibs, path);
     if (chained) {
-        apply_chained_fixups(image, slice_size, *chained, segs, text_vmaddr, path);
+        apply_chained_fixups(image, slice_size, *chained, text_vmaddr, binder, path);
     } else if (has_dyld_info) {
-        // Classic opcodes. Rebases encode unslid addresses, and we load at the
-        // preferred base, so they need no work. Binds are imports.
-        std::vector<std::string> symbols;
-        auto scan = [&](uint32_t off, uint32_t size) {
+        // Rebases encode unslid addresses and we load at the preferred base, so
+        // they need no work. Weak binds only coalesce across images: skipped.
+        auto run = [&](uint32_t off, uint32_t size) {
             if (!size) return;
             if (uint64_t(off) + size > slice_size) fatal("%s: bind info out of range", path.c_str());
-            collect_bind_symbols(image + off, image + off + size, symbols);
+            run_bind_opcodes(image + off, image + off + size, segs, binder, path);
         };
-        scan(dyld_info.bind_off, dyld_info.bind_size);
-        scan(dyld_info.weak_bind_off, dyld_info.weak_bind_size);
-        scan(dyld_info.lazy_bind_off, dyld_info.lazy_bind_size);
-        if (!symbols.empty()) reject_imports(path, symbols);
+        run(dyld_info.bind_off, dyld_info.bind_size);
+        run(dyld_info.lazy_bind_off, dyld_info.lazy_bind_size);
     }
+    binder.finish();
+    if (binder.binds()) BOXARM_INFO("bound %zu import reference(s)", binder.binds());
 
     for (const auto& dp : protects) {
         if (::mprotect(reinterpret_cast<void*>(dp.start), dp.size, dp.prot) != 0)

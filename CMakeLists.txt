@@ -29,12 +29,19 @@ add_executable(boxarm
     src/log.cpp
     src/macho/loader.cpp
     src/cpu/cpu.cpp
+    src/darwin/abi.cpp
     src/darwin/process.cpp
     src/darwin/syscalls.cpp
+    src/thunks/thunks.cpp
+    src/thunks/libsystem.cpp
+    src/thunks/libsystem_generic.c
 )
 target_include_directories(boxarm PRIVATE src)
 target_compile_options(boxarm PRIVATE -Wall -Wextra -mcx16)
-target_link_libraries(boxarm PRIVATE dynarmic)
+# The generic thunk table takes the address of libc/libm functions; keep the
+# compiler from turning those into builtins.
+set_source_files_properties(src/thunks/libsystem_generic.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+target_link_libraries(boxarm PRIVATE dynarmic m)
 
 # --- tests -------------------------------------------------------------------
 include(CTest)

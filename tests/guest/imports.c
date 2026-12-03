@@ -1,4 +1,7 @@
-// Calls into libSystem, so the image has binds. Milestone 1 must refuse it
-// with a clear message instead of jumping through an unbound stub.
-int puts(const char*);
-int main(void) { return puts("should not run"); }
+// Linked with -undefined dynamic_lookup (flat namespace, no LC_LOAD_DYLIB):
+// the import must still bind to the libSystem thunk by name.
+int puts(const char *);
+int main(void) {
+    puts("flat lookup ok");
+    return 0;
+}

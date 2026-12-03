@@ -124,7 +124,7 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
     }
 };
 
-Cpu::Cpu(SvcHandler svc) : callbacks_(std::make_unique<Callbacks>()), svc_(std::move(svc)) {
+Cpu::Cpu(SvcHandler svc, size_t code_cache_size) : callbacks_(std::make_unique<Callbacks>()), svc_(std::move(svc)) {
     callbacks_->cpu = this;
 
     Dynarmic::A64::UserConfig cfg;
@@ -135,6 +135,7 @@ Cpu::Cpu(SvcHandler svc) : callbacks_(std::make_unique<Callbacks>()), svc_(std::
     cfg.dczid_el0 = 4;  // DC ZVA block = 64 bytes, as on Apple cores
     cfg.enable_cycle_counting = false;
     cfg.define_unpredictable_behaviour = true;
+    cfg.code_cache_size = code_cache_size;
     jit_ = std::make_unique<Dynarmic::A64::Jit>(cfg);
 }
 
@@ -156,6 +157,8 @@ uint64_t Cpu::sp() const { return jit_->GetSP(); }
 void Cpu::set_sp(uint64_t v) { jit_->SetSP(v); }
 uint64_t Cpu::pc() const { return jit_->GetPC(); }
 void Cpu::set_pc(uint64_t v) { jit_->SetPC(v); }
+std::array<uint64_t, 2> Cpu::vec(int i) const { return jit_->GetVector(i); }
+void Cpu::set_vec(int i, std::array<uint64_t, 2> v) { jit_->SetVector(i, v); }
 uint32_t Cpu::nzcv() const { return jit_->GetPstate() & 0xf0000000; }
 void Cpu::set_nzcv(uint32_t v) { jit_->SetPstate((jit_->GetPstate() & 0x0fffffff) | (v & 0xf0000000)); }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -25,9 +26,18 @@ struct LoadedImage {
     std::vector<MappedSegment> segments;
 };
 
+struct BindRequest {
+    std::string symbol;   // Mach-O spelling, e.g. "_printf"
+    std::string library;  // install name of the dylib it is bound from
+    bool weak;            // weak import: 0 is an acceptable answer
+};
+
+// Returns the guest address to bind to, or 0 if the symbol is unknown.
+using SymbolResolver = std::function<uint64_t(const BindRequest&)>;
+
 // Loads an arm64 MH_EXECUTE (thin, or the arm64 slice of a universal binary)
-// into the current process at its preferred addresses. Exits via fatal() on
-// anything Milestone 1 cannot run.
-LoadedImage load_executable(const std::string& path);
+// into the current process at its preferred addresses, binding every import
+// through `resolve`. Exits via fatal() on anything it cannot run.
+LoadedImage load_executable(const std::string& path, const SymbolResolver& resolve);
 
 }  // namespace boxarm::macho
