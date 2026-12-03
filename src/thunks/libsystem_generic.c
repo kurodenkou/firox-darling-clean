@@ -12,6 +12,8 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <err.h>
+#include <grp.h>
+#include <iconv.h>
 #include <inttypes.h>
 #include <fcntl.h>
 #include <libgen.h>
@@ -23,11 +25,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <netdb.h>
+#include <wchar.h>
+#include <wctype.h>
 
 #include "thunks/libsystem_generic.h"
 
@@ -120,11 +127,49 @@ const struct boxarm_generic_thunk boxarm_generic_thunks[] = {
     T(fchown, "i:iuu"), T(lchown, "i:puu"), T(umask, "u:u"), T(truncate, "i:pl"), T(ftruncate, "i:il"),
     T(fsync, "i:i"), T(getpagesize, "i:"), T(gethostname, "i:pL"), T(getlogin, "p:"), T(ttyname, "p:i"),
     T(alarm, "u:u"), T(pause, "i:"), T(fork, "i:"), T(execv, "i:pp"), T(execvp, "i:pp"),
-    T(execve, "i:ppp"), T(wait, "i:p"), T(waitpid, "i:ipi"), T(basename, "p:p"), T(dirname, "p:p"),
+    T(execve, "i:ppp"), T(basename, "p:p"), T(dirname, "p:p"),
     T(opendir, "p:p"), T(fdopendir, "p:i"), T(closedir, "i:p"), T(rewinddir, "v:p"), T(dirfd, "i:p"),
 
     /* locale.h */
     T(localeconv, "p:"),
+
+    /* more unistd.h: ids, groups, terminals */
+    T(setuid, "i:u"), T(setgid, "i:u"), T(seteuid, "i:u"), T(setegid, "i:u"), T(setpgid, "i:ii"),
+    T(getpgid, "i:i"), T(getsid, "i:i"), T(getgroups, "i:ip"), T(getdtablesize, "i:"),
+    T(tcgetpgrp, "i:i"), T(tcsetpgrp, "i:ii"), T(tcdrain, "i:i"), T(tcsendbreak, "i:ii"),
+    T(ttyname_r, "i:ipL"), T(ctermid, "p:p"), T(getlogin_r, "i:pL"), T(fpathconf, "l:ii"),
+
+    /* grp.h: struct group has the same layout on both */
+    T(getgrent, "p:"), T(setgrent, "v:"), T(endgrent, "v:"), T(getgrgid, "p:u"), T(getgrnam, "p:p"),
+
+    /* netdb.h: struct servent / protoent have the same layout */
+    T(getservent, "p:"), T(setservent, "v:i"), T(endservent, "v:"), T(getservbyname, "p:pp"),
+    T(getservbyport, "p:ip"), T(getprotobyname, "p:p"),
+
+    /* sys/resource.h: struct rusage is layout-compatible for reading */
+    T(getrusage, "i:ip"),
+
+    /* math (Apple arm64 long double == double) */
+    TN(frexpl, "d:dp", frexp), TN(ldexpl, "d:di", ldexp), TN(fabsl, "d:d", fabs), TN(modfl, "d:dp", modf),
+
+    /* wchar.h / wctype.h: wchar_t is 32-bit on both; Darwin's 128-byte
+       mbstate_t has room for glibc's 8 */
+    T(btowc, "u:i"), T(wctob, "i:u"), T(mblen, "i:pL"), T(mbrlen, "L:pLp"), T(mbrtowc, "L:ppLp"),
+    T(mbsinit, "i:p"), T(mbsnrtowcs, "L:ppLLp"), T(mbsrtowcs, "L:ppLp"), T(mbstowcs, "L:ppL"),
+    T(mbtowc, "i:ppL"), T(wcrtomb, "L:pup"), T(wcschr, "p:pu"), T(wcsrchr, "p:pu"), T(wcscmp, "i:pp"),
+    T(wcscoll, "i:pp"), T(wcsdup, "p:p"), T(wcslen, "L:p"), T(wcsncmp, "i:ppL"), T(wcscpy, "p:pp"),
+    T(wcsncpy, "p:ppL"), T(wcscat, "p:pp"), T(wcsnrtombs, "L:ppLLp"), T(wcsrtombs, "L:ppLp"),
+    T(wcstombs, "L:ppL"), T(wcswidth, "i:pL"), T(wctomb, "i:pu"), T(wcwidth, "i:u"), T(wmemchr, "p:puL"),
+    T(wmemcpy, "p:ppL"), T(wmemmove, "p:ppL"), T(wmemset, "p:puL"), T(wmemcmp, "i:ppL"),
+    T(wcstol, "l:ppi"), T(wcstoul, "L:ppi"), T(towlower, "u:u"), T(towupper, "u:u"),
+    T(iswalnum, "i:u"), T(iswalpha, "i:u"), T(iswblank, "i:u"), T(iswcntrl, "i:u"), T(iswdigit, "i:u"),
+    T(iswgraph, "i:u"), T(iswlower, "i:u"), T(iswprint, "i:u"), T(iswpunct, "i:u"), T(iswspace, "i:u"),
+    T(iswupper, "i:u"), T(iswxdigit, "i:u"), T(wctype, "L:p"), T(iswctype, "i:uL"), T(wctrans, "L:p"),
+    T(towctrans, "u:uL"),
+
+    /* libiconv (bound by name from /usr/lib/libiconv.2.dylib) */
+    T(iconv_open, "p:pp"), T(iconv, "L:ppppp"), T(iconv_close, "i:p"),
+    TN(libiconv_open, "p:pp", iconv_open), TN(libiconv, "L:ppppp", iconv), TN(libiconv_close, "i:p", iconv_close),
 
     /* pthread.h (single-threaded subset) */
     T(pthread_self, "p:"), T(pthread_equal, "i:pp"),

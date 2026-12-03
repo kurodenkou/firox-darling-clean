@@ -75,9 +75,26 @@ struct Dirent {
 };
 static_assert(sizeof(Dirent) == 1048);
 
+// struct termios — 72 bytes (tcflag_t and speed_t are unsigned long)
+constexpr int kNccs = 20;
+struct Termios {
+    uint64_t c_iflag, c_oflag, c_cflag, c_lflag;
+    uint8_t c_cc[kNccs];
+    uint8_t pad[4];
+    uint64_t c_ispeed, c_ospeed;
+};
+static_assert(sizeof(Termios) == 72);
+constexpr unsigned long kTiocseta = 0x80487414, kTiocsetaw = 0x80487415, kTiocsetaf = 0x80487416;
+
 }  // namespace boxarm::darwin
 
 struct stat;
+struct termios;
 namespace boxarm::darwin {
+void termios_from_linux(const struct ::termios& in, Termios& out);
+// `out` should hold the current host settings: bits Darwin cannot express
+// (Linux baud bits, VSWTC) are kept.
+void termios_to_linux(const Termios& in, struct ::termios& out);
+
 void stat_from_linux(const struct ::stat& in, Stat& out);
 }

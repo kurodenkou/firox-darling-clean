@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <stdio_ext.h>
 #include <sys/ioctl.h>
+#include <termios.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -298,6 +299,27 @@ void h_ioctl(CallCtx& c) {  // ioctl(fd, request, ...)
     switch (req) {
     case dw::kTiocgwinsz: return c.ret(sext32(::ioctl(fd, TIOCGWINSZ, arg)));
     case 0x4004667f: return c.ret(sext32(::ioctl(fd, FIONREAD, arg)));  // FIONREAD
+    case 0x8004667e: return c.ret(sext32(::ioctl(fd, FIONBIO, arg)));   // FIONBIO
+    case 0x80087467: return c.ret(sext32(::ioctl(fd, TIOCSWINSZ, arg)));  // TIOCSWINSZ
+    case 0x40047477: return c.ret(sext32(::ioctl(fd, TIOCGPGRP, arg)));   // TIOCGPGRP
+    case 0x80047476: return c.ret(sext32(::ioctl(fd, TIOCSPGRP, arg)));   // TIOCSPGRP
+    case 0x20007461: return c.ret(sext32(::ioctl(fd, TIOCSCTTY, 0)));     // TIOCSCTTY
+    case 0x20007471: return c.ret(sext32(::ioctl(fd, TIOCNOTTY, 0)));     // TIOCNOTTY
+    case dw::kTiocgeta: {
+        struct termios t;
+        if (::tcgetattr(fd, &t) != 0) return c.ret(static_cast<uint64_t>(-1));
+        dw::termios_from_linux(t, *static_cast<dw::Termios*>(arg));
+        return c.ret(0);
+    }
+    case dw::kTiocseta:
+    case dw::kTiocsetaw:
+    case dw::kTiocsetaf: {
+        struct termios t;
+        if (::tcgetattr(fd, &t) != 0) return c.ret(static_cast<uint64_t>(-1));
+        dw::termios_to_linux(*static_cast<const dw::Termios*>(arg), t);
+        const int act = req == dw::kTiocseta ? TCSANOW : req == dw::kTiocsetaw ? TCSADRAIN : TCSAFLUSH;
+        return c.ret(sext32(::tcsetattr(fd, act, &t)));
+    }
     default:
         BOXARM_WARN("ioctl request %#lx not translated", req);
         return fail(c, ENOTTY);
@@ -1075,6 +1097,8 @@ void register_libsystem(ThunkManager& m) {
     add_data(m, "optopt", 4, nullptr);
     add_data(m, "optreset", 4, nullptr);
     add_data(m, "environ", 8, nullptr);
+
+    register_libsystem_posix(m);
 }
 
 void libsystem_process_started(Process& proc) {

@@ -157,5 +157,6 @@ int* darwin_errno_location();
 
 // Populates `m` with every libSystem export boxARM implements.
 void register_libsystem(ThunkManager& m);
+void register_libsystem_posix(ThunkManager& m);  // called by register_libsystem
 
 }  // namespace boxarm

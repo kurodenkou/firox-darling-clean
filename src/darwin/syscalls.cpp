@@ -150,12 +150,21 @@ BsdResult LinuxBackend::bsd(Process& proc, Cpu& cpu, int number, const uint64_t*
         const int fd = int(a[0]);
         switch (a[1]) {
         case darwin::kTiocgwinsz: return from_linux(::ioctl(fd, TIOCGWINSZ, reinterpret_cast<void*>(a[2])));
-        case darwin::kTiocgeta:
-            // isatty() probe. Darwin's struct termios differs from Linux's;
-            // report "is a tty" with zeroed settings until translated properly.
-            if (!::isatty(fd)) return BsdResult::err(darwin_errno(errno));
-            std::memset(reinterpret_cast<void*>(a[2]), 0, 72);
+        case darwin::kTiocgeta: {
+            struct termios t;
+            if (::tcgetattr(fd, &t) != 0) return BsdResult::err(darwin_errno(errno));
+            darwin::termios_from_linux(t, *reinterpret_cast<darwin::Termios*>(a[2]));
             return BsdResult::ok(0);
+        }
+        case darwin::kTiocseta:
+        case darwin::kTiocsetaw:
+        case darwin::kTiocsetaf: {
+            struct termios t;
+            if (::tcgetattr(fd, &t) != 0) return BsdResult::err(darwin_errno(errno));
+            darwin::termios_to_linux(*reinterpret_cast<const darwin::Termios*>(a[2]), t);
+            const int act = a[1] == darwin::kTiocseta ? TCSANOW : a[1] == darwin::kTiocsetaw ? TCSADRAIN : TCSAFLUSH;
+            return from_linux(::tcsetattr(fd, act, &t));
+        }
         default:
             BOXARM_WARN("ioctl(%d, %#" PRIx64 ") not translated", fd, a[1]);
             return BsdResult::err(25);  // ENOTTY

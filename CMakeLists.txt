@@ -35,6 +35,7 @@ add_executable(boxarm
     src/darwin/stdio.cpp
     src/thunks/thunks.cpp
     src/thunks/libsystem.cpp
+    src/thunks/libsystem_posix.cpp
     src/thunks/libsystem_generic.c
 )
 target_include_directories(boxarm PRIVATE src)

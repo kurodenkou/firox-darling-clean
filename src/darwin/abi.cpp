@@ -4,11 +4,13 @@
 #include <locale.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstring>
+#include <iterator>
 
 #include "log.h"
 
@@ -173,6 +175,115 @@ void stat_from_linux(const struct ::stat& in, Stat& out) {
     out.st_size = in.st_size;
     out.st_blocks = in.st_blocks;
     out.st_blksize = static_cast<int32_t>(in.st_blksize);
+}
+
+}  // namespace boxarm::darwin
+
+// ---------------------------------------------------------------------------
+// termios (xnu bsd/sys/termios.h vs Linux asm-generic/termbits.h)
+// ---------------------------------------------------------------------------
+
+
+namespace boxarm::darwin {
+
+namespace {
+
+struct TermFlag {
+    uint64_t darwin;
+    tcflag_t linux_;
+};
+
+const TermFlag kIflag[] = {{0x1, IGNBRK},  {0x2, BRKINT},  {0x4, IGNPAR}, {0x8, PARMRK},    {0x10, INPCK},
+                           {0x20, ISTRIP}, {0x40, INLCR},  {0x80, IGNCR}, {0x100, ICRNL},   {0x200, IXON},
+                           {0x400, IXOFF}, {0x800, IXANY}, {0x2000, IMAXBEL}, {0x4000, IUTF8}};
+const TermFlag kOflag[] = {{0x1, OPOST}, {0x2, ONLCR}, {0x4, TAB3}, {0x10, OCRNL}, {0x20, ONOCR}, {0x40, ONLRET}};
+const TermFlag kCflag[] = {{0x400, CSTOPB}, {0x800, CREAD},  {0x1000, PARENB},
+                           {0x2000, PARODD}, {0x4000, HUPCL}, {0x8000, CLOCAL}, {0x30000, CRTSCTS}};
+const TermFlag kLflag[] = {{0x1, ECHOKE},     {0x2, ECHOE},       {0x4, ECHOK},       {0x8, ECHO},
+                           {0x10, ECHONL},    {0x20, ECHOPRT},    {0x40, ECHOCTL},    {0x80, ISIG},
+                           {0x100, ICANON},   {0x400, IEXTEN},    {0x800, EXTPROC},   {0x400000, TOSTOP},
+                           {0x800000, FLUSHO}, {0x20000000, PENDIN}, {0x80000000ull, NOFLSH}};
+
+// Darwin c_cc index -> Linux c_cc index
+const int kCc[][2] = {{0, VEOF},     {1, VEOL},   {2, VEOL2},  {3, VERASE}, {4, VWERASE}, {5, VKILL},
+                      {6, VREPRINT}, {8, VINTR},  {9, VQUIT},  {10, VSUSP}, {12, VSTART}, {13, VSTOP},
+                      {14, VLNEXT},  {15, VDISCARD}, {16, VMIN}, {17, VTIME}};
+
+const struct {
+    uint64_t darwin;
+    speed_t linux_;
+} kSpeeds[] = {{0, B0},         {50, B50},       {75, B75},       {110, B110},     {134, B134},
+               {150, B150},     {200, B200},     {300, B300},     {600, B600},     {1200, B1200},
+               {1800, B1800},   {2400, B2400},   {4800, B4800},   {9600, B9600},   {19200, B19200},
+               {38400, B38400}, {57600, B57600}, {115200, B115200}, {230400, B230400}};
+
+uint64_t flags_from(tcflag_t v, const TermFlag* t, size_t n) {
+    uint64_t out = 0;
+    for (size_t i = 0; i < n; i++)
+        if ((v & t[i].linux_) == t[i].linux_) out |= t[i].darwin;
+    return out;
+}
+
+tcflag_t flags_to(uint64_t v, const TermFlag* t, size_t n) {
+    tcflag_t out = 0;
+    for (size_t i = 0; i < n; i++)
+        if ((v & t[i].darwin) == t[i].darwin) out |= t[i].linux_;
+    return out;
+}
+
+uint64_t speed_from(speed_t s) {
+    for (const auto& p : kSpeeds)
+        if (p.linux_ == s) return p.darwin;
+    return 38400;
+}
+
+speed_t speed_to(uint64_t s) {
+    for (const auto& p : kSpeeds)
+        if (p.darwin == s) return p.linux_;
+    return B38400;
+}
+
+}  // namespace
+
+void termios_from_linux(const struct ::termios& in, Termios& out) {
+    std::memset(&out, 0, sizeof(out));
+    out.c_iflag = flags_from(in.c_iflag, kIflag, std::size(kIflag));
+    out.c_oflag = flags_from(in.c_oflag, kOflag, std::size(kOflag));
+    out.c_cflag = flags_from(in.c_cflag, kCflag, std::size(kCflag));
+    switch (in.c_cflag & CSIZE) {
+    case CS5: break;
+    case CS6: out.c_cflag |= 0x100; break;
+    case CS7: out.c_cflag |= 0x200; break;
+    default: out.c_cflag |= 0x300; break;
+    }
+    out.c_lflag = flags_from(in.c_lflag, kLflag, std::size(kLflag));
+    std::memset(out.c_cc, 0xff, sizeof(out.c_cc));  // _POSIX_VDISABLE
+    for (const auto& m : kCc) {
+        const uint8_t v = in.c_cc[m[1]];
+        out.c_cc[m[0]] = (v == 0 && m[0] != 16 && m[0] != 17) ? 0xff : v;
+    }
+    out.c_ispeed = speed_from(cfgetispeed(&in));
+    out.c_ospeed = speed_from(cfgetospeed(&in));
+}
+
+void termios_to_linux(const Termios& in, struct ::termios& out) {
+    out.c_iflag = flags_to(in.c_iflag, kIflag, std::size(kIflag));
+    out.c_oflag = flags_to(in.c_oflag, kOflag, std::size(kOflag));
+    tcflag_t cflag = flags_to(in.c_cflag, kCflag, std::size(kCflag));
+    switch (in.c_cflag & 0x300) {
+    case 0x000: cflag |= CS5; break;
+    case 0x100: cflag |= CS6; break;
+    case 0x200: cflag |= CS7; break;
+    default: cflag |= CS8; break;
+    }
+    out.c_cflag = cflag | (out.c_cflag & CBAUD);
+    out.c_lflag = flags_to(in.c_lflag, kLflag, std::size(kLflag));
+    for (const auto& m : kCc) {
+        const uint8_t v = in.c_cc[m[0]];
+        out.c_cc[m[1]] = (v == 0xff && m[0] != 16 && m[0] != 17) ? 0 : v;
+    }
+    cfsetispeed(&out, speed_to(in.c_ispeed));
+    cfsetospeed(&out, speed_to(in.c_ospeed));
 }
 
 }  // namespace boxarm::darwin
