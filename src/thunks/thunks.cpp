@@ -348,6 +348,7 @@ int* darwin_errno_location() { return &t_darwin_errno; }
 uint64_t call_guest(uint64_t fn, std::initializer_list<uint64_t> args) {
     GuestThread& t = t_thread;
     if (!t.proc || !t.cpu) fatal("guest callback with no current guest thread");
+    if (t.exiting) return 0;  // the thread is leaving: run nothing more
     Cpu& outer = *t.cpu;
     Cpu& inner = t.proc->nested_cpu(t.depth + 1);
     inner.tpidrro_el0() = outer.tpidrro_el0();
@@ -365,8 +366,11 @@ uint64_t call_guest(uint64_t fn, std::initializer_list<uint64_t> args) {
     t.entry_sp = inner.sp();
     inner.run();
     const auto unwind = t.unwind;
+    const bool exiting = t.exiting;
     t = saved;
     t.unwind = unwind;
+    t.exiting = exiting;
+    if (exiting) outer.halt();  // pthread_exit: keep unwinding outward
     return inner.reg(0);
 }
 

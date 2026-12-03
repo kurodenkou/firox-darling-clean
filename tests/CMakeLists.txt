@@ -89,6 +89,7 @@ add_sdk_guest(wc guest/wc.c)
 add_sdk_guest(missing guest/missing.c LDFLAGS -undefined dynamic_lookup)
 add_sdk_guest(posix_suite guest/posix_suite.c LDFLAGS -fixup_chains)
 add_sdk_guest(signals guest/signals.c)
+add_sdk_guest(threads guest/threads.c)
 
 # An arm64 dylib found through @rpath, slid, rebased and initialized; built
 # with chained fixups and with classic opcodes (rebase opcodes + slide).
@@ -164,6 +165,9 @@ add_test(NAME posix_suite COMMAND ${RUN} 0
 add_test(NAME signals COMMAND ${RUN} 0
     "delivery ok\nmasks ok\nasync ok\nsigchld ok\nresethand ok\nsiglongjmp ok\n21 checks, 0 failed\n"
     ${GUEST_signals})
+add_test(NAME threads COMMAND ${RUN} 0
+    "create/join/atomics ok\ncond ok\nonce/mutex types ok\ntls/keys ok\nexit/detach ok\nattr/identity ok\nos_unfair_lock ok\n80 checks, 0 failed\n"
+    ${GUEST_threads})
 set(DYLIB_OUT "hello main from the dylib (initialized=1)\ncounter=15 add=16 word=dylib fn=42\nafter store: add=101\n")
 add_test(NAME dylib_chained COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_chained/main)
 add_test(NAME dylib_opcodes COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_opcodes/main)
@@ -171,11 +175,16 @@ if(LIPO)
     add_test(NAME universal_binary COMMAND ${RUN} 0 "Hello, boxARM!\n" ${GUEST_DIR}/fat_hello)
 endif()
 
-# Optional: real Homebrew bottles (tools/fetch-bottles.py <prefix> bash), e.g.
+# Optional: real Homebrew bottles (tools/fetch-bottles.py <prefix> bash pigz), e.g.
 #   cmake -DBOXARM_BREW_PREFIX=$HOME/arm64-brew ..
-set(BOXARM_BREW_PREFIX "" CACHE PATH "Homebrew prefix with arm64 bottles (bash) for extra tests")
+set(BOXARM_BREW_PREFIX "" CACHE PATH "Homebrew prefix with arm64 bottles (bash, pigz) for extra tests")
 if(BOXARM_BREW_PREFIX AND EXISTS ${BOXARM_BREW_PREFIX}/bin/bash)
     add_test(NAME brew_bash_smoke
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/brew/run_bash_smoke.sh $<TARGET_FILE:boxarm> ${BOXARM_BREW_PREFIX}/bin/bash
                 ${CMAKE_CURRENT_SOURCE_DIR}/brew)
+endif()
+if(BOXARM_BREW_PREFIX AND EXISTS ${BOXARM_BREW_PREFIX}/bin/pigz)  # threads + libz
+    add_test(NAME brew_pigz_smoke
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/brew/run_pigz_smoke.sh $<TARGET_FILE:boxarm> ${BOXARM_BREW_PREFIX}/bin/pigz
+                ${CMAKE_CURRENT_BINARY_DIR}/pigz_smoke)
 endif()

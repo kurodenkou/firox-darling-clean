@@ -156,6 +156,7 @@ struct GuestThread {
     Process* proc = nullptr;
     Cpu* cpu = nullptr;
     int depth = 0;
+    bool exiting = false;   // pthread_exit in progress: unwind every Cpu of this thread
     uint64_t entry_sp = 0;  // SP the innermost call_guest() started at (depth > 0)
     // A longjmp from a nested callback to a frame of an outer Cpu (signal
     // handlers leaving via siglongjmp): applied by whoever made the call.
@@ -181,6 +182,14 @@ void register_libsystem(ThunkManager& m);
 void register_libsystem_posix(ThunkManager& m);  // called by register_libsystem
 void register_exec(ThunkManager& m);             // called by register_libsystem
 void register_signals(ThunkManager& m);          // called by register_libsystem
+void register_threads(ThunkManager& m);          // called by register_libsystem
+void register_zlib(ThunkManager& m);             // called by register_libsystem (libz.1.dylib)
+// Guest threads (threads.cpp).
+void threads_process_started(Process& proc);  // on the main thread, before guest code runs
+bool threads_main_exited();                   // the main thread called pthread_exit
+int threads_alive();                          // secondary threads still running
+void threads_wait_all();
+void threads_main_exit_hooks();               // TLV/TSD destructors of the calling thread
 // Delivers pending guest signals on `cpu` (its interrupt hook).
 void deliver_signals(Cpu& cpu);
 

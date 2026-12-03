@@ -15,14 +15,14 @@ substitution, and running both Linux programs and other arm64 Mach-O
 programs. (`$MACHTYPE` says `aarch64-apple-darwin24.6.0`.)
 
 ```bash
-tools/fetch-bottles.py ~/arm64-brew bash      # arm64_sequoia bottles + deps, SHA-256 checked
+tools/fetch-bottles.py ~/arm64-brew bash pigz   # arm64_sequoia bottles + deps, SHA-256 checked
 ```
 
 ```bash
 build/boxarm ~/arm64-brew/bin/bash
 ```
 
-639 libSystem/libiconv/CoreFoundation exports are implemented: most go
+771 libSystem/libiconv/libz/CoreFoundation exports are implemented: most go
 through the generic signature-driven marshaller, the rest are hand-written
 where Darwin's structs, flags or constants differ from glibc's.
 
@@ -58,6 +58,23 @@ What works:
   - siglongjmp out of a handler unwinds correctly.
   - `SA_RESETHAND`, `SA_RESTART` and siginfo are supported, as are wait statuses with
     translated signal numbers.
+- **Threads:**
+  - Each `pthread_create` is a host thread running its own Dynarmic instance;
+    guest memory is host memory, so threads share it directly.
+  - Mutexes (normal, recursive, errorcheck, static initializers), condition
+    variables (timed and relative waits), once, rwlocks, keys with destructors,
+    attributes (detach state, stack size, caller-provided stacks), names,
+    thread ids, `pthread_exit` (also from inside a callback, and from the main
+    thread), `os_unfair_lock` and `__ulock_wait`/`__ulock_wake`.
+  - Thread-local variables (`__thread`/`thread_local`) via `__tlv_bootstrap`,
+    and `_tlv_atexit` destructors.
+  - Atomics: ARMv8.1 LSE instructions (CAS, CASP, LDADD & co., SWP) and RCpc
+    loads, which Apple's arm64 baseline uses inline but Dynarmic does not
+    decode, are emulated with host atomics. Exclusive pairs (LDXR/STXR) use
+    one exclusive monitor shared by every thread.
+  - Homebrew's `pigz` compresses and decompresses on 1–32 threads.
+- **zlib:** `/usr/lib/libz.1.dylib` binds to the host's zlib (custom
+  allocators and `inflateBack` callbacks are routed back into guest code).
 - **exec:** arm64 Mach-O programs (and `#!` scripts with an arm64 interpreter)
   are re-launched through boxarm with the same loader settings. Linux
   programs exec natively.
@@ -71,13 +88,14 @@ What works:
     getopt globals.
   - `_FORTIFY_SOURCE` entry points, stack protector, setjmp/longjmp, terminal ioctls.
 - **Callbacks into guest code** (qsort, tsearch, atexit, pthread_once,
-  signal handlers) run on a nested Dynarmic instance.
+  signal handlers, key destructors) run on a nested Dynarmic instance
+  belonging to the calling thread.
 - **Speed:**
   - Dynarmic fastmem over the identity map: direct host loads and stores.
   - A tight bash loop runs about 9× slower than native bash; startup is ~0.14 s.
 
-Not yet: threads (`pthread_create` fails with EAGAIN), thread-local variables
-(`__tlv_bootstrap`), `dlopen` of arm64 plugins, C++ runtime, Objective-C,
+Not yet: `pthread_cancel`, Grand Central Dispatch (libdispatch), guest
+handlers for synchronous faults, `dlopen` of arm64 plugins, C++ runtime, Objective-C,
 frameworks beyond the CoreFoundation stubs libintl needs, the commpage,
 arm64e.
 
@@ -109,8 +127,9 @@ ninja -C build
 cd build && ctest --output-on-failure
 ```
 
-With bottles fetched (see above), `-DBOXARM_BREW_PREFIX=<prefix>` adds a
-test that runs a bash script through the real Homebrew bash.
+With bottles fetched (see above), `-DBOXARM_BREW_PREFIX=<prefix>` adds tests
+that run a bash script through the real Homebrew bash and compress through
+a multithreaded Homebrew pigz.
 
 ## Run
 
@@ -132,10 +151,10 @@ src/macho/     Mach-O definitions, loader and import binding
 src/cpu/       Dynarmic wrapper: one Cpu per guest thread (plus nested ones for callbacks)
 src/darwin/    Process setup (stack, TSD, entry), svc dispatch, Darwin<->Linux ABI values
 src/thunks/    Thunk runtime (stubs, marshalling, callbacks), the libSystem tables,
-               signals, exec
+               signals, exec, threads, zlib
 tests/guest/   arm64 test programs: freestanding (raw svc), libSystem-based, a dylib
 tests/sdk/     Mini Darwin-ABI headers used to build the libSystem-based tests
-tests/brew/    Smoke test for Homebrew's bash (optional)
+tests/brew/    Smoke tests for Homebrew's bash and pigz (optional)
 tools/         fetch-bottles.py: arm64 Homebrew bottles into a prefix
 externals/     Dynarmic (submodule)
 ```

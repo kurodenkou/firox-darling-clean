@@ -79,8 +79,12 @@ void run_atexit_handlers() {
 }
 
 [[noreturn]] void guest_exit(int status) {
+    threads_main_exit_hooks();
     run_atexit_handlers();
     std::fflush(nullptr);
+    // With other guest threads still running, host static destructors would
+    // pull the process out from under them.
+    if (threads_alive() > 0) ::_exit(status);
     std::exit(status);
 }
 
@@ -670,107 +674,6 @@ void h_getopt_long(CallCtx& c) {  // struct option has the same layout on both
 }
 
 // ---------------------------------------------------------------------------
-// pthread (single-threaded subset)
-// ---------------------------------------------------------------------------
-
-// Darwin pthread_mutex_t: { long sig; char opaque[56]; }. glibc's 40-byte
-// mutex lives inside `opaque`. Static initializers carry their own sig.
-constexpr uint64_t kMutexReady = 0x58544d4258414f42ull;  // "BOXABMTX"
-constexpr uint64_t kAttrReady = 0x52544142584f42ull;
-
-struct DarwinMutex {
-    uint64_t sig;
-    pthread_mutex_t m;
-    uint8_t pad[56 - sizeof(pthread_mutex_t)];
-};
-static_assert(sizeof(DarwinMutex) == 64);
-
-int darwin_mutex_type_to_linux(int t) {
-    switch (t) {
-    case 1: return PTHREAD_MUTEX_ERRORCHECK;
-    case 2: return PTHREAD_MUTEX_RECURSIVE;
-    default: return PTHREAD_MUTEX_NORMAL;
-    }
-}
-
-void mutex_init_type(DarwinMutex* m, int linux_type) {
-    pthread_mutexattr_t a;
-    pthread_mutexattr_init(&a);
-    pthread_mutexattr_settype(&a, linux_type);
-    pthread_mutex_init(&m->m, &a);
-    pthread_mutexattr_destroy(&a);
-    m->sig = kMutexReady;
-}
-
-DarwinMutex* mutex_ready(uint64_t addr) {
-    auto* m = gp<DarwinMutex>(addr);
-    if (m->sig == kMutexReady) return m;
-    switch (m->sig) {
-    case 0x32AAABA1: mutex_init_type(m, PTHREAD_MUTEX_ERRORCHECK); break;  // ERRORCHECK initializer
-    case 0x32AAABA2: mutex_init_type(m, PTHREAD_MUTEX_RECURSIVE); break;   // RECURSIVE initializer
-    default: mutex_init_type(m, PTHREAD_MUTEX_NORMAL); break;              // 0x32AAABA7 and others
-    }
-    return m;
-}
-
-void h_mutexattr_init(CallCtx& c) {
-    auto* a = gp<uint64_t>(c.arg(0));
-    a[0] = kAttrReady;
-    a[1] = 0;
-    c.ret(0);
-}
-void h_mutexattr_settype(CallCtx& c) {
-    gp<uint64_t>(c.arg(0))[1] = c.arg(1) & 0xffffffff;
-    c.ret(0);
-}
-void h_mutexattr_gettype(CallCtx& c) {
-    *gp<int>(c.arg(1)) = int(gp<uint64_t>(c.arg(0))[1]);
-    c.ret(0);
-}
-void h_mutex_init(CallCtx& c) {
-    const auto* attr = gp<const uint64_t>(c.arg(1));
-    const int type = (attr && attr[0] == kAttrReady) ? darwin_mutex_type_to_linux(int(attr[1])) : PTHREAD_MUTEX_NORMAL;
-    mutex_init_type(gp<DarwinMutex>(c.arg(0)), type);
-    c.ret(0);
-}
-void h_mutex_lock(CallCtx& c) { c.ret(dw::errno_from_linux(pthread_mutex_lock(&mutex_ready(c.arg(0))->m))); }
-void h_mutex_trylock(CallCtx& c) { c.ret(dw::errno_from_linux(pthread_mutex_trylock(&mutex_ready(c.arg(0))->m))); }
-void h_mutex_unlock(CallCtx& c) { c.ret(dw::errno_from_linux(pthread_mutex_unlock(&mutex_ready(c.arg(0))->m))); }
-void h_mutex_destroy(CallCtx& c) {
-    DarwinMutex* m = mutex_ready(c.arg(0));
-    const int r = pthread_mutex_destroy(&m->m);
-    m->sig = 0;
-    c.ret(dw::errno_from_linux(r));
-}
-
-// pthread_once_t: { long sig; char opaque[8]; }
-void h_pthread_once(CallCtx& c) {
-    auto* once = gp<uint64_t>(c.arg(0));
-    if (once[1] != 1) {
-        once[1] = 1;
-        call_guest(c.arg(1), {});
-    }
-    c.ret(0);
-}
-
-void h_pthread_create(CallCtx& c) {
-    BOXARM_WARN("pthread_create: guest threads are not supported yet");
-    c.ret(35);  // EAGAIN (Darwin)
-}
-
-void h_pthread_key_create(CallCtx& c) {  // Darwin pthread_key_t is unsigned long
-    if (c.arg(1)) BOXARM_INFO("pthread_key_create: destructors are not run");
-    pthread_key_t k;
-    const int r = pthread_key_create(&k, nullptr);
-    if (r == 0) *gp<uint64_t>(c.arg(0)) = k;
-    c.ret(dw::errno_from_linux(r));
-}
-void h_pthread_getspecific(CallCtx& c) { c.ret(hp(pthread_getspecific(pthread_key_t(c.arg(0))))); }
-void h_pthread_setspecific(CallCtx& c) {
-    c.ret(dw::errno_from_linux(pthread_setspecific(pthread_key_t(c.arg(0)), gp(c.arg(1)))));
-}
-
-// ---------------------------------------------------------------------------
 // guest-register work
 // ---------------------------------------------------------------------------
 
@@ -1055,20 +958,6 @@ void register_libsystem(ThunkManager& m) {
     add(m, "_NSGetProgname", h_NSGetProgname);
 
     // pthread
-    add(m, "pthread_mutexattr_init", h_mutexattr_init);
-    add(m, "pthread_mutexattr_destroy", h_kern_success);
-    add(m, "pthread_mutexattr_settype", h_mutexattr_settype);
-    add(m, "pthread_mutexattr_gettype", h_mutexattr_gettype);
-    add(m, "pthread_mutex_init", h_mutex_init);
-    add(m, "pthread_mutex_lock", h_mutex_lock);
-    add(m, "pthread_mutex_trylock", h_mutex_trylock);
-    add(m, "pthread_mutex_unlock", h_mutex_unlock);
-    add(m, "pthread_mutex_destroy", h_mutex_destroy);
-    add(m, "pthread_once", h_pthread_once);
-    add(m, "pthread_create", h_pthread_create);
-    add(m, "pthread_key_create", h_pthread_key_create);
-    add(m, "pthread_getspecific", h_pthread_getspecific);
-    add(m, "pthread_setspecific", h_pthread_setspecific);
 
     // guest registers / runtime
     add(m, "setjmp", h_setjmp);
@@ -1116,9 +1005,12 @@ void register_libsystem(ThunkManager& m) {
     register_libsystem_posix(m);
     register_exec(m);
     register_signals(m);
+    register_threads(m);
+    register_zlib(m);
 }
 
 void libsystem_process_started(Process& proc) {
+    threads_process_started(proc);
     g_cells.argc = proc.guest_argc;
     g_cells.argv = proc.guest_argv;
     g_cells.envp = proc.guest_envp;
@@ -1141,6 +1033,7 @@ void libsystem_process_started(Process& proc) {
 }
 
 void libsystem_main_returned(Process& proc, Cpu& cpu, int status) {
+    threads_main_exit_hooks();
     run_atexit_handlers();
     proc.request_exit(status, cpu);
 }

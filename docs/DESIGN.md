@@ -165,3 +165,44 @@ was simplified on purpose.
 - **Fastmem.** Dynarmic's `fastmem_pointer = 0` over a 64-bit space is exact
   for an identity map; faults fall back to the callbacks (and that block is
   recompiled without fastmem).
+
+## Implementation notes (threads)
+
+- **One host thread per guest thread**, each with its own Dynarmic `Jit`
+  (its own code cache; translations are not shared). `pthread_t` points at
+  a host-side record whose first 2 KiB are the thread's Darwin TSD block
+  (`TPIDRRO_EL0`, slot 0 = self). Guest stacks are `mmap`ed with a guard
+  page (512 KiB default, as on Darwin) unless the caller supplies one; the
+  host thread has its own 8 MiB stack for thunks and nested callbacks.
+  The start routine returns into the `pthread_exit` thunk.
+- **Callback CPUs are per host thread** (`thread_local` in `Process`).
+  `pthread_exit` sets `GuestThread::exiting` and halts the current Cpu;
+  `call_guest` then returns at once on that thread, halting its caller, so
+  the exit unwinds through native frames (qsort, signal delivery) without
+  C++ exceptions crossing JIT code.
+- **Atomics.** Dynarmic leaves ARMv8.1 LSE (CAS/CASP/LD<op>/SWP), LDAPR and
+  LDAPUR/STLUR undecoded; such an instruction ends its block with
+  `Term::Interpret`, which calls `InterpreterFallback` with the guest state
+  synced. `emulate_extension()` performs it with a sequentially consistent
+  host atomic and advances PC. All Jits share one `ExclusiveMonitor`
+  (processor ids come from a pool), which LDXR/STXR require.
+- **Code invalidation** (mmap/mprotect/munmap over code) reaches every Cpu
+  through a registry. A Cpu owned by another thread queues the range and is
+  interrupted (`HaltExecution`); it applies the range before re-entering
+  `Run`, since `InvalidateCacheRange` is not thread-safe.
+- **Synchronization objects** keep glibc objects inside Darwin's (a mutex
+  in the 56-byte opaque area; a condition variable, too big for Darwin's 40
+  bytes, behind a pointer). Static initializers are turned into real
+  objects on first use under one global lock. `os_unfair_lock` and
+  `__ulock_*` are futexes on the guest word.
+- **Thread-local variables.** The loader records each image's thread-local
+  template (`S_THREAD_LOCAL_REGULAR`/`ZEROFILL` sections) and its
+  descriptors (`S_THREAD_LOCAL_VARIABLES`: `{thunk, key, offset}`). At
+  startup every such image gets a key written into its descriptors; the
+  thunk is bound to `__tlv_bootstrap`, which returns the calling thread's
+  copy of the template (allocated on first use) plus the offset, changing
+  only x0 as compiled code expects.
+- **Exit.** `exit()` on any thread runs atexit handlers and ends the
+  process (`_exit` while other threads run, so host static destructors do
+  not race them). When the main thread calls `pthread_exit`, the process
+  waits for the other threads and then exits 0, as on Darwin.

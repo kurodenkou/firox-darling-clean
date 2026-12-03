@@ -40,6 +40,12 @@ struct LoadedImage {
     std::vector<std::string> rpaths;  // LC_RPATH, unexpanded
     std::vector<MappedSegment> segments;
     std::vector<uint64_t> initializers;  // guest addresses, in order
+    // Thread-local variables: each thread gets a copy of [tlv_template,
+    // +tlv_size), the first tlv_init_size bytes initialized from it and the
+    // rest zeroed. tlv_descriptors are the S_THREAD_LOCAL_VARIABLES
+    // sections ({thunk, key, offset} records), as (address, size).
+    uint64_t tlv_template = 0, tlv_init_size = 0, tlv_size = 0;
+    std::vector<std::pair<uint64_t, uint64_t>> tlv_descriptors;
     std::unordered_map<std::string, Export> exports;
 };
 

@@ -2,7 +2,10 @@
 
 #include <sys/mman.h>
 
+#include <unistd.h>
+
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 
 #include "log.h"
@@ -60,24 +63,35 @@ void Process::handle_svc(Cpu& cpu, uint32_t imm) {
     }
 }
 
+namespace {
+// Callback CPUs belong to the host thread that uses them.
+thread_local std::vector<std::unique_ptr<Cpu>> t_nested;  // index = depth - 1
+}
+
 Cpu& Process::nested_cpu(int depth) {
     if (depth < 1) fatal("nested_cpu(%d)", depth);
     if (depth > 64) fatal("guest callbacks nested more than 64 deep");
-    while (static_cast<int>(nested_.size()) < depth)
-    {
-        nested_.push_back(std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); },
-                                                32u << 20));
-        nested_.back()->set_interrupt_hook(deliver_signals);
+    while (static_cast<int>(t_nested.size()) < depth) {
+        t_nested.push_back(new_cpu(32u << 20));
     }
-    return *nested_[depth - 1];
+    return *t_nested[depth - 1];
 }
 
-void Process::invalidate(uint64_t addr, uint64_t size) {
-    if (main_cpu_) main_cpu_->invalidate(addr, size);
-    for (auto& c : nested_) c->invalidate(addr, size);
+std::unique_ptr<Cpu> Process::new_cpu(size_t code_cache_size) {
+    auto cpu = std::make_unique<Cpu>([this](Cpu& c, uint32_t imm) { handle_svc(c, imm); }, code_cache_size);
+    cpu->set_interrupt_hook(deliver_signals);
+    return cpu;
 }
+
+void Process::release_thread_cpus() { t_nested.clear(); }
+
+void Process::invalidate(uint64_t addr, uint64_t size) { Cpu::invalidate_all(addr, size); }
 
 void Process::request_exit(int status, Cpu& cpu) {
+    if (std::this_thread::get_id() != main_thread_) {  // exit from a secondary thread
+        std::fflush(nullptr);
+        ::_exit(status);
+    }
     exit_status_ = status;
     exited_ = true;
     cpu.halt();
@@ -92,6 +106,8 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
         fatal("mprotect(stack): %s", std::strerror(errno));
     const uint64_t stack_top = reinterpret_cast<uint64_t>(base) + kGuardSize + stack_size;
     BOXARM_INFO("stack %#lx-%#lx", stack_top - stack_size, stack_top);
+    guest_stack_top = stack_top;
+    guest_stack_size = stack_size;
 
     // Strings first (highest addresses), then the pointer vectors.
     StackBuilder sb(stack_top);
@@ -153,8 +169,8 @@ void Process::run_initializers() {
 }
 
 int Process::run(const std::vector<std::string>& argv, char** envp) {
-    main_cpu_ = std::make_unique<Cpu>([this](Cpu& cpu, uint32_t imm) { handle_svc(cpu, imm); });
-    main_cpu_->set_interrupt_hook(deliver_signals);
+    main_thread_ = std::this_thread::get_id();
+    main_cpu_ = new_cpu();
     setup_main_thread(*main_cpu_, argv, envp);
     current_thread() = GuestThread{};
     current_thread().proc = this;
@@ -162,8 +178,20 @@ int Process::run(const std::vector<std::string>& argv, char** envp) {
     libsystem_process_started(*this);
     run_initializers();
     if (!exited_) main_cpu_->run();
+    if (!exited_ && threads_main_exited()) {
+        // pthread_exit on the main thread: the process lives until the last
+        // thread is done, then exits(0) as on Darwin.
+        threads_wait_all();
+        current_thread().exiting = false;
+        libsystem_main_returned(*this, *main_cpu_, 0);
+    }
     current_thread() = GuestThread{};
-    return exited_ ? exit_status_ : 0;
+    const int status = exited_ ? exit_status_ : 0;
+    if (threads_alive() > 0) {  // don't tear the process down under running threads
+        std::fflush(nullptr);
+        ::_exit(status);
+    }
+    return status;
 }
 
 }  // namespace boxarm

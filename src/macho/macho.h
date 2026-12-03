@@ -42,6 +42,9 @@ constexpr uint32_t LC_DYLD_CHAINED_FIXUPS = 0x34 | LC_REQ_DYLD;
 constexpr uint32_t SECTION_TYPE = 0xff;
 constexpr uint32_t S_MOD_INIT_FUNC_POINTERS = 0x9;
 constexpr uint32_t S_INIT_FUNC_OFFSETS = 0x16;
+constexpr uint32_t S_THREAD_LOCAL_REGULAR = 0x11;
+constexpr uint32_t S_THREAD_LOCAL_ZEROFILL = 0x12;
+constexpr uint32_t S_THREAD_LOCAL_VARIABLES = 0x13;
 
 constexpr uint64_t EXPORT_SYMBOL_FLAGS_KIND_MASK = 0x03;
 constexpr uint64_t EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL = 0x01;

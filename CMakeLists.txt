@@ -38,6 +38,8 @@ add_executable(boxarm
     src/thunks/libsystem_posix.cpp
     src/thunks/exec.cpp
     src/thunks/signals.cpp
+    src/thunks/threads.cpp
+    src/thunks/zlib.cpp
     src/thunks/libsystem_generic.c
 )
 target_include_directories(boxarm PRIVATE src)
@@ -45,7 +47,8 @@ target_compile_options(boxarm PRIVATE -Wall -Wextra -mcx16)
 # The generic thunk table takes the address of libc/libm functions; keep the
 # compiler from turning those into builtins.
 set_source_files_properties(src/thunks/libsystem_generic.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
-target_link_libraries(boxarm PRIVATE dynarmic m)
+find_package(ZLIB REQUIRED)
+target_link_libraries(boxarm PRIVATE dynarmic m ZLIB::ZLIB)
 
 # --- tests -------------------------------------------------------------------
 include(CTest)

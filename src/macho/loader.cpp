@@ -459,6 +459,7 @@ struct Pending {
     uint64_t slice_size;
     std::vector<segment_command_64> segs;
     std::vector<section_64> init_sections;
+    std::vector<section_64> tlv_sections;  // thread-local regular/zerofill/variables
     linkedit_data_command chained{};
     bool has_chained = false;
     dyld_info_command dyld_info{};
@@ -595,6 +596,9 @@ private:
                     const uint32_t type = sec.flags & SECTION_TYPE;
                     if (type == S_MOD_INIT_FUNC_POINTERS || type == S_INIT_FUNC_OFFSETS)
                         pend->init_sections.push_back(sec);
+                    if (type == S_THREAD_LOCAL_REGULAR || type == S_THREAD_LOCAL_ZEROFILL ||
+                        type == S_THREAD_LOCAL_VARIABLES)
+                        pend->tlv_sections.push_back(sec);
                 }
                 break;
             }
@@ -955,6 +959,25 @@ private:
                     img->initializers.push_back(img->mach_header + off);
                 }
             }
+        }
+        // Thread-local template: from the first thread-local data section to
+        // the end of the last; zerofill sections follow the initialized ones.
+        uint64_t lo = UINT64_MAX, hi = 0, init_hi = 0;
+        for (const auto& sec : p.tlv_sections) {
+            const uint32_t type = sec.flags & SECTION_TYPE;
+            const uint64_t addr = sec.addr + img->slide;
+            if (type == S_THREAD_LOCAL_VARIABLES) {
+                img->tlv_descriptors.emplace_back(addr, sec.size);
+                continue;
+            }
+            lo = std::min(lo, addr);
+            hi = std::max(hi, addr + sec.size);
+            if (type == S_THREAD_LOCAL_REGULAR) init_hi = std::max(init_hi, addr + sec.size);
+        }
+        if (hi > lo) {
+            img->tlv_template = lo;
+            img->tlv_size = hi - lo;
+            img->tlv_init_size = init_hi > lo ? init_hi - lo : 0;
         }
         for (const auto& dp : p.protects)
             if (::mprotect(reinterpret_cast<void*>(dp.start), dp.size, dp.prot) != 0)

@@ -12,6 +12,8 @@ extern int *__error(void);
 #define ENOMEM 12
 #define EACCES 13
 #define EBUSY 16
+#define EDEADLK 11
+#define ETIMEDOUT 60
 #define EEXIST 17
 #define ENOTDIR 20
 #define EISDIR 21

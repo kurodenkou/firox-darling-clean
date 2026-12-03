@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -27,8 +28,13 @@ public:
     const macho::Program& program() const { return program_; }
     ThunkManager& thunks() { return *thunks_; }
 
-    // CPU used for guest callbacks at nesting depth `depth` (>= 1).
+    // CPU used for guest callbacks at nesting depth `depth` (>= 1), on the
+    // calling host thread.
     Cpu& nested_cpu(int depth);
+    // A fresh guest CPU wired to this process (svc dispatch, signals).
+    std::unique_ptr<Cpu> new_cpu(size_t code_cache_size = 128u << 20);
+    // Frees the calling host thread's callback CPUs (thread exit).
+    void release_thread_cpus();
 
     // Guest code in [addr, addr+size) changed: drop translations everywhere.
     void invalidate(uint64_t addr, uint64_t size);
@@ -36,6 +42,7 @@ public:
     // The guest's own argc/argv/envp/progname (for _NSGetArgv & co.).
     int guest_argc = 0;
     uint64_t guest_argv = 0, guest_envp = 0, guest_progname = 0, guest_apple = 0;
+    uint64_t guest_stack_top = 0, guest_stack_size = 0;  // main thread
 
 private:
     void setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, char** envp);
@@ -46,7 +53,7 @@ private:
     std::unique_ptr<ThunkManager> thunks_;
     std::unique_ptr<SyscallBackend> backend_;
     std::unique_ptr<Cpu> main_cpu_;
-    std::vector<std::unique_ptr<Cpu>> nested_;  // index = depth - 1
+    std::thread::id main_thread_;
     int exit_status_ = 0;
     bool exited_ = false;
 };

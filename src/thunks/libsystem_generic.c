@@ -171,8 +171,6 @@ const struct boxarm_generic_thunk boxarm_generic_thunks[] = {
     T(iconv_open, "p:pp"), T(iconv, "L:ppppp"), T(iconv_close, "i:p"),
     TN(libiconv_open, "p:pp", iconv_open), TN(libiconv, "L:ppppp", iconv), TN(libiconv_close, "i:p", iconv_close),
 
-    /* pthread.h (single-threaded subset) */
-    T(pthread_self, "p:"), T(pthread_equal, "i:pp"),
 };
 
 const unsigned long boxarm_generic_thunks_count = sizeof(boxarm_generic_thunks) / sizeof(boxarm_generic_thunks[0]);

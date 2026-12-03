@@ -3,7 +3,12 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace Dynarmic::A64 {
 class Jit;
@@ -49,7 +54,11 @@ public:
     void set_carry(bool c);
 
     // Called when guest code memory changes (munmap/mprotect/mmap over code).
+    // Safe from any thread: a Cpu owned by another thread drops the range
+    // before it next enters guest code.
     void invalidate(uint64_t addr, uint64_t size);
+    // invalidate() on every live Cpu (all guest threads).
+    static void invalidate_all(uint64_t addr, uint64_t size);
 
     uint64_t& tpidr_el0() { return tpidr_el0_; }
     uint64_t& tpidrro_el0() { return tpidrro_el0_; }
@@ -65,6 +74,16 @@ private:
     uint64_t tpidrro_el0_ = 0;
     bool halted_ = false;
     InterruptHook interrupt_hook_;
+    size_t processor_id_;
+    std::thread::id owner_ = std::this_thread::get_id();
+    std::mutex pending_mu_;
+    std::vector<std::pair<uint64_t, uint64_t>> pending_;
+    std::atomic<bool> has_pending_{false};
+
+    void apply_pending_invalidations();
 };
+
+// Emulates one instruction Dynarmic does not decode (LSE atomics, RCpc).
+bool emulate_extension(Cpu& cpu, uint32_t insn);
 
 }  // namespace boxarm
