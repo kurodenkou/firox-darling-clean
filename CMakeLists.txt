@@ -21,6 +21,12 @@ set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
 set(DYNARMIC_FRONTENDS "A64" CACHE STRING "" FORCE)
 set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 set(DYNARMIC_USE_PRECOMPILED_HEADERS OFF CACHE BOOL "" FORCE)
+# CMake 4 refuses cmake_minimum_required(VERSION < 3.5), which Dynarmic's
+# bundled robin-map still declares. Let the submodules configure with 3.5
+# policies unless the user picked a floor themselves.
+if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+endif()
 add_subdirectory(externals/dynarmic EXCLUDE_FROM_ALL)
 
 # --- boxarm ------------------------------------------------------------------
