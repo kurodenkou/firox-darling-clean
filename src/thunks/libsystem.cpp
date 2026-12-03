@@ -425,6 +425,16 @@ void h_setlocale(CallCtx& c) {
     c.ret(hp(::setlocale(cat, gp<char>(c.arg(1)))));
 }
 
+// What the guest is told about the "kernel": Darwin (it is a macOS program),
+// with the real host name and the Linux host kernel visible in the version.
+constexpr const char* kDarwinRelease = "24.0.0";
+std::string darwin_version_string() {
+    struct utsname host;
+    ::uname(&host);
+    return std::string("Darwin Kernel Version ") + kDarwinRelease + ": boxARM on " + host.sysname + " " +
+           host.release + "; root:xnu/RELEASE_ARM64_BOXARM";
+}
+
 void h_uname(CallCtx& c) {
     struct DarwinUtsname {
         char sysname[256], nodename[256], release[256], version[256], machine[256];
@@ -433,8 +443,8 @@ void h_uname(CallCtx& c) {
     std::memset(u, 0, sizeof(*u));
     std::strcpy(u->sysname, "Darwin");
     ::gethostname(u->nodename, sizeof(u->nodename) - 1);
-    std::strcpy(u->release, "24.0.0");
-    std::strcpy(u->version, "Darwin Kernel Version 24.0.0 (boxARM)");
+    std::strcpy(u->release, kDarwinRelease);
+    std::snprintf(u->version, sizeof(u->version), "%s", darwin_version_string().c_str());
     std::strcpy(u->machine, "arm64");
     c.ret(0);
 }
@@ -478,7 +488,8 @@ int sysctl_named(const char* name, uint64_t oldp, uint64_t oldlenp) {
     if (!std::strcmp(name, "hw.pagesize")) return sysctl_int_or_quad(oldp, oldlenp, 16384);
     auto str = [&](const char* s) { return sysctl_out(oldp, oldlenp, s, std::strlen(s) + 1); };
     if (!std::strcmp(name, "kern.ostype")) return str("Darwin");
-    if (!std::strcmp(name, "kern.osrelease")) return str("24.0.0");
+    if (!std::strcmp(name, "kern.osrelease")) return str(kDarwinRelease);
+    if (!std::strcmp(name, "kern.version")) return str(darwin_version_string().c_str());
     if (!std::strcmp(name, "hw.machine")) return str("arm64");
     if (!std::strcmp(name, "kern.hostname")) {
         char h[256] = {};
@@ -495,16 +506,36 @@ void h_sysctlbyname(CallCtx& c) {  // (name, oldp, oldlenp, newp, newlen)
     c.ret(sext32(sysctl_named(gp<char>(c.arg(0)), c.arg(1), c.arg(2))));
 }
 
-void h_sysctl(CallCtx& c) {  // (int* name, u_int namelen, oldp, oldlenp, newp, newlen)
-    const int* mib = gp<int>(c.arg(0));
-    if (c.arg(1) == 2 && mib[0] == 6) {  // CTL_HW
-        switch (mib[1]) {
-        case 3: return c.ret(sext32(sysctl_named("hw.ncpu", c.arg(2), c.arg(3))));
-        case 7: return c.ret(sext32(sysctl_named("hw.pagesize", c.arg(2), c.arg(3))));
-        case 24: return c.ret(sext32(sysctl_named("hw.memsize", c.arg(2), c.arg(3))));
+// Numeric MIBs (xnu sys/sysctl.h) mapped to the names sysctl_named() serves.
+const char* sysctl_mib_name(int top, int second) {
+    if (top == 1) {  // CTL_KERN
+        switch (second) {
+        case 1: return "kern.ostype";
+        case 2: return "kern.osrelease";
+        case 4: return "kern.version";
+        case 10: return "kern.hostname";
+        }
+    } else if (top == 6) {  // CTL_HW
+        switch (second) {
+        case 1: return "hw.machine";
+        case 3: return "hw.ncpu";
+        case 7: return "hw.pagesize";
+        case 24: return "hw.memsize";
+        case 25: return "hw.logicalcpu_max";  // HW_AVAILCPU
         }
     }
-    fail(c, ENOENT);
+    return nullptr;
+}
+
+void h_sysctl(CallCtx& c) {  // (int* name, u_int namelen, oldp, oldlenp, newp, newlen)
+    const int* mib = gp<int>(c.arg(0));
+    if (c.arg(4)) return fail(c, EPERM);
+    const char* name = c.arg(1) == 2 ? sysctl_mib_name(mib[0], mib[1]) : nullptr;
+    if (!name) {
+        BOXARM_INFO("sysctl MIB {%d, %d} not provided", mib[0], c.arg(1) > 1 ? mib[1] : -1);
+        return fail(c, ENOENT);
+    }
+    c.ret(sext32(sysctl_named(name, c.arg(2), c.arg(3))));
 }
 
 int rlimit_to_linux(int r) {

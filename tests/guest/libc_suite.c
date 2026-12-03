@@ -411,6 +411,20 @@ static void test_system(void) {
     int ncpu = 0;
     size_t len = sizeof(ncpu);
     CHECK(sysctlbyname("hw.ncpu", &ncpu, &len, 0, 0) == 0 && ncpu >= 1);
+    // Numeric MIBs, as BSD tools such as uname(1) use them.
+    char sbuf[256];
+    int mib[2] = {CTL_KERN, KERN_OSTYPE};
+    len = sizeof(sbuf);
+    CHECK(sysctl(mib, 2, sbuf, &len, 0, 0) == 0 && strcmp(sbuf, "Darwin") == 0 && len == 7);
+    mib[0] = CTL_HW, mib[1] = HW_MACHINE;
+    len = sizeof(sbuf);
+    CHECK(sysctl(mib, 2, sbuf, &len, 0, 0) == 0 && strcmp(sbuf, "arm64") == 0);
+    mib[0] = CTL_KERN, mib[1] = KERN_VERSION;
+    len = 0;
+    CHECK(sysctl(mib, 2, 0, &len, 0, 0) == 0 && len > 20);  // size query
+    mib[0] = CTL_KERN, mib[1] = 9999;
+    errno = 0;
+    CHECK(sysctl(mib, 2, sbuf, &len, 0, 0) == -1 && errno == ENOENT);
     const char *env = getenv("BOXARM_TEST");
     CHECK(env && strcmp(env, "yes") == 0);
     CHECK(getpid() > 0);

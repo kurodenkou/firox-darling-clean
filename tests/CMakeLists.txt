@@ -120,7 +120,7 @@ add_test(NAME flat_lookup_chained COMMAND ${RUN} 0 "flat lookup ok\n" ${GUEST_im
 # Milestone 2
 add_test(NAME hello_libc COMMAND ${RUN} 2
     "Hello from arm64! 2 + 3 = 5, pi ~ 3.14159, e ~ 2.71828\nputs works too\n" ${GUEST_hello_libc} a b)
-set(SUITE_OUT "strings ok\nprintf ok\nconversions ok\nmemory ok\ncallbacks ok\nctype ok\nerrno ok\nfiles ok\ntime ok\nmath ok\nsetjmp ok\npthread ok\ngetopt ok\nsystem ok\natexit handler ran (117 checks, 0 failed)\n")
+set(SUITE_OUT "strings ok\nprintf ok\nconversions ok\nmemory ok\ncallbacks ok\nctype ok\nerrno ok\nfiles ok\ntime ok\nmath ok\nsetjmp ok\npthread ok\ngetopt ok\nsystem ok\natexit handler ran (121 checks, 0 failed)\n")
 add_test(NAME libc_suite COMMAND ${RUN} 0 "${SUITE_OUT}" ${GUEST_libc_suite})
 add_test(NAME libc_suite_opcodes COMMAND ${RUN} 0 "${SUITE_OUT}" ${GUEST_libc_suite_opcodes})
 set_tests_properties(libc_suite libc_suite_opcodes PROPERTIES ENVIRONMENT "BOXARM_TEST=yes")
