@@ -1,0 +1,482 @@
+# libSystem functions bound straight to their glibc twins through the generic
+# marshaller. tools/gen-thunks.py turns this into libsystem_generated.c; the
+# format is described there. Anything needing value or struct translation
+# is hand-written in libsystem*.cpp instead.
+
+@include <ctype.h>
+@include <dirent.h>
+@include <err.h>
+@include <grp.h>
+@include <iconv.h>
+@include <inttypes.h>
+@include <fcntl.h>
+@include <libgen.h>
+@include <locale.h>
+@include <malloc.h>
+@include <math.h>
+@include <pthread.h>
+@include <stdio.h>
+@include <stdlib.h>
+@include <string.h>
+@include <strings.h>
+@include <sys/resource.h>
+@include <sys/stat.h>
+@include <termios.h>
+@include <sys/time.h>
+@include <sys/wait.h>
+@include <time.h>
+@include <unistd.h>
+@include <netdb.h>
+@include <wchar.h>
+@include <wctype.h>
+
+
+# string.h / strings.h
+strlen
+strnlen
+strcmp
+strncmp
+strcasecmp
+strncasecmp
+strcpy
+strncpy
+strcat
+strncat
+strchr
+strrchr
+strstr
+strcasestr
+strdup
+strndup
+strtok
+strtok_r
+strsep
+strspn
+strcspn
+strpbrk
+strcoll
+strxfrm
+memcpy
+memmove
+memset
+memcmp
+memchr
+memmem
+bzero
+__bzero = bzero
+bcmp
+bcopy
+stpcpy
+stpncpy
+strlcpy
+strlcat
+index
+rindex
+ffs
+ffsl
+
+# stdlib.h
+malloc
+calloc
+realloc
+free
+valloc
+aligned_alloc
+posix_memalign
+malloc_size = malloc_usable_size
+atoi
+atol
+atoll
+atof
+strtol
+strtoul
+strtoll
+strtoull
+strtoq
+strtouq
+strtod
+strtof
+strtold = strtod                         # Apple arm64 long double == double
+strtoimax
+strtoumax
+abs
+labs
+llabs
+div : l:ii                               # div_t is 8 bytes: x0 on arm64, rax on x86_64
+getenv
+setenv
+unsetenv
+putenv
+rand
+srand
+rand_r
+random
+srandom
+drand48
+erand48
+lrand48
+mrand48
+srand48
+system
+mkstemp
+mkdtemp
+mktemp
+realpath
+arc4random
+arc4random_uniform
+arc4random_buf
+getentropy
+abort
+_exit
+_Exit = _exit
+getsubopt
+
+# stdio.h
+fopen
+fopen$DARWIN_EXTSN = fopen
+fdopen
+freopen
+fflush
+fread
+fwrite
+fgets
+fputs
+puts
+fputc
+putc
+putchar
+fgetc
+getc
+getchar
+ungetc
+putc_unlocked
+getc_unlocked
+putchar_unlocked
+getchar_unlocked
+flockfile
+funlockfile
+fseek
+ftell
+fseeko
+ftello
+rewind
+feof
+ferror
+clearerr
+fileno
+setvbuf
+setbuf
+setbuffer : v:Fpi                        # Darwin's size argument is an int (glibc: size_t)
+getline
+getdelim
+perror
+remove
+rename
+tmpfile
+popen
+fmemopen
+open_memstream
+printf : i:pV
+fprintf : i:FpV
+sprintf : i:ppV
+snprintf : i:pLpV
+dprintf : i:ipV
+asprintf : i:ppV
+vprintf = printf : i:pA
+vfprintf = fprintf : i:FpA
+vsprintf = sprintf : i:ppA
+vsnprintf = snprintf : i:pLpA
+vasprintf = asprintf : i:ppA
+vdprintf = dprintf : i:ipA
+scanf : i:pW
+fscanf : i:FpW
+sscanf : i:ppW
+vscanf = scanf : i:pB
+vfscanf = fscanf : i:FpB
+vsscanf = sscanf : i:ppB
+
+# err.h
+err : v:ipV
+errx : v:ipV
+warn : v:pV
+warnx : v:pV
+verr = err : v:ipA
+verrx = errx : v:ipA
+vwarn = warn : v:pA
+vwarnx = warnx : v:pA
+
+# ctype.h (functions; Darwin's inline versions use _DefaultRuneLocale)
+isalnum
+isalpha
+isblank
+iscntrl
+isdigit
+isgraph
+islower
+isprint
+ispunct
+isspace
+isupper
+isxdigit
+isascii
+toascii
+tolower
+toupper
+__tolower = tolower
+__toupper = toupper
+___tolower = tolower
+___toupper = toupper
+
+# math.h
+sin
+cos
+tan
+asin
+acos
+atan
+atan2
+sinh
+cosh
+tanh
+asinh
+acosh
+atanh
+exp
+exp2
+expm1
+log
+log2
+log10
+log1p
+pow
+sqrt
+cbrt
+hypot
+fabs
+floor
+ceil
+round
+trunc
+rint
+nearbyint
+fmod
+remainder
+fmin
+fmax
+fdim
+fma
+copysign
+nextafter
+ldexp
+frexp
+modf
+scalbn
+logb
+ilogb
+erf
+erfc
+tgamma
+lgamma
+lround
+llround
+lrint
+nan
+sinf
+cosf
+tanf
+atan2f
+expf
+logf
+log2f
+log10f
+powf
+sqrtf
+fabsf
+floorf
+ceilf
+roundf
+truncf
+fmodf
+fminf
+fmaxf
+hypotf
+lroundf
+
+# time.h / sys/time.h
+time
+clock
+difftime
+mktime
+timegm
+localtime
+localtime_r
+gmtime
+gmtime_r
+strftime
+strptime
+ctime
+ctime_r
+asctime
+asctime_r
+tzset
+gettimeofday
+nanosleep
+sleep
+usleep
+
+# unistd.h and friends
+read
+write
+pread
+pwrite
+close
+lseek
+access
+unlink
+rmdir
+mkdir
+chdir
+fchdir
+getcwd
+getpid
+getppid
+getuid
+geteuid
+getgid
+getegid
+getpgrp
+setsid
+isatty
+dup
+dup2
+pipe
+link
+symlink
+readlink
+chmod
+fchmod
+chown
+fchown
+lchown
+umask
+truncate
+ftruncate
+fsync
+getpagesize
+gethostname
+getlogin
+ttyname
+alarm
+pause
+fork
+basename = __xpg_basename                # POSIX basename (glibc's string.h one is the GNU variant)
+dirname
+opendir
+fdopendir
+closedir
+rewinddir
+dirfd
+
+# locale.h
+localeconv
+
+# more unistd.h: ids, groups, terminals
+setuid
+setgid
+seteuid
+setegid
+setpgid
+getpgid
+getsid
+getgroups
+getdtablesize
+tcgetpgrp
+tcsetpgrp
+tcdrain
+tcsendbreak
+ttyname_r
+ctermid
+getlogin_r
+fpathconf
+
+# grp.h: struct group has the same layout on both
+getgrent
+setgrent
+endgrent
+getgrgid
+getgrnam
+
+# netdb.h: struct servent / protoent have the same layout
+getservent
+setservent
+endservent
+getservbyname
+getservbyport
+getprotobyname
+
+# sys/resource.h: struct rusage is layout-compatible for reading
+getrusage
+
+# math (Apple arm64 long double == double)
+frexpl = frexp
+ldexpl = ldexp
+fabsl = fabs
+modfl = modf
+
+# wchar.h / wctype.h: wchar_t is 32-bit on both; Darwin's 128-byte mbstate_t has room for glibc's 8
+btowc
+wctob
+mblen
+mbrlen
+mbrtowc
+mbsinit
+mbsnrtowcs
+mbsrtowcs
+mbstowcs
+mbtowc
+wcrtomb
+wcschr
+wcsrchr
+wcscmp
+wcscoll
+wcsdup
+wcslen
+wcsncmp
+wcscpy
+wcsncpy
+wcscat
+wcsnrtombs
+wcsrtombs
+wcstombs
+wcswidth
+wctomb
+wcwidth
+wmemchr
+wmemcpy
+wmemmove
+wmemset
+wmemcmp
+wcstol
+wcstoul
+towlower
+towupper
+iswalnum
+iswalpha
+iswblank
+iswcntrl
+iswdigit
+iswgraph
+iswlower
+iswprint
+iswpunct
+iswspace
+iswupper
+iswxdigit
+
+# libiconv (bound by name from /usr/lib/libiconv.2.dylib)
+iconv_open
+iconv
+iconv_close
+libiconv_open = iconv_open
+libiconv = iconv
+libiconv_close = iconv_close

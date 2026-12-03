@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wchar.h>
+#include <wctype.h>
 
 static int checks, failures;
 #define CHECK(cond)                                                    \
@@ -117,6 +118,19 @@ static void test_locale_and_ids(void) {
     printf("locale/ids ok\n");
 }
 
+static void test_wctype(void) {
+    wctype_t alpha = wctype("alpha"), digit = wctype("digit");
+    CHECK(alpha != 0 && digit != 0 && alpha != digit);
+    CHECK(iswctype(L'a', alpha) && !iswctype(L'1', alpha));
+    CHECK(iswctype(L'7', digit) && !iswctype(L'x', digit));
+    CHECK(wctype("no-such-class") == 0 && !iswctype(L'a', 0));
+    wctrans_t up = wctrans("toupper"), lo = wctrans("tolower");
+    CHECK(up != 0 && lo != 0 && up != lo);
+    CHECK(towctrans(L'a', up) == L'A' && towctrans(L'Q', lo) == L'q');
+    CHECK(wctrans("rot13") == 0 && towctrans(L'a', 0) == L'a');
+    printf("wctype ok\n");
+}
+
 static void test_wait(void) {
     pid_t p = fork();
     if (p == 0) _exit(3);
@@ -210,6 +224,7 @@ int main(int argc, char **argv) {
     test_fnmatch();
     test_tsearch();
     test_locale_and_ids();
+    test_wctype();
     test_wait();
     test_select_and_net();
     test_stdio_macros(argc > 1 ? argv[1] : "/tmp/boxarm_posix_suite.tmp");

@@ -11,6 +11,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <wctype.h>
 #include <pwd.h>
 #include <regex.h>
 #include <search.h>
@@ -872,9 +873,41 @@ void h_cf_string_type(CallCtx& c) { c.ret(7); }
 void h_cf_array_type(CallCtx& c) { c.ret(19); }
 void h_cf_void(CallCtx&) {}
 
+// wctype_t is a 32-bit integer and wctrans_t an int on Darwin; glibc hands
+// out table pointers for both. The guest gets small indexes instead.
+constexpr const char* kWctypeNames[] = {"", "alnum", "alpha", "blank", "cntrl", "digit", "graph",
+                                        "lower", "print", "punct", "space", "upper", "xdigit"};
+void h_wctype(CallCtx& c) {
+    const char* name = gp<const char>(c.arg(0));
+    for (uint32_t i = 1; i < std::size(kWctypeNames); i++)
+        if (name && std::strcmp(name, kWctypeNames[i]) == 0) return c.ret(i);
+    c.ret(0);
+}
+void h_iswctype(CallCtx& c) {
+    const uint32_t i = uint32_t(c.arg(1));
+    if (i == 0 || i >= std::size(kWctypeNames)) return c.ret(0);
+    c.ret(::iswctype(wint_t(c.arg(0)), ::wctype(kWctypeNames[i])) ? 1 : 0);
+}
+void h_wctrans(CallCtx& c) {
+    const char* name = gp<const char>(c.arg(0));
+    c.ret(name && !std::strcmp(name, "tolower") ? 1 : name && !std::strcmp(name, "toupper") ? 2 : 0);
+}
+void h_towctrans(CallCtx& c) {
+    const wint_t wc = wint_t(c.arg(0));
+    switch (int(c.arg(1))) {
+    case 1: return c.ret(::towlower(wc));
+    case 2: return c.ret(::towupper(wc));
+    default: errno = EINVAL; return c.ret(wc);
+    }
+}
+
 }  // namespace
 
 void register_libsystem_posix(ThunkManager& m) {
+    add(m, "wctype", h_wctype);
+    add(m, "iswctype", h_iswctype);
+    add(m, "wctrans", h_wctrans);
+    add(m, "towctrans", h_towctrans);
     add(m, "tcgetattr", h_tcgetattr);
     add(m, "tcsetattr", h_tcsetattr);
     add(m, "tcflush", h_tcflush);

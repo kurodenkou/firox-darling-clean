@@ -167,12 +167,41 @@ src/thunks/    Thunk runtime (stubs, marshalling, callbacks), the libSystem tabl
 tests/guest/   arm64 test programs: freestanding (raw svc), libSystem-based, a dylib
 tests/sdk/     Mini Darwin-ABI headers used to build the libSystem-based tests
 tests/brew/    Smoke tests for Homebrew's bash and pigz (optional)
-tools/         fetch-bottles.py: arm64 Homebrew bottles into a prefix
+tools/         fetch-bottles.py: arm64 Homebrew bottles into a prefix;
+               gen-thunks.py: the generic thunk table from headers
 externals/     Dynarmic (submodule)
 ```
 
-## Next: Milestone 3
+## Thunk generator (Milestone 3)
 
-Generate the thunk tables from headers instead of writing them by hand. The
-generic table in `src/thunks/libsystem_generic.c` (name, signature, native
-function) is already in the shape a generator would emit.
+The generic thunk table is generated from headers, not written by hand.
+`src/thunks/libsystem.thunks` lists the functions the generic marshaller
+can pass straight to glibc, and the headers they come from:
+
+```
+@include <string.h>
+strlen                          # signature derived from the headers
+__bzero = bzero                 # bound to another host function
+vprintf = printf : i:pA         # explicit signature (va_list)
+```
+
+`tools/gen-thunks.py` reads the prototypes through clang's JSON AST twice:
+glibc's headers decide whether a function can be called generically (no
+callbacks, structs by value or long double), and the Darwin-ABI headers in
+`tests/sdk/include` decide integer widths where they declare the function.
+Any other disagreement stops the build of the table. Rerun it after editing
+the manifest:
+
+```bash
+tools/gen-thunks.py src/thunks/libsystem.thunks tests/sdk/include src/thunks/libsystem_generated.c
+```
+
+The `thunk_table_up_to_date` test fails when the checked-in
+`libsystem_generated.c` is stale. The cross-check found two functions the
+hand-written table got wrong: Darwin's `wctype_t` is a 32-bit mask and
+`wctrans_t` an int, so returning glibc's pointers truncated them. They are
+now hand-written with small integer handles.
+
+## Next: Milestone 4
+
+Objective-C bridging: `objc_msgSend`, classes and subclassing.

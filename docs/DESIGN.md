@@ -245,3 +245,28 @@ was simplified on purpose.
   when the guest ignores the signal, and are fired from `deliver_signals`;
   with `SIG_DFL` the default action still happens. Event handlers of one
   source never overlap.
+
+## Implementation notes (thunk generator)
+
+- **Input.** A manifest (`src/thunks/libsystem.thunks`) names each guest
+  symbol, optionally the host function it binds to, and optionally an
+  explicit signature; `@include` lines name the glibc headers to read.
+  The generator emits `libsystem_generated.c`, the table the generic
+  marshaller walks, and is checked by a test rather than run at build
+  time, so building boxARM needs no Python or AST tooling.
+- **Prototypes come from clang** (`-Xclang -ast-dump=json`), not from a
+  hand-rolled C parser: typedef chains, attributes and macros are already
+  resolved. Types map to the marshaller's letters; FILE pointers become
+  `F` so the Darwin FILE facade is translated.
+- **Two views of one function.** The host view (glibc, x86_64) decides
+  whether generic marshalling is possible at all: variadics, `va_list`,
+  function pointers, structs by value and `long double` need an explicit
+  signature or a hand-written thunk. The guest view (mini SDK, built for
+  `arm64-apple-macos11`) wins on integer width and signedness, since the
+  guest caller laid out the registers (`setbuffer`'s size is an int on
+  Darwin). A pointer on one side and an integer on the other is an error:
+  that is how `wctype`/`wctrans`, whose Darwin types are integers, were
+  found to truncate glibc's pointers.
+- **Coverage** of the guest cross-check grows with the mini SDK: functions
+  it does not declare keep the host signature.
+

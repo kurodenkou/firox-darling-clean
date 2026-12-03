@@ -161,7 +161,7 @@ add_test(NAME missing_symbol COMMAND ${RUN} 127 "before the missing call\n" ${GU
 add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
     ${GUEST_syscalls})
 add_test(NAME posix_suite COMMAND ${RUN} 0
-    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n77 checks, 0 failed\n"
+    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwctype ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n84 checks, 0 failed\n"
     ${GUEST_posix_suite} ${GUEST_DIR}/posix_suite.tmp)
 add_test(NAME signals COMMAND ${RUN} 0
     "delivery ok\nmasks ok\nasync ok\nsigchld ok\nresethand ok\nsiglongjmp ok\n21 checks, 0 failed\n"
@@ -191,4 +191,14 @@ if(BOXARM_BREW_PREFIX AND EXISTS ${BOXARM_BREW_PREFIX}/bin/pigz)  # threads + li
     add_test(NAME brew_pigz_smoke
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/brew/run_pigz_smoke.sh $<TARGET_FILE:boxarm> ${BOXARM_BREW_PREFIX}/bin/pigz
                 ${CMAKE_CURRENT_BINARY_DIR}/pigz_smoke)
+endif()
+
+# The generic thunk table is generated from src/thunks/libsystem.thunks; keep
+# the checked-in copy in step with the manifest and the headers.
+find_program(PYTHON3 NAMES python3)
+if(PYTHON3 AND GUEST_CLANG)
+    add_test(NAME thunk_table_up_to_date
+        COMMAND ${PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/gen-thunks.py --check --clang ${GUEST_CLANG}
+                ${PROJECT_SOURCE_DIR}/src/thunks/libsystem.thunks ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include
+                ${PROJECT_SOURCE_DIR}/src/thunks/libsystem_generated.c)
 endif()
