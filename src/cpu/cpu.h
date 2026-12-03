@@ -1,0 +1,58 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+
+namespace Dynarmic::A64 {
+class Jit;
+}
+
+namespace boxarm {
+
+// One emulated arm64 thread. Guest addresses are host addresses (identity
+// mapping), so memory callbacks dereference directly.
+class Cpu {
+public:
+    // Called for `svc #imm`. PC already points past the svc.
+    using SvcHandler = std::function<void(Cpu&, uint32_t imm)>;
+
+    explicit Cpu(SvcHandler svc);
+    ~Cpu();
+    Cpu(const Cpu&) = delete;
+    Cpu& operator=(const Cpu&) = delete;
+
+    // Runs until halt() is called or a fatal guest fault happens.
+    void run();
+    void halt();
+
+    uint64_t reg(int i) const;  // x0..x30
+    void set_reg(int i, uint64_t v);
+    uint64_t sp() const;
+    void set_sp(uint64_t v);
+    uint64_t pc() const;
+    void set_pc(uint64_t v);
+    uint32_t nzcv() const;
+    void set_nzcv(uint32_t v);
+    void set_carry(bool c);
+
+    // Called when guest code memory changes (munmap/mprotect/mmap over code).
+    void invalidate(uint64_t addr, uint64_t size);
+
+    uint64_t& tpidr_el0() { return tpidr_el0_; }
+    uint64_t& tpidrro_el0() { return tpidrro_el0_; }
+
+    void dump_state() const;
+
+private:
+    struct Callbacks;
+    std::unique_ptr<Callbacks> callbacks_;
+    std::unique_ptr<Dynarmic::A64::Jit> jit_;
+    SvcHandler svc_;
+    uint64_t tpidr_el0_ = 0;
+    uint64_t tpidrro_el0_ = 0;
+    bool halted_ = false;
+};
+
+}  // namespace boxarm

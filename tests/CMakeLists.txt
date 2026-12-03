@@ -1,0 +1,80 @@
+# Guest test programs are arm64 Mach-O executables built on the Linux host
+# with clang (-target arm64-apple-macos11) and lld's Mach-O linker.
+
+find_program(GUEST_CLANG NAMES clang clang-18)
+find_program(GUEST_LLD NAMES ld64.lld ld64.lld-18 lld lld-18)
+find_program(LIPO NAMES llvm-lipo llvm-lipo-18)
+
+if(NOT GUEST_CLANG OR NOT GUEST_LLD)
+    message(WARNING "clang + lld not found: guest tests disabled")
+    return()
+endif()
+
+get_filename_component(_lld_name "${GUEST_LLD}" NAME)
+if(_lld_name MATCHES "^ld64")
+    set(GUEST_LINK "${GUEST_LLD}")
+else()
+    set(GUEST_LINK "${GUEST_LLD}" -flavor darwin)
+endif()
+
+set(GUEST_TARGET -target arm64-apple-macos11)
+set(GUEST_DIR ${CMAKE_CURRENT_BINARY_DIR}/guest)
+file(MAKE_DIRECTORY ${GUEST_DIR})
+
+# add_guest(<name> <source> [extra linker flags...])
+function(add_guest name src)
+    set(obj ${GUEST_DIR}/${name}.o)
+    set(exe ${GUEST_DIR}/${name})
+    set(cflags ${GUEST_TARGET} -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-stack-check)
+    set(ldflags -arch arm64 -platform_version macos 11.0 11.0 -e _main ${ARGN})
+    add_custom_command(
+        OUTPUT ${exe}
+        COMMAND ${GUEST_CLANG} ${cflags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${src} -o ${obj}
+        COMMAND ${GUEST_LINK} ${ldflags} ${obj} -o ${exe}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${CMAKE_CURRENT_SOURCE_DIR}/guest/darwin.h
+        COMMENT "Building arm64 Mach-O ${name}"
+        VERBATIM)
+    add_custom_target(guest_${name} ALL DEPENDS ${exe})
+    set(GUEST_${name} ${exe} PARENT_SCOPE)
+endfunction()
+
+add_guest(hello guest/hello.S)
+add_guest(cmain guest/cmain.c -fixup_chains)      # LC_DYLD_CHAINED_FIXUPS rebases
+add_guest(cmain_opcodes guest/cmain.c)            # classic LC_DYLD_INFO_ONLY rebases
+add_guest(syscalls guest/syscalls.c)
+add_guest(imports guest/imports.c -undefined dynamic_lookup)
+add_guest(imports_chained guest/imports.c -undefined dynamic_lookup -fixup_chains)
+
+# A universal binary with an x86_64 slice first, to prove slice selection.
+if(LIPO)
+    add_custom_command(
+        OUTPUT ${GUEST_DIR}/fat_hello
+        COMMAND ${GUEST_CLANG} -target x86_64-apple-macos11 -c ${CMAKE_CURRENT_SOURCE_DIR}/guest/x86_stub.S
+                -o ${GUEST_DIR}/x86_stub.o
+        COMMAND ${GUEST_LINK} -arch x86_64 -platform_version macos 11.0 11.0 -e _main
+                ${GUEST_DIR}/x86_stub.o -o ${GUEST_DIR}/x86_stub
+        COMMAND ${LIPO} -create ${GUEST_DIR}/x86_stub ${GUEST_hello} -output ${GUEST_DIR}/fat_hello
+        DEPENDS ${GUEST_hello} ${CMAKE_CURRENT_SOURCE_DIR}/guest/x86_stub.S
+        COMMENT "Building universal fat_hello"
+        VERBATIM)
+    add_custom_target(guest_fat_hello ALL DEPENDS ${GUEST_DIR}/fat_hello)
+endif()
+
+set(RUN ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh $<TARGET_FILE:boxarm>)
+
+add_test(NAME hello COMMAND ${RUN} 0 "Hello, boxARM!\n" ${GUEST_hello})
+add_test(NAME cmain_args COMMAND ${RUN} 42
+    "argc=3\nargv[0]=${GUEST_cmain}\nargv[1]=foo\nargv[2]=bar baz\nfib(20)=6765\nsorted: 1 2 3 5 8 13 21\nenv BOXARM_TEST=yes\n"
+    ${GUEST_cmain} foo "bar baz")
+add_test(NAME cmain_opcodes COMMAND ${RUN} 42
+    "argc=1\nargv[0]=${GUEST_cmain_opcodes}\nfib(20)=6765\ndescending: 21 13 8 5 3 2 1\n"
+    ${GUEST_cmain_opcodes})
+set_tests_properties(cmain_args PROPERTIES ENVIRONMENT "BOXARM_TEST=yes")
+# Images that import symbols must be refused cleanly until Milestone 2.
+add_test(NAME imports_rejected COMMAND ${RUN} 127 "" ${GUEST_imports})
+add_test(NAME imports_rejected_chained COMMAND ${RUN} 127 "" ${GUEST_imports_chained})
+add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
+    ${GUEST_syscalls})
+if(LIPO)
+    add_test(NAME universal_binary COMMAND ${RUN} 0 "Hello, boxARM!\n" ${GUEST_DIR}/fat_hello)
+endif()

@@ -1,0 +1,115 @@
+#include "darwin/process.h"
+
+#include <sys/mman.h>
+
+#include <cerrno>
+#include <cstring>
+
+#include "log.h"
+
+namespace boxarm {
+
+namespace {
+
+constexpr uint64_t kDefaultStackSize = 8ull << 20;  // macOS main-thread default
+constexpr uint64_t kGuardSize = 64ull << 10;
+constexpr uint64_t kPage = 4096;
+
+void* map_anon(uint64_t size, int prot, const char* what) {
+    void* p = ::mmap(nullptr, size, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) fatal("cannot allocate %s: %s", what, std::strerror(errno));
+    return p;
+}
+
+// `mov x16, #1 ; svc #0x80` — returning from main() lands here and calls
+// exit(x0), as dyld's start does.
+constexpr uint32_t kExitTrampoline[] = {0xd2800030, 0xd4001001};
+
+class StackBuilder {
+public:
+    explicit StackBuilder(uint64_t top) : cur_(top) {}
+
+    uint64_t push_string(const std::string& s) {
+        cur_ -= s.size() + 1;
+        std::memcpy(reinterpret_cast<void*>(cur_), s.c_str(), s.size() + 1);
+        return cur_;
+    }
+    uint64_t cur() const { return cur_; }
+
+private:
+    uint64_t cur_;
+};
+
+}  // namespace
+
+Process::Process(macho::LoadedImage image, std::unique_ptr<SyscallBackend> backend)
+    : image_(std::move(image)), backend_(std::move(backend)) {}
+
+Process::~Process() = default;
+
+void Process::request_exit(int status, Cpu& cpu) {
+    exit_status_ = status;
+    exited_ = true;
+    cpu.halt();
+}
+
+void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, char** envp) {
+    // Stack, with an inaccessible guard region below it.
+    uint64_t stack_size = image_.stack_size ? image_.stack_size : kDefaultStackSize;
+    stack_size = (stack_size + kPage - 1) & ~(kPage - 1);
+    auto* base = static_cast<uint8_t*>(map_anon(stack_size + kGuardSize, PROT_NONE, "guest stack"));
+    if (::mprotect(base + kGuardSize, stack_size, PROT_READ | PROT_WRITE) != 0)
+        fatal("mprotect(stack): %s", std::strerror(errno));
+    const uint64_t stack_top = reinterpret_cast<uint64_t>(base) + kGuardSize + stack_size;
+    BOXARM_INFO("stack %#lx-%#lx", stack_top - stack_size, stack_top);
+
+    // Strings first (highest addresses), then the pointer vectors.
+    StackBuilder sb(stack_top);
+    std::vector<uint64_t> argv_ptrs, env_ptrs, apple_ptrs;
+    for (const auto& a : argv) argv_ptrs.push_back(sb.push_string(a));
+    for (char** e = envp; e && *e; e++) env_ptrs.push_back(sb.push_string(*e));
+    apple_ptrs.push_back(sb.push_string("executable_path=" + image_.path));
+
+    // Pointer area: [mach_header]? argc argv... 0 envp... 0 apple... 0
+    const bool push_mh = image_.entry_is_main;  // dyld-style start receives the header
+    const size_t nwords = (push_mh ? 1 : 0) + 1 + argv_ptrs.size() + 1 + env_ptrs.size() + 1 + apple_ptrs.size() + 1;
+    uint64_t sp = (sb.cur() - nwords * 8) & ~uint64_t(15);
+    auto* w = reinterpret_cast<uint64_t*>(sp);
+    if (push_mh) *w++ = image_.mach_header;
+    *w++ = argv_ptrs.size();
+    const uint64_t argv_addr = reinterpret_cast<uint64_t>(w);
+    for (auto p : argv_ptrs) *w++ = p;
+    *w++ = 0;
+    const uint64_t env_addr = reinterpret_cast<uint64_t>(w);
+    for (auto p : env_ptrs) *w++ = p;
+    *w++ = 0;
+    const uint64_t apple_addr = reinterpret_cast<uint64_t>(w);
+    for (auto p : apple_ptrs) *w++ = p;
+    *w++ = 0;
+
+    // Thread-specific data: Darwin's libpthread finds it through TPIDRRO_EL0.
+    cpu.tpidrro_el0() = reinterpret_cast<uint64_t>(map_anon(kPage, PROT_READ | PROT_WRITE, "TSD"));
+
+    cpu.set_sp(sp);
+    cpu.set_pc(image_.entry);
+    if (image_.entry_is_main) {
+        auto* tramp = static_cast<uint32_t*>(map_anon(kPage, PROT_READ | PROT_WRITE, "exit trampoline"));
+        std::memcpy(tramp, kExitTrampoline, sizeof(kExitTrampoline));
+        ::mprotect(tramp, kPage, PROT_READ);
+        cpu.set_reg(0, argv_ptrs.size());
+        cpu.set_reg(1, argv_addr);
+        cpu.set_reg(2, env_addr);
+        cpu.set_reg(3, apple_addr);
+        cpu.set_reg(30, reinterpret_cast<uint64_t>(tramp));
+    }
+}
+
+int Process::run(const std::vector<std::string>& argv, char** envp) {
+    main_cpu_ = std::make_unique<Cpu>(
+        [this](Cpu& cpu, uint32_t imm) { dispatch_svc(*this, *backend_, cpu, imm); });
+    setup_main_thread(*main_cpu_, argv, envp);
+    main_cpu_->run();
+    return exited_ ? exit_status_ : 0;
+}
+
+}  // namespace boxarm
