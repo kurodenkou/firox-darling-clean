@@ -31,4 +31,17 @@ int gethostname(char *, size_t);
 extern char *optarg;
 extern int optind, opterr, optopt, optreset;
 int getopt(int, char *const[], const char *);
+#define _CS_PATH 1
+#define _PC_NAME_MAX 4
+#define _PC_PATH_MAX 5
+pid_t fork(void);
+int execv(const char *, char *const[]);
+int execve(const char *, char *const[], char *const[]);
+__attribute__((noreturn)) void _exit(int);
+int pause(void);
+uid_t getuid(void);
+pid_t getppid(void);
+size_t confstr(int, char *, size_t);
+long pathconf(const char *, int);
+unsigned int alarm(unsigned int);
 __BOXARM_END

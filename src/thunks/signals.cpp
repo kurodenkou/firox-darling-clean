@@ -143,7 +143,8 @@ int install(int dsig, const DarwinSigaction& act) {
 
 int si_code_from_linux(int code) {
     switch (code) {
-    case SI_USER: return 0x10001;
+    case SI_USER:
+    case SI_TKILL: return 0x10001;  // raise() is tgkill on Linux
     case SI_QUEUE: return 0x10002;
     case SI_TIMER: return 0x10003;
     case SI_ASYNCIO: return 0x10004;

@@ -87,6 +87,32 @@ add_sdk_guest(libc_suite guest/libc_suite.c LDFLAGS -fixup_chains)
 add_sdk_guest(libc_suite_opcodes guest/libc_suite.c)
 add_sdk_guest(wc guest/wc.c)
 add_sdk_guest(missing guest/missing.c LDFLAGS -undefined dynamic_lookup)
+add_sdk_guest(posix_suite guest/posix_suite.c LDFLAGS -fixup_chains)
+add_sdk_guest(signals guest/signals.c)
+
+# An arm64 dylib found through @rpath, slid, rebased and initialized; built
+# with chained fixups and with classic opcodes (rebase opcodes + slide).
+function(add_dylib_guest variant)
+    set(dir ${GUEST_DIR}/dylib_${variant})
+    file(MAKE_DIRECTORY ${dir})
+    set(cflags ${GUEST_TARGET} -nostdinc -isystem ${CLANG_RESOURCE_DIR}/include -isystem ${SDK_DIR} -O2 -Wall)
+    set(link ${GUEST_LINK} -arch arm64 -platform_version macos 11.0 11.0 ${ARGN})
+    set(src ${CMAKE_CURRENT_SOURCE_DIR}/guest/dylib)
+    add_custom_command(
+        OUTPUT ${dir}/main ${dir}/libgreet.dylib
+        COMMAND ${GUEST_CLANG} ${cflags} -c ${src}/greet.c -o ${dir}/greet.o
+        COMMAND ${GUEST_CLANG} ${cflags} -c ${src}/main.c -o ${dir}/main.o
+        COMMAND ${link} -dylib -install_name @rpath/libgreet.dylib ${dir}/greet.o ${LIBSYSTEM_TBD}
+                -o ${dir}/libgreet.dylib
+        COMMAND ${link} ${dir}/main.o ${dir}/libgreet.dylib ${LIBSYSTEM_TBD} -rpath @executable_path
+                -o ${dir}/main
+        DEPENDS ${src}/greet.c ${src}/main.c ${SDK_HEADERS} ${LIBSYSTEM_TBD}
+        COMMENT "Building arm64 dylib test (${variant})"
+        VERBATIM)
+    add_custom_target(guest_dylib_${variant} ALL DEPENDS ${dir}/main)
+endfunction()
+add_dylib_guest(chained -fixup_chains)
+add_dylib_guest(opcodes)
 
 # A universal binary with an x86_64 slice first, to prove slice selection.
 if(LIPO)
@@ -132,6 +158,15 @@ add_test(NAME wc_lines COMMAND ${RUN} 0 "       4 ${DATA}/sample.txt\n" ${GUEST_
 add_test(NAME missing_symbol COMMAND ${RUN} 127 "before the missing call\n" ${GUEST_missing})
 add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
     ${GUEST_syscalls})
+add_test(NAME posix_suite COMMAND ${RUN} 0
+    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n75 checks, 0 failed\n"
+    ${GUEST_posix_suite} ${GUEST_DIR}/posix_suite.tmp)
+add_test(NAME signals COMMAND ${RUN} 0
+    "delivery ok\nmasks ok\nasync ok\nsigchld ok\nresethand ok\nsiglongjmp ok\n21 checks, 0 failed\n"
+    ${GUEST_signals})
+set(DYLIB_OUT "hello main from the dylib (initialized=1)\ncounter=15 add=16 word=dylib fn=42\nafter store: add=101\n")
+add_test(NAME dylib_chained COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_chained/main)
+add_test(NAME dylib_opcodes COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_opcodes/main)
 if(LIPO)
     add_test(NAME universal_binary COMMAND ${RUN} 0 "Hello, boxARM!\n" ${GUEST_DIR}/fat_hello)
 endif()

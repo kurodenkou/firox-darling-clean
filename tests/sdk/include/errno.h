@@ -5,6 +5,7 @@ extern int *__error(void);
 #define errno (*__error())
 #define EPERM 1
 #define ENOENT 2
+#define ECHILD 10
 #define EINTR 4
 #define EIO 5
 #define EBADF 9
