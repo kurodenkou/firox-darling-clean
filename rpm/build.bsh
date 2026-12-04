@@ -26,6 +26,8 @@ fi
 
 commit_date=$(git -C /src show -s --format=%cs HEAD)
 export DARLING_COMMIT_DATE=${commit_date//-/}
+export DARLING_BUILD_COMMIT=$(git -C /src rev-parse HEAD)
+export DARLING_BUILD_BRANCH=$(git -C /src rev-parse --abbrev-ref HEAD)
 
 printf '\n==> Build Mach-O dependency generator RPM\n'
 rpmbuild -bb /src/rpm/SPECS/darling-macho-deps.spec
