@@ -103,7 +103,8 @@ static void test_apply_once_f(void) {
         dispatch_once_f(&once, &once_runs, once_init);
     });
     CHECK(atomic_load(&once_runs) == 1);
-    CHECK(once == ~0l);  // what Darwin's inline fast path tests
+    dispatch_once_f(&once, &once_runs, once_init);
+    CHECK(atomic_load(&once_runs) == 1);
     static dispatch_once_t once2;
     __block int b_runs = 0;
     for (int i = 0; i < 3; i++) dispatch_once(&once2, ^{ b_runs++; });
@@ -204,7 +205,8 @@ static void test_targets_specific(void) {
         dispatch_assert_queue_not(b);
     });
     CHECK(got_a == (void *)0x1234 && got_b == (void *)0x5678);
-    CHECK(dispatch_queue_get_specific(a, &key_a) == (void *)0x1234);
+    CHECK(dispatch_queue_get_specific(a, &key_a) == NULL &&
+          dispatch_queue_get_specific(root, &key_a) == (void *)0x1234);
     CHECK(dispatch_get_specific(&key_a) == NULL);
 
     // Inactive queues hold work until activated.

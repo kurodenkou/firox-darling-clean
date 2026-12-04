@@ -1071,16 +1071,28 @@ void h_queue_set_specific(CallCtx& c) {
     c.ret(0);
 }
 
-uint64_t specific_in(Queue* q, uint64_t key) {
-    for (int depth = 0; q && depth < 64; depth++, q = q->target) {
-        std::lock_guard lk(q->specific_mu);
-        auto it = q->specific.find(key);
-        if (it != q->specific.end()) return it->second;
-    }
-    return 0;
+uint64_t specific_on_queue(Queue* q, uint64_t key) {
+    if (!q || !key) return 0;
+    std::lock_guard lk(q->specific_mu);
+    auto it = q->specific.find(key);
+    return it == q->specific.end() ? 0 : it->second;
 }
-void h_queue_get_specific(CallCtx& c) { c.ret(c.arg(1) ? specific_in(queue_of(c.arg(0)), c.arg(1)) : 0); }
-void h_get_specific(CallCtx& c) { c.ret(c.arg(0) ? specific_in(current_queue(), c.arg(0)) : 0); }
+
+void h_queue_get_specific(CallCtx& c) {
+    c.ret(specific_on_queue(queue_of(c.arg(0)), c.arg(1)));
+}
+
+void h_get_specific(CallCtx& c) {
+    const auto key = c.arg(0);
+    auto* q = current_queue();
+    for (int depth = 0; key && q && depth < 64; ++depth, q = q->target) {
+        if (const auto value = specific_on_queue(q, key)) {
+            c.ret(value);
+            return;
+        }
+    }
+    c.ret(0);
+}
 
 bool on_queue(Queue* q) {
     if (q == g_main_q && std::this_thread::get_id() == g_main_thread) return true;
