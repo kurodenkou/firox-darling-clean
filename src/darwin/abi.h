@@ -5,6 +5,8 @@
 
 #include <cstdint>
 
+#include "darwin/errno.h"
+
 namespace boxarm::darwin {
 
 // errno
