@@ -4743,3 +4743,47 @@ index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87c
 +	target_include_directories(QuartzCore_arm64_firstpass PRIVATE
 +		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
 +endif ()
+
+diff --git a/AppKit/NSFontDescriptor.m b/AppKit/NSFontDescriptor.m
+--- a/AppKit/NSFontDescriptor.m
++++ b/AppKit/NSFontDescriptor.m
+@@ -20,3 +20,7 @@
+ #import <AppKit/NSRaise.h>
++#import <AppKit/NSFont.h>
++#import <AppKit/NSFontManager.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSSet.h>
+ #import <Foundation/NSDictionary.h>
+ #import <Foundation/NSString.h>
+@@ -189,9 +193,22 @@
+-- (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
+-    NSUnimplementedMethod();
+-    return nil;
+-}
+-
+-- (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
+-    NSUnimplementedMethod();
+-    return nil;
+-}
++- (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
++    NSMutableArray *matches = [NSMutableArray array];
++    for (NSString *name in [[NSFontManager sharedFontManager] availableFonts]) {
++        NSFont *font = [NSFont fontWithName: name size: [self pointSize] > 0 ? [self pointSize] : 12];
++        if (!font) continue;
++        NSFontDescriptor *candidate = [font fontDescriptor];
++        if (!candidate) continue;
++        BOOL match = YES;
++        for (NSString *key in (keys ?: [NSSet setWithArray: [_attributes allKeys]])) {
++            id wanted = [_attributes objectForKey: key];
++            id actual = [candidate objectForKey: key];
++            if (wanted && ![wanted isEqual: actual]) { match = NO; break; }
++        }
++        if (match) [matches addObject: candidate];
++    }
++    return matches;
++}
++
++- (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
++    NSArray *matches = [self matchingFontDescriptorsWithMandatoryKeys: keys];
++    return [matches count] ? [matches objectAtIndex: 0] : nil;
++}
