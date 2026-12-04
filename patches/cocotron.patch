@@ -254,6 +254,15 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..44ad3731e814c6c4d9714c16f0aadb5e
                          methodForSelector: [context didEndSelector]];
                  if (function != NULL)
                      function([context modalDelegate], [context didEndSelector],
+@@ -1155,3 +1184,7 @@
+ - (void) reportException: (NSException *) exception {
++    if ([[[NSProcessInfo processInfo] environment] objectForKey: @"OBJC_PRINT_EXCEPTIONS"]) {
++        fprintf(stderr, "[darling exception] name=%s reason=%s\n", [[exception name] UTF8String] ?: "(unknown)", [[exception reason] UTF8String] ?: "(unknown)");
++        fflush(stderr);
++    }
+     NSLog(@"NSApplication got exception: %@", exception);
+ }
+
 diff --git a/AppKit/NSColor.subproj/NSColor.m b/AppKit/NSColor.subproj/NSColor.m
 index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..5e07b859e4c3c2117d7b7d7fc3e4f15ad72dd80d 100644
 --- a/AppKit/NSColor.subproj/NSColor.m
