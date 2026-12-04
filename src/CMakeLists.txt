@@ -64,6 +64,23 @@ execute_process(
 	OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
+if(DEFINED ENV{DARLING_BUILD_COMMIT})
+    set(GIT_COMMIT_HASH "$ENV{DARLING_BUILD_COMMIT}")
+endif()
+if(DEFINED ENV{DARLING_BUILD_BRANCH})
+    set(GIT_BRANCH "$ENV{DARLING_BUILD_BRANCH}")
+endif()
+if(NOT GIT_COMMIT_HASH)
+    set(GIT_COMMIT_HASH "unknown")
+endif()
+if(NOT GIT_BRANCH)
+    set(GIT_BRANCH "unknown")
+endif()
+# Escape strings for the generated C header.
+foreach(var GIT_BRANCH GIT_COMMIT_HASH)
+    string(REPLACE "\\" "\\\\" ${var} "${${var}}")
+    string(REPLACE "\"" "\\\"" ${var} "${${var}}")
+endforeach()
 configure_file(include/darling-config.h.in include/darling-config.h)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/include")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/include")
