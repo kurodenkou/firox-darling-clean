@@ -3,10 +3,10 @@ Upstream: https://github.com/darlinghq/darling-Libsystem.git @ 08df454b6eb0df940
 Apply inside src/external/libsystem (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 1bc702c87d25f29c10d06ad5277b302c771596d1..aaf5528e3a8998d7b28981abc8551bf6f3e9427f 100644
+index 1bc702c87d25f29c10d06ad5277b302c771596d1..1c74d317480b44b4f92a8992ee80e8e95706eb0a 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -28,8 +28,29 @@ set_source_files_properties(init.c PROPERTIES
+@@ -28,8 +28,30 @@ set_source_files_properties(init.c PROPERTIES
  	COMPILE_FLAGS " -DPRIVATE=1"
  )
  
@@ -25,7 +25,8 @@ index 1bc702c87d25f29c10d06ad5277b302c771596d1..aaf5528e3a8998d7b28981abc8551bf6
 +		foreach(component IN ITEMS system_c system_kernel system_pthread system_malloc
 +		                            system_dyld system_blocks system_trace platform
 +		                            libdispatch_shared unwind system_m keymgr system_coreservices
-+		                            system_notify system_darwin corecrypto xpc system_duct macho launch system_asl system_info compiler_rt system_sandbox)
++		                            system_notify system_darwin corecrypto xpc system_duct macho launch system_asl system_info
++		                            compiler_rt system_sandbox system_coretls system_configuration)
 +			add_dependencies(${umbrella} ${component}_arm64_firstpass)
 +			target_link_options(${umbrella} PRIVATE
 +				"-Wl,-reexport_library,$<TARGET_FILE:${component}_arm64_firstpass>")
