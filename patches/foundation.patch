@@ -134,6 +134,43 @@ index 8e8104441b8c68f0f9cafd5aa84bc2c23cc80c73..7184505f27ac9617067adf2b8ca6efa9
          return _negate ^ eq;
      }
  
+diff --git a/src/NSGeometry.m b/src/NSGeometry.m
+index 8975e5742b7ada3e2eb500b4f0389fe9d3c7069c..f4f99504f362ddfd4d321b36ced412e5d1fb77e6 100644
+--- a/src/NSGeometry.m
++++ b/src/NSGeometry.m
+@@ -447,6 +447,10 @@ NSPoint NSPointFromString(NSString* string)
+ 	NSScanner	*scanner;
+ 	NSPoint		point;
+ 
++	// Apple returns a zero value for nil (e.g. a missing archive key)
++	if (string == nil)
++		return NSMakePoint(0, 0);
++
+ 	setupCache();
+ 	scanner = (*scannerImp)(NSScannerClass, scannerSel, string);
+ 	if ((*scanStringImp)(scanner, scanStringSel, @"{", NULL)
+@@ -483,6 +487,10 @@ NSSize NSSizeFromString(NSString* string)
+ 	NSScanner	*scanner;
+ 	NSSize		size;
+ 
++	// Apple returns a zero value for nil (e.g. a missing archive key)
++	if (string == nil)
++		return NSMakeSize(0, 0);
++
+ 	setupCache();
+ 	scanner = (*scannerImp)(NSScannerClass, scannerSel, string);
+ 	if ((*scanStringImp)(scanner, scanStringSel, @"{", NULL)
+@@ -518,6 +526,10 @@ NSRect NSRectFromString(NSString* string)
+ 	NSScanner	*scanner;
+ 	NSRect		rect;
+ 
++	// Apple returns a zero value for nil (e.g. a missing archive key)
++	if (string == nil)
++		return NSMakeRect(0, 0, 0, 0);
++
+ 	setupCache();
+ 	scanner = (*scannerImp)(NSScannerClass, scannerSel, string);
+ 	if ((*scanStringImp)(scanner, scanStringSel, @"{", NULL)
 diff --git a/src/NSKeyValueAccessor.m b/src/NSKeyValueAccessor.m
 index 9ddf9f40e9e5d9fa30dfd47e2f75a89292dca74d..1e6a0b5271d6b9dfb7960d54c3cf37d73797067e 100644
 --- a/src/NSKeyValueAccessor.m
@@ -383,6 +420,19 @@ index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e5
  - (NSString *)negativeFormat
  {
      return _attributes[@"negativeFormat"];
+diff --git a/src/NSRange.m b/src/NSRange.m
+index 75cd2b810f27c25e75e7ab9d832ae64cb38a659c..aa68b80c7838d1a17ff6d80479bd266c889a9399 100644
+--- a/src/NSRange.m
++++ b/src/NSRange.m
+@@ -25,6 +25,8 @@ NSRange NSUnionRange(NSRange range1, NSRange range2)
+ 
+ NSRange NSRangeFromString(NSString *str)
+ {
++    if (str == nil)
++        return NSMakeRange(0, 0);
+     NSScanner *scanner = [NSScanner scannerWithString:str];
+     scanner.charactersToBeSkipped = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+     long long loc = 0;
 diff --git a/src/NSRegularExpression.m b/src/NSRegularExpression.m
 index 8b9b0c4513e0dac298d81caf63de5d5d104ad953..1c97d29fba2a4b9026bf7553adacc1dc5c3ea483 100644
 --- a/src/NSRegularExpression.m
@@ -430,8 +480,7 @@ diff --git a/src/NSThread.m b/src/NSThread.m
 index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999d5e8a677 100644
 --- a/src/NSThread.m
 +++ b/src/NSThread.m
-@@ -14,8 +14,9 @@
- #import <Foundation/NSRunLoop.h>
+@@ -15,6 +15,7 @@
  #import <Foundation/NSString.h>
  #import <CoreFoundation/CFRunLoop.h>
  #import <CoreFoundation/CFNumber.h>
@@ -439,9 +488,7 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
  #import <pthread.h>
  #import <unistd.h>
  #import <objc/message.h>
- #import <execinfo.h>
-@@ -48,11 +49,9 @@ CF_PRIVATE
-     id target;
+@@ -49,9 +50,7 @@ CF_PRIVATE
      SEL selector;
      id argument;
      NSMutableArray *modes;
@@ -451,10 +498,8 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
 +    dispatch_semaphore_t waiter;
  }
  @end
-
- @implementation _NSThreadPerformInfo
-@@ -64,15 +63,10 @@ CF_PRIVATE
-     [argument release];
+ 
+@@ -65,13 +64,8 @@ CF_PRIVATE
      argument = nil;
      [modes release];
      modes = nil;
@@ -469,10 +514,8 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
 +        dispatch_release(waiter);
      [super dealloc];
  }
-
- @end
-@@ -393,32 +387,25 @@ static void *__NSThread__main__(NSThread *thread)
- - (void)main
+ 
+@@ -394,7 +388,7 @@ static void *__NSThread__main__(NSThread *thread)
  {
      if (_target && _selector)
      {
@@ -480,9 +523,8 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
 +        ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, _argument);
      }
  }
-
- static void __NSThreadInfoPerformer(void *info)
- {
+ 
+@@ -403,21 +397,14 @@ static void __NSThreadInfoPerformer(void *info)
      _NSThreadPerformInfo *performInfo = (_NSThreadPerformInfo *)info;
      @autoreleasepool {
          NSThread *t = [NSThread currentThread];
@@ -512,9 +554,7 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
          }
      }
  }
-
-@@ -426,21 +413,12 @@ static void __NSThreadInfoPerformer(void *info)
- {
+@@ -427,19 +414,10 @@ static void __NSThreadInfoPerformer(void *info)
      @synchronized(self) {
          [_performers addObject:info];
      }
@@ -537,10 +577,8 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
 +    });
      CFRunLoopWakeUp(rl);
  }
-
- @end
-@@ -470,36 +448,21 @@ static void __NSThreadInfoPerformer(void *info)
- static void NSThreadPerform(id self, SEL aSelector, NSThread *thr, id arg, BOOL waitUntilDone, NSArray *modes)
+ 
+@@ -471,34 +449,19 @@ static void NSThreadPerform(id self, SEL aSelector, NSThread *thr, id arg, BOOL
  {
      if ([NSThread currentThread] == thr && waitUntilDone)
      {
@@ -578,5 +616,4 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
 +        dispatch_semaphore_wait(info->waiter, DISPATCH_TIME_FOREVER);
      [info release];
  }
-
- - (void)performSelector:(SEL)aSelector onThread:(NSThread *)thr withObject:(id)arg waitUntilDone:(BOOL)waitUntilDone modes:(NSArray *)modes
+ 
