@@ -27,7 +27,7 @@ URL:            https://www.darlinghq.org/
 Source0:        %{name}.tar.gz
 BuildRoot:      %{_tmppath}/%{name}-%{version}-%{release}-root-%(%{__id_u} -n)
 
-BuildRequires:  cmake clang bison flex python2 glibc-devel(x86-64) glibc-devel(x86-32)
+BuildRequires:  cmake clang bison flex python3 glibc-devel(x86-64) glibc-devel(x86-32)
 BuildRequires:  fuse-devel systemd-devel
 BuildRequires:  cairo-devel freetype-devel(x86-64) fontconfig-devel(x86-64)
 BuildRequires:  freetype-devel(x86-32) fontconfig-devel(x86-32) make
@@ -36,9 +36,13 @@ BuildRequires:  libjpeg-turbo-devel(x86-32)
 BuildRequires:  libglvnd-devel mesa-libGL-devel mesa-libEGL-devel
 BuildRequires:  libxml2-devel elfutils-libelf-devel
 BuildRequires:  libbsd-devel
-BuildRequires:  ffmpeg-devel pulseaudio-libs-devel openssl-devel giflib-devel
-BuildRequires:  libXrandr-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel
+BuildRequires:  libavcodec-free-devel libavformat-free-devel pulseaudio-libs-devel openssl-devel giflib-devel
+BuildRequires:  libXrandr-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel(x86-64) mesa-libGLU(x86-64)
 BuildRequires:  vulkan-headers llvm-devel libcap-devel bash vulkan-loader-devel
+
+BuildRequires: lld libX11-devel gcc gcc-c++ boost-devel fmt-devel libXi-devel gawk xz
+BuildRequires: llvm-devel(x86-64) llvm-devel(x86-32) glibc-devel(x86-32)
+BuildRequires: libtiff-devel(x86-32) libglvnd-devel(x86-32) mesa-libGL-devel(x86-32) mesa-libEGL-devel(x86-32) mesa-libGLU-devel(x86-32) vulkan-loader-devel(x86-32)
 
 Requires: darling-cli darling-python2 darling-ruby darling-perl darling-gui darling-gui-stubs darling-pyobjc
 
@@ -56,7 +60,7 @@ Extra components for Darling that are not part of a typical ("stock") installati
 %package core
 Summary:    Darling core components
 Group:      Utility
-Requires:   xdg-user-dirs
+Requires:   xdg-user-dirs fuse procps-ng
 
 %description core
 Core components of Darling
@@ -215,11 +219,18 @@ pushd build
 	#          -DCMAKE_BUILD_TYPE=Release \
 	CFLAGS="" CXXFLAGS="" CPPFLAGS="" LDFLAGS="" \
 	%{__cmake} -DCMAKE_INSTALL_PREFIX=%{_prefix} \
+	           -DMLDR_ARM64=ON \
+	           -DTARGET_arm64=ON \
+	           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
 	           -DOpenGL_GL_PREFERENCE=GLVND \
 	           -DDEBIAN_PACKAGING=ON \
 	           -DJSC_UNIFIED_BUILD=ON \
 	           ..
-	%{make_build} -j `nproc`
+	if [ -n "${DARLING_BUILD_JOBS:-}" ]; then
+		make -j "$DARLING_BUILD_JOBS"
+	else
+		%{make_build}
+	fi
 popd
 
 %install
@@ -279,7 +290,7 @@ pushd build
 	rm -rf tmp/cli-devenv
 	DESTDIR=tmp/cli-devenv %{__cmake} -DCOMPONENT=cli_dev -P cmake_install.cmake
 	rm -f %{_sourcedir}/darling-cli-devenv.tar.gz
-	tar --transform "s|^\./|darling-cli-devenv/|" -cf %{_sourcedir}/darling-cli-devenv.tar.gz -C tmp/cli-devenv .
+	tar -z --transform "s|^\./|darling-cli-devenv/|" -cf %{_sourcedir}/darling-cli-devenv.tar.gz -C tmp/cli-devenv .
 popd
 
 %files

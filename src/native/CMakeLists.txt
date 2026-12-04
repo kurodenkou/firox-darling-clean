@@ -20,5 +20,6 @@ if (COMPONENT_gui)
 	wrap_elf(cairo libcairo.so)
 	wrap_elf(dbus libdbus-1.so)
 	wrap_elf(GL libGL.so "System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries")
-	wrap_elf(GLU libGLU.so "System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries")
+	# wrapgen loads the host runtime library; it does not link against it.
+	wrap_elf(GLU libGLU.so.1 "System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries")
 endif()

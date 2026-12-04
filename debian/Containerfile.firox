@@ -1,0 +1,10 @@
+FROM docker.io/library/debian:13-slim
+COPY control /tmp/firox-control
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential ca-certificates git file; \
+    deps="$(sed -n 's/^Build-Depends: //p' /tmp/firox-control)"; \
+    test -n "$deps"; \
+    apt-get satisfy -y --no-install-recommends "$deps"; \
+    rm -rf /var/lib/apt/lists/* /tmp/firox-control
