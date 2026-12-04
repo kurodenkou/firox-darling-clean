@@ -1,36 +1,43 @@
 #!/usr/bin/env bash
 
-set -eu
+set -euo pipefail
 
-# The CI checkout is bind-mounted from a different UID.
+# The build checkout can be bind-mounted from a different UID.
 git config --global --add safe.directory /src
 
-mkdir -p $HOME/rpmbuild/SOURCES
+mkdir -p "$HOME/rpmbuild/SOURCES"
+printf '\n==> Prepare RPM source archives\n'
 
 if [ -e "/src/rpm/SOURCES/darling.tar.gz" ]; then
-  ln -sf /src/rpm/SOURCES/darling.tar.gz $HOME/rpmbuild/SOURCES/
+  ln -sf /src/rpm/SOURCES/darling.tar.gz "$HOME/rpmbuild/SOURCES/"
 else
   # Preparing tarball
-  tar -z --transform "s|^\./|./darling/|" -cf $HOME/rpmbuild/SOURCES/darling.tar.gz -C /src --exclude=.git --exclude SOURCES --exclude SRPMS --exclude RPMS --exclude BUILD .
+  tar -z --transform "flags=rh;s|^\.$|darling|;s|^\./|darling/|" -cf "$HOME/rpmbuild/SOURCES/darling.tar.gz" -C /src --exclude=.git --exclude SOURCES --exclude SRPMS --exclude RPMS --exclude BUILD .
 fi
 
 if [ -e "/src/rpm/SOURCES/darling-macho-deps.tar.gz" ]; then
-  ln -sf /src/rpm/SOURCES/darling-macho-deps.tar.gz $HOME/rpmbuild/SOURCES/
+  ln -sf /src/rpm/SOURCES/darling-macho-deps.tar.gz "$HOME/rpmbuild/SOURCES/"
 else
-  tar -z --transform "s|^\./|darling-macho-deps/|" -cf $HOME/rpmbuild/SOURCES/darling-macho-deps.tar.gz -C /src/tools/rpm .
+  tar -z --transform "flags=rh;s|^\.$|darling-macho-deps|;s|^\./|darling-macho-deps/|" -cf "$HOME/rpmbuild/SOURCES/darling-macho-deps.tar.gz" -C /src/tools/rpm .
 fi
 
-if (cd /src && git describe --tags HEAD); then
-  DARLING_COMMIT_DATE="$(cd /src; git describe --tags HEAD)"
-  export DARLING_COMMIT_DATE="${DARLING_COMMIT_DATE//-/}"
-else
-  # default to the current date
-  export DARLING_COMMIT_DATE="$(printf '%(%Y%m%d)T\n' -1)"
-fi
+commit_date=$(git -C /src show -s --format=%cs HEAD)
+export DARLING_COMMIT_DATE=${commit_date//-/}
 
+printf '\n==> Build Mach-O dependency generator RPM\n'
 rpmbuild -bb /src/rpm/SPECS/darling-macho-deps.spec
-rpm -U --force --nosignature $HOME/rpmbuild/RPMS/x86_64/darling-macho-deps*.rpm
+shopt -s nullglob
+bootstrap=("$HOME"/rpmbuild/RPMS/x86_64/darling-macho-deps-"0.1.$DARLING_COMMIT_DATE"-*.rpm)
+if (( ${#bootstrap[@]} != 1 )); then
+  echo 'Expected exactly one locally built Mach-O dependency generator RPM.' >&2
+  exit 1
+fi
 
-#spectool -g -R /src/rpm/SPECS/darling.spec
+printf '\n==> Install the locally built generator in the container\n'
+rpm -U --force --nosignature "${bootstrap[0]}"
+
+printf '\n==> Build the Darling binary RPMs\n'
 rpmbuild -bb /src/rpm/SPECS/darling.spec
+
+printf '\n==> Build the Darling CLI developer RPM\n'
 rpmbuild -bb /src/rpm/SPECS/darling-cli-devenv.spec

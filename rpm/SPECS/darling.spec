@@ -226,7 +226,11 @@ pushd build
 	           -DDEBIAN_PACKAGING=ON \
 	           -DJSC_UNIFIED_BUILD=ON \
 	           ..
-	%{make_build} -j `nproc`
+	if [ -n "${DARLING_BUILD_JOBS:-}" ]; then
+		make -j "$DARLING_BUILD_JOBS"
+	else
+		%{make_build}
+	fi
 popd
 
 %install
