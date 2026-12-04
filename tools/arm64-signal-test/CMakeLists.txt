@@ -11,9 +11,9 @@ cmake_minimum_required(VERSION 3.16)
 project(arm64_signal_test C CXX)
 
 set(DARLING_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-set(BOXARM_SOURCE_DIR "${DARLING_ROOT}/src/external/boxarm" CACHE PATH "BoxArm source checkout")
+set(BOXARM_SOURCE_DIR "${DARLING_ROOT}/src/boxarm" CACHE PATH "BoxArm source checkout")
 if(NOT EXISTS "${BOXARM_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "BoxArm not found: run `git submodule update --init src/external/boxarm` or set BOXARM_SOURCE_DIR")
+    message(FATAL_ERROR "BoxArm source not found. Set BOXARM_SOURCE_DIR to a BoxArm checkout.")
 endif()
 add_subdirectory("${BOXARM_SOURCE_DIR}" boxarm EXCLUDE_FROM_ALL)
 
