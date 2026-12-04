@@ -51,19 +51,23 @@ PACKAGE_SUFFIXES = \
 
 override_dh_auto_configure:
 	mkdir debbuild -p
-	cd debbuild && CFLAGS="" CXXFLAGS="" CPPFLAGS="" LDFLAGS="" cmake .. -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DDEBIAN_PACKAGING=ON -DJSC_UNIFIED_BUILD=ON
+	cd debbuild && CFLAGS="" CXXFLAGS="" CPPFLAGS="" LDFLAGS="" cmake .. \
+		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+		-DDEBIAN_PACKAGING=ON -DJSC_UNIFIED_BUILD=ON \
+		-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+		-DMLDR_ARM64=ON -DTARGET_arm64=ON -DTARGET_i386=OFF
 
 override_dh_auto_build:
-	cd debbuild && $(MAKE) -j$(shell nproc)
+	dh_auto_build --builddirectory=debbuild
 
 override_dh_auto_install:
-	cd debbuild; $(foreach INDEX,$(INDICES), \
+	set -e; cd debbuild; $(foreach INDEX,$(INDICES), \
 		DESTDIR=../debian/tmp/$(word $(INDEX),$(PACKAGE_SUFFIXES)) cmake -DCOMPONENT=$(word $(INDEX),$(DARLING_COMPONENTS)) -P cmake_install.cmake ; \
 	)
 
 override_dh_makeshlibs:
 	dh_makeshlibs
-	$(foreach INDEX,$(INDICES), \
+	set -e; $(foreach INDEX,$(INDICES), \
 		tools/debian/make-shlibdeps $(word $(INDEX),$(PACKAGE_SUFFIXES)) ; \
 	)
 

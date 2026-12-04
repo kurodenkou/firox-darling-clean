@@ -3,7 +3,8 @@ Maintainer: Lubos Dolezel <lubos@dolezel.info>
 Section: misc
 Priority: optional
 Standards-Version: 4.4.0
-Build-Depends: cmake, clang | clang-9, bison, flex, libfuse-dev, libudev-dev, pkg-config, libc6-dev-i386, linux-headers-amd64|linux-headers-generic, gcc-multilib, libcairo2-dev, libgl1-mesa-dev, libtiff5-dev, libfreetype6-dev, libelf-dev, libxml2-dev, libegl1-mesa-dev, libglu1-mesa-dev, libfontconfig1-dev, libbsd-dev, debhelper, ninja-build, libxrandr-dev, libxcursor-dev, libgif-dev, libavcodec-dev, libavformat-dev, libswresample-dev, libavutil-dev, libpulse-dev, libavformat-dev, libavcodec-dev, libdbus-1-dev, libxkbfile-dev, libcap-dev, llvm-dev, libvulkan-dev, libcap2-bin
+Rules-Requires-Root: no
+Build-Depends: cmake, clang, lld, bison, flex, libfuse-dev, libudev-dev, pkg-config, libcairo2-dev, libgl-dev, libtiff-dev, libfreetype-dev, libelf-dev, libxml2-dev, libegl-dev, libglu1-mesa-dev, libfontconfig-dev, libbsd-dev, debhelper (>= 10), ninja-build, libx11-dev, libxrandr-dev, libxcursor-dev, libxi-dev, libgif-dev, libavcodec-dev, libavformat-dev, libswresample-dev, libavutil-dev, libpulse-dev, libdbus-1-dev, libxkbfile-dev, libcap-dev, llvm-dev, libvulkan-dev, libcap2-bin, libboost-dev, libfmt-dev, libssl-dev, libjpeg-dev, zlib1g-dev, python3, gawk, xz-utils
 
 Package: darling
 Architecture: amd64
@@ -19,7 +20,7 @@ Description: Extra components for Darling
 
 Package: darling-core
 Architecture: amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}, ${macho:Depends}, xdg-user-dirs
+Depends: ${shlibs:Depends}, ${misc:Depends}, ${macho:Depends}, xdg-user-dirs, fuse, procps
 Description: Darling core components
  Core components of Darling
 
