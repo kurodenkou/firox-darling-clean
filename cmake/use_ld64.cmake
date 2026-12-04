@@ -29,6 +29,8 @@ FUNCTION(use_ld64 target)
 			/usr/lib/system/libsystem_asl.dylib,system_asl_arm64_firstpass
 			/usr/lib/system/libsystem_info.dylib,system_info_arm64_firstpass
 			/usr/lib/system/libsystem_sandbox.dylib,system_sandbox_arm64_firstpass
+			/usr/lib/system/libsystem_coretls.dylib,system_coretls_arm64_firstpass
+			/usr/lib/system/libsystem_configuration.dylib,system_configuration_arm64_firstpass
 			/usr/lib/libresolv.9.dylib,resolv_arm64_firstpass
 			/usr/lib/system/libcompiler_rt.dylib,compiler_rt_arm64_firstpass
 			/usr/lib/libc++abi.dylib,cxxabi_arm64_firstpass
