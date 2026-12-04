@@ -388,6 +388,7 @@ ThunkManager::ThunkManager() {
     // Stub 0: where guest callbacks return to.
     const uint32_t ret_stub[2] = {svc(kCallbackReturnSvc), svc(kCallbackReturnSvc)};
     std::memcpy(s, ret_stub, sizeof(ret_stub));
+    stubs_.reserve(stub_cap_);
     stubs_.push_back({nullptr, "<callback return>"});
 }
 
@@ -412,7 +413,10 @@ void ThunkManager::add_data(DataDef def) {
     data_[key] = std::move(def);
 }
 
+uint64_t ThunkManager::make_stub(const ThunkDef* def, const std::string& name) { return new_stub(def, name); }
+
 uint64_t ThunkManager::new_stub(const ThunkDef* def, const std::string& name) {
+    std::lock_guard<std::mutex> l(stub_mu_);
     if (stubs_.size() >= stub_cap_) fatal("out of thunk stubs");
     const uint64_t addr = stub_base_ + stubs_.size() * kStubBytes;
     const uint32_t code[2] = {svc(kThunkSvc), kRet};
@@ -427,7 +431,9 @@ uint64_t ThunkManager::resolve(const macho::BindRequest& req) {
     uint64_t addr = 0;
     if (auto f = funcs_.find(req.symbol); f != funcs_.end()) {
         addr = new_stub(&f->second, req.symbol);
-    } else if (auto d = data_.find(req.symbol); d != data_.end()) {
+    } else if (auto d = data_.find(req.symbol); d != data_.end() && d->second.address) {
+        addr = reinterpret_cast<uint64_t>(d->second.address());
+    } else if (d != data_.end()) {
         data_used_ = (data_used_ + 15) & ~size_t(15);
         if (data_used_ + d->second.size > data_cap_) fatal("out of thunk data space");
         void* cell = data_base_ + data_used_;

@@ -41,6 +41,8 @@ void usage(FILE* out) {
         "  --print-libsystem-tbd\n"
         "                  print a libSystem.tbd stub listing every export boxARM\n"
         "                  implements (to link test programs against)\n"
+        "  --print-libobjc-tbd\n"
+        "                  the same for libobjc.A.dylib (the Objective-C runtime)\n"
         "  --argv0 <name>  run the program with argv[0] set to <name>\n"
         "  -h, --help      show this help\n"
         "\n"
@@ -51,14 +53,17 @@ void usage(FILE* out) {
         out);
 }
 
-void print_tbd() {
+void print_tbd(bool objc) {
     boxarm::ThunkManager m;
-    boxarm::register_libsystem(m);
+    if (objc)
+        boxarm::register_objc(m);
+    else
+        boxarm::register_libsystem(m);
     std::puts("--- !tapi-tbd");
     std::puts("tbd-version:     4");
     std::puts("targets:         [ arm64-macos ]");
-    std::puts("install-name:    '/usr/lib/libSystem.B.dylib'");
-    std::puts("current-version: 1351");
+    std::puts(objc ? "install-name:    '/usr/lib/libobjc.A.dylib'" : "install-name:    '/usr/lib/libSystem.B.dylib'");
+    std::puts(objc ? "current-version: 228" : "current-version: 1351");
     std::puts("exports:");
     std::puts("  - targets:     [ arm64-macos ]");
     std::fputs("    symbols:     [ ", stdout);
@@ -121,8 +126,8 @@ int main(int argc, char** argv) {
             return 0;
         } else if (!std::strcmp(a, "-v") || !std::strcmp(a, "--verbose")) {
             verbose++;
-        } else if (!std::strcmp(a, "--print-libsystem-tbd")) {
-            print_tbd();
+        } else if (!std::strcmp(a, "--print-libsystem-tbd") || !std::strcmp(a, "--print-libobjc-tbd")) {
+            print_tbd(!std::strcmp(a, "--print-libobjc-tbd"));
             return 0;
         } else if (!std::strcmp(a, "-L") && i + 1 < argc) {
             library_path.push_back(argv[++i]);
@@ -155,6 +160,7 @@ int main(int argc, char** argv) {
 
     auto thunks = std::make_unique<boxarm::ThunkManager>();
     boxarm::register_libsystem(*thunks);
+    boxarm::register_objc(*thunks);
     if (const char* lp = getenv("BOXARM_LIBRARY_PATH")) {
         std::string all = lp;
         size_t pos = 0;

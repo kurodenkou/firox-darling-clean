@@ -158,8 +158,13 @@ void Process::setup_main_thread(Cpu& cpu, const std::vector<std::string>& argv, 
 
 void Process::run_initializers() {
     // As dyld does: dependencies first, each image's initializers in order,
-    // with (argc, argv, envp, apple, program vars).
+    // with (argc, argv, envp, apple, program vars). The Objective-C runtime
+    // maps every image first, then runs each image's +load methods just
+    // before its initializers, as libobjc's dyld notifications do.
+    objc_map_images(program_);
     for (const auto* img : program_.init_order) {
+        if (exited_) return;
+        objc_call_loads(*img);
         for (uint64_t fn : img->initializers) {
             if (exited_) return;
             BOXARM_INFO("initializer %#lx (%s)", fn, img->path.c_str());

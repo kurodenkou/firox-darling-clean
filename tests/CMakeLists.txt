@@ -59,23 +59,36 @@ add_custom_command(
     COMMENT "Generating libSystem.tbd from the thunk table"
     VERBATIM)
 add_custom_target(libsystem_tbd ALL DEPENDS ${LIBSYSTEM_TBD})
+set(LIBOBJC_TBD ${GUEST_DIR}/libobjc.tbd)
+add_custom_command(
+    OUTPUT ${LIBOBJC_TBD}
+    COMMAND $<TARGET_FILE:boxarm> --print-libobjc-tbd > ${LIBOBJC_TBD}
+    DEPENDS boxarm
+    COMMENT "Generating libobjc.tbd from the Objective-C runtime's exports"
+    VERBATIM)
+add_custom_target(libobjc_tbd ALL DEPENDS ${LIBOBJC_TBD})
 
 set(SDK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
 file(GLOB_RECURSE SDK_HEADERS ${SDK_DIR}/*.h)
 
-# add_sdk_guest(<name> <source> [LDFLAGS flags...])
+# add_sdk_guest(<name> <source> [OBJC] [CFLAGS flags...] [LDFLAGS flags...])
+# OBJC links libobjc.tbd as well.
 function(add_sdk_guest name src)
-    cmake_parse_arguments(ARG "" "" "LDFLAGS" ${ARGN})
+    cmake_parse_arguments(ARG "OBJC" "" "CFLAGS;LDFLAGS" ${ARGN})
     set(obj ${GUEST_DIR}/${name}.o)
     set(exe ${GUEST_DIR}/${name})
     set(cflags ${GUEST_TARGET} -nostdinc -isystem ${CLANG_RESOURCE_DIR}/include -isystem ${SDK_DIR}
-               -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wall)
+               -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wall ${ARG_CFLAGS})
+    set(libs ${LIBSYSTEM_TBD})
+    if(ARG_OBJC)
+        list(APPEND libs ${LIBOBJC_TBD})
+    endif()
     add_custom_command(
         OUTPUT ${exe}
         COMMAND ${GUEST_CLANG} ${cflags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${src} -o ${obj}
         COMMAND ${GUEST_LINK} -arch arm64 -platform_version macos 11.0 11.0 ${ARG_LDFLAGS} ${obj}
-                ${LIBSYSTEM_TBD} -o ${exe}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${SDK_HEADERS} ${LIBSYSTEM_TBD}
+                ${libs} -o ${exe}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${SDK_HEADERS} ${libs}
         COMMENT "Building arm64 Mach-O ${name} (mini SDK)"
         VERBATIM)
     add_custom_target(guest_${name} ALL DEPENDS ${exe})
@@ -91,6 +104,9 @@ add_sdk_guest(posix_suite guest/posix_suite.c LDFLAGS -fixup_chains)
 add_sdk_guest(signals guest/signals.c)
 add_sdk_guest(threads guest/threads.c)
 add_sdk_guest(dispatch guest/dispatch.c)
+# Milestone 4: Objective-C.
+add_sdk_guest(objc_runtime guest/objc_runtime.m OBJC LDFLAGS -fixup_chains)
+add_sdk_guest(objc_arc guest/objc_arc.m OBJC CFLAGS -fobjc-arc)
 
 # An arm64 dylib found through @rpath, slid, rebased and initialized; built
 # with chained fixups and with classic opcodes (rebase opcodes + slide).
@@ -115,6 +131,26 @@ function(add_dylib_guest variant)
 endfunction()
 add_dylib_guest(chained -fixup_chains)
 add_dylib_guest(opcodes)
+
+# Objective-C across images: the dylib (chained fixups) defines a class the
+# main program (classic opcodes) subclasses and extends.
+set(_od ${GUEST_DIR}/objc_dylib)
+set(_os ${CMAKE_CURRENT_SOURCE_DIR}/guest/objc_dylib)
+file(MAKE_DIRECTORY ${_od})
+set(_ocflags ${GUEST_TARGET} -nostdinc -isystem ${CLANG_RESOURCE_DIR}/include -isystem ${SDK_DIR} -O2 -Wall)
+set(_olink ${GUEST_LINK} -arch arm64 -platform_version macos 11.0 11.0)
+add_custom_command(
+    OUTPUT ${_od}/main ${_od}/libshapes.dylib
+    COMMAND ${GUEST_CLANG} ${_ocflags} -c ${_os}/shapes.m -o ${_od}/shapes.o
+    COMMAND ${GUEST_CLANG} ${_ocflags} -c ${_os}/main.m -o ${_od}/main.o
+    COMMAND ${_olink} -fixup_chains -dylib -install_name @rpath/libshapes.dylib ${_od}/shapes.o ${LIBSYSTEM_TBD}
+            ${LIBOBJC_TBD} -o ${_od}/libshapes.dylib
+    COMMAND ${_olink} ${_od}/main.o ${_od}/libshapes.dylib ${LIBSYSTEM_TBD} ${LIBOBJC_TBD} -rpath @executable_path
+            -o ${_od}/main
+    DEPENDS ${_os}/shapes.m ${_os}/shapes.h ${_os}/main.m ${SDK_HEADERS} ${LIBSYSTEM_TBD} ${LIBOBJC_TBD}
+    COMMENT "Building arm64 Objective-C dylib test"
+    VERBATIM)
+add_custom_target(guest_objc_dylib ALL DEPENDS ${_od}/main)
 
 # A universal binary with an x86_64 slice first, to prove slice selection.
 if(LIPO)
@@ -172,6 +208,15 @@ add_test(NAME threads COMMAND ${RUN} 0
 add_test(NAME dispatch COMMAND ${RUN} 0
     "queues ok\napply/once/_f ok\nsemaphore/after/group ok\ntargets/specific/suspend ok\nblocks ok\nsources ok\nmain queue ok\n47 checks, 0 failed\n"
     ${GUEST_dispatch})
+add_test(NAME objc_runtime COMMAND ${RUN} 0
+    "classes ok\nsignatures ok\nprotocols ok\nrefcount ok\nforwarding ok\nruntime classes ok\nobjects ok\nsynchronized ok\n86 checks, 0 failed\n"
+    ${GUEST_objc_runtime})
+add_test(NAME objc_arc COMMAND ${RUN} 0
+    "strong/weak ok\nautorelease ok\nproperties ok\ndealloc order ok\nblocks ok\nthreads ok\n74 checks, 0 failed\n"
+    ${GUEST_objc_arc})
+add_test(NAME objc_dylib COMMAND ${RUN} 0
+    "order: load:Shape ctor:lib load:Square ctor:main \nsquare with 4 sides, doubled 8, fromDylib 7, mine -1, secrets 1\nsuperclass Shape, instance size 40, same selector 1\n"
+    ${GUEST_DIR}/objc_dylib/main)
 set(DYLIB_OUT "hello main from the dylib (initialized=1)\ncounter=15 add=16 word=dylib fn=42\nafter store: add=101\n")
 add_test(NAME dylib_chained COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_chained/main)
 add_test(NAME dylib_opcodes COMMAND ${RUN} 0 "${DYLIB_OUT}" ${GUEST_DIR}/dylib_opcodes/main)

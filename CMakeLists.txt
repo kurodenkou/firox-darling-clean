@@ -47,6 +47,7 @@ add_executable(boxarm
     src/thunks/threads.cpp
     src/thunks/zlib.cpp
     src/thunks/blocks.cpp
+    src/thunks/objc.cpp
     src/thunks/dispatch.cpp
     src/thunks/libsystem_generated.c
 )

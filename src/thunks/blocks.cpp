@@ -1,6 +1,7 @@
 // The blocks runtime (libsystem_blocks): copying stack blocks to the heap,
 // reference counting, __block variables. Layouts and flags follow Apple's
-// libclosure; copy/dispose helpers are guest code.
+// libclosure; copy/dispose helpers are guest code. Block isa pointers are
+// the Objective-C runtime's block classes (objc.cpp).
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -43,9 +44,6 @@ struct Byref {
     uint64_t keep, destroy;  // if kHasCopyDispose
     uint64_t layout;         // if kByrefLayoutExtended (after keep/destroy when present)
 };
-
-// Isa cells (the class objects the compiler points blocks at).
-uint64_t g_isa_malloc = 0;
 
 void latching_incr(int32_t* flags) {
     int32_t old = __atomic_load_n(flags, __ATOMIC_RELAXED);
@@ -156,7 +154,7 @@ uint64_t block_copy(uint64_t arg) {
     std::memcpy(copy, b, d->size);
     copy->flags &= ~(kRefcountMask | 1);
     copy->flags |= kNeedsFree | 2;
-    if (g_isa_malloc) copy->isa = g_isa_malloc;
+    if (void* isa = objc_block_class(1)) copy->isa = hp(isa);  // __NSMallocBlock__
     if (b->flags & kHasCopyDispose) call_guest(d->copy, {hp(copy), arg});
     return hp(copy);
 }
@@ -177,14 +175,14 @@ void register_blocks(ThunkManager& m) {
     add(m, "_Block_release", h_block_release);
     add(m, "_Block_object_assign", h_block_object_assign);
     add(m, "_Block_object_dispose", h_block_object_dispose);
-    // Class objects blocks point at; only their addresses matter here.
-    for (const char* n : {"_NSConcreteStackBlock", "_NSConcreteGlobalBlock", "_NSConcreteMallocBlock",
-                          "_NSConcreteAutoBlock", "_NSConcreteFinalizingBlock", "_NSConcreteWeakBlockVariable"}) {
-        const bool malloc_isa = std::strcmp(n, "_NSConcreteMallocBlock") == 0;
-        void (*init)(void*) = nullptr;
-        if (malloc_isa) init = [](void* p) { g_isa_malloc = hp(p); };
-        m.add_data({n, 256, init});
-    }
+    // The class objects blocks point at are the Objective-C runtime's block
+    // classes, so blocks can be messaged (-copy, -retain, -release...).
+    m.add_data({"_NSConcreteStackBlock", 0, nullptr, [] { return objc_block_class(0); }});
+    m.add_data({"_NSConcreteMallocBlock", 0, nullptr, [] { return objc_block_class(1); }});
+    m.add_data({"_NSConcreteGlobalBlock", 0, nullptr, [] { return objc_block_class(2); }});
+    m.add_data({"_NSConcreteAutoBlock", 0, nullptr, [] { return objc_block_class(3); }});
+    m.add_data({"_NSConcreteFinalizingBlock", 0, nullptr, [] { return objc_block_class(4); }});
+    m.add_data({"_NSConcreteWeakBlockVariable", 0, nullptr, [] { return objc_block_class(5); }});
 }
 
 }  // namespace boxarm

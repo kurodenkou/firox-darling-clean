@@ -270,3 +270,50 @@ was simplified on purpose.
 - **Coverage** of the guest cross-check grows with the mini SDK: functions
   it does not declare keep the host signature.
 
+## Implementation notes (Objective-C)
+
+- **Native runtime, guest metadata.** There is no libobjc on the host, so
+  boxARM implements one (`objc.cpp`) against Apple's arm64 layouts:
+  `class_t`, `class_ro_t`, big and relative method lists, ivar, property
+  and protocol lists, `category_t`. The guest's structures are read in
+  place (identity map). Host-side `Cls` records hold what objc4 keeps in
+  `class_rw_t` and the method cache; a class's `cache` word points at its
+  `Cls`, since only `objc_msgSend` reads that word on Darwin.
+- **Image mapping** runs once all images are loaded and bound:
+  `__objc_selrefs` are rewritten to unique selectors (C strings, the image's
+  own where it is first), protocols are canonicalized by name (their `isa`
+  set to `Protocol`), every class in `__objc_classlist` is realized
+  (superclass and metaclass first; ivars slid when the superclass grew),
+  then categories are attached. Writes into read-only segments
+  (`__DATA_CONST` with chained fixups) briefly unprotect the page.
+  `+load` follows per image (`__objc_nlclslist` superclass-first, then
+  `__objc_nlcatlist`), before that image's initializers.
+- **objc_msgSend** is a thunk whose handler resolves the IMP (initializing
+  the class, trying `+resolveInstanceMethod:` and
+  `forwardingTargetForSelector:` on a miss) and sets the guest PC to it.
+  It reads x0/x1 and changes nothing else, so every signature works:
+  floats, HFAs, `x8` indirect results, stack arguments. Caches are per
+  class, under one reader/writer lock; any method change flushes them.
+- **Native classes** are class pairs the runtime allocates, exported to
+  the binder as data symbols that resolve to those objects
+  (`DataDef::address`: `_OBJC_CLASS_$_NSObject`, the `_NSConcrete*Block`
+  isas, `__CFConstantStringClassReference`). Their methods are stubs made
+  with `ThunkManager::make_stub`; native code that sends a message runs the
+  IMP with `call_guest`, so guest overrides are honoured.
+- **Reference counts** live in a sharded side table holding only objects
+  whose count is not 1 or that have weak references, associated objects or
+  are deallocating (the isa stays a plain pointer). Classes whose
+  `retain`/`release`/`autorelease` resolve to anything but NSObject's get
+  real messages. Deallocation runs `-dealloc`; NSObject's runs
+  `.cxx_destruct` up the chain, removes associated objects and zeroes weak
+  references while the object is still marked deallocating (so
+  `objc_loadWeakRetained` cannot revive it), then frees it.
+- **Return-value handoff**, as on Apple arm64: `objc_autoreleaseReturnValue`
+  checks for the `mov x29, x29` marker at the return address and, if the
+  caller will call `objc_retainAutoreleasedReturnValue`, passes the +1
+  reference through a thread-local instead of the pool.
+  `objc_getProperty` does the same, since synthesized getters tail-call it.
+- **Exceptions** are not caught: `objc_exception_throw` prints the
+  exception's name and reason and aborts; the personality routine and
+  `_Unwind_Resume` are fatal stubs.
+

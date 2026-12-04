@@ -1009,7 +1009,6 @@ void register_libsystem_posix(ThunkManager& m) {
     add(m, "CFArrayGetTypeID", h_cf_array_type);
     add(m, "CFStringGetCString", h_ret0);
     add(m, "CFRelease", h_cf_void);
-    m.add_data({"__CFConstantStringClassReference", 64, nullptr});
     m.add_data({"kCFPreferencesCurrentApplication", 8, nullptr});
 }
 

@@ -22,9 +22,10 @@ tools/fetch-bottles.py ~/arm64-brew bash pigz   # arm64_sequoia bottles + deps, 
 build/boxarm ~/arm64-brew/bin/bash
 ```
 
-871 libSystem/libiconv/libz/CoreFoundation exports are implemented: most go
+872 libSystem/libiconv/libz/CoreFoundation exports are implemented: most go
 through the generic signature-driven marshaller, the rest are hand-written
-where Darwin's structs, flags or constants differ from glibc's.
+where Darwin's structs, flags or constants differ from glibc's. A native
+Objective-C runtime provides 177 more (libobjc.A.dylib).
 
 What works:
 
@@ -40,7 +41,7 @@ What works:
     `.../Cellar/...` path, or `--homebrew-prefix`), `-L` dirs, and aliases for
     macOS system libraries shipped under other names
     (`/usr/lib/libncurses.5.4.dylib` → `libncursesw.6.dylib`).
-  - libSystem, libiconv and CoreFoundation bind to native thunks.
+  - libSystem, libiconv, libobjc and CoreFoundation bind to native thunks.
 - **Thunks:**
   - Each import is an 8-byte arm64 stub (`svc; ret`).
   - Arguments are moved from Apple arm64 (x0–x7, v0–v7, packed stack args,
@@ -84,6 +85,28 @@ What works:
   - Sources: timer, data add/or/replace, read/write, process exit and signal.
   - Work runs on a pool of guest worker threads, which grows past the CPU
     count when its workers block.
+- **Objective-C** (a native runtime reading the guest's own metadata):
+  - Classes, metaclasses, categories (also on native classes), protocols,
+    `+load` (classes before categories, dependencies first) and
+    `+initialize` (superclasses first, once per class).
+  - `objc_msgSend`/`objc_msgSendSuper2` with any signature (float and struct
+    returns, `x8` indirect results, stack arguments), messages to nil,
+    dynamic method resolution and `forwardingTargetForSelector:`.
+  - A native `NSObject` that guest classes subclass, including across arm64
+    dylibs (non-fragile ivars slide past a superclass's private ivars).
+  - Reference counting with custom `retain`/`release` overrides honoured,
+    autorelease pools (drained per GCD work item), `dealloc` and
+    `.cxx_destruct`, zeroing weak references, and everything ARC emits:
+    `objc_storeStrong`, the weak entry points, the return-value handoff
+    (`objc_autoreleaseReturnValue` → `objc_retainAutoreleasedReturnValue`),
+    property getters and setters (atomic, copy).
+  - Blocks are objects (`__NSStackBlock__`, `__NSMallocBlock__`,
+    `__NSGlobalBlock__`); `imp_implementationWithBlock`.
+  - The runtime API: `objc_allocateClassPair`/`class_addIvar`/`class_addMethod`,
+    swizzling, `class_copy*List`, ivars and properties, associated objects,
+    `@synchronized`.
+  - `@"..."` constant strings (ASCII and UTF-16) answer `UTF8String`,
+    `length`, `characterAtIndex:`, `isEqual:`, `hash`; `-description` works.
 - **zlib:** `/usr/lib/libz.1.dylib` binds to the host's zlib (custom
   allocators and `inflateBack` callbacks are routed back into guest code).
 - **exec:** arm64 Mach-O programs (and `#!` scripts with an arm64 interpreter)
@@ -107,8 +130,10 @@ What works:
 
 Not yet: `pthread_cancel`, dispatch I/O and `dispatch_data`, vnode and Mach
 port dispatch sources, `dispatch_block_create` and its wait/notify/cancel,
-guest handlers for synchronous faults, `dlopen` of arm64 plugins, C++ runtime, Objective-C,
-frameworks beyond the CoreFoundation stubs libintl needs, the commpage,
+guest handlers for synchronous faults, `dlopen` of arm64 plugins, C++ runtime,
+C++ and Objective-C exceptions (`@throw` reports the exception and aborts:
+there is no guest unwinder), Foundation and other frameworks beyond the
+CoreFoundation stubs libintl needs, tagged pointers, Swift, the commpage,
 arm64e.
 
 The native side is the host's glibc for now. Darling's x86_64 libSystem is
@@ -163,8 +188,9 @@ src/macho/     Mach-O definitions, loader and import binding
 src/cpu/       Dynarmic wrapper: one Cpu per guest thread (plus nested ones for callbacks)
 src/darwin/    Process setup (stack, TSD, entry), svc dispatch, Darwin<->Linux ABI values
 src/thunks/    Thunk runtime (stubs, marshalling, callbacks), the libSystem tables,
-               signals, exec, threads, blocks, libdispatch, zlib
-tests/guest/   arm64 test programs: freestanding (raw svc), libSystem-based, a dylib
+               signals, exec, threads, blocks, libdispatch, zlib, the Objective-C runtime
+tests/guest/   arm64 test programs: freestanding (raw svc), libSystem-based, dylibs,
+               Objective-C (MRR, ARC, across a dylib)
 tests/sdk/     Mini Darwin-ABI headers used to build the libSystem-based tests
 tests/brew/    Smoke tests for Homebrew's bash and pigz (optional)
 tools/         fetch-bottles.py: arm64 Homebrew bottles into a prefix;
@@ -202,6 +228,31 @@ hand-written table got wrong: Darwin's `wctype_t` is a 32-bit mask and
 `wctrans_t` an int, so returning glibc's pointers truncated them. They are
 now hand-written with small integer handles.
 
-## Next: Milestone 4
+## Objective-C (Milestone 4)
 
-Objective-C bridging: `objc_msgSend`, classes and subclassing.
+Guest images keep their compiled Objective-C metadata in place; boxARM's
+runtime (`src/thunks/objc.cpp`) reads it after loading and before any
+initializer runs: selector references are uniqued, classes realized,
+categories attached and protocols canonicalized, then each image's
+`+load` methods run just before its initializers, as with libobjc's dyld
+callbacks. Per-class state (method tables, caches) lives on the host,
+reached through the class's `cache` word, which nothing but `objc_msgSend`
+reads on Darwin.
+
+Native classes (`NSObject`, the block classes, constant strings, `Protocol`)
+are ordinary class objects whose methods are thunk stubs, so the two sides
+mix freely: a guest class subclasses `NSObject` and overrides `-dealloc`, a
+guest category adds methods to `NSObject`, and `+new` or `-copy` reach a
+guest's `-init` or `-copyWithZone:` through `call_guest`.
+
+`objc_msgSend` costs about 46 ns per send (a native one is ~2 ns): every
+send leaves the JIT for a host hash lookup. Test programs link against
+`libobjc.tbd`, which `boxarm --print-libobjc-tbd` writes.
+
+## Next
+
+- A guest-side `objc_msgSend` fast path (cache probe in arm64 code, host
+  call only on a miss).
+- A guest unwinder (compact unwind / DWARF), for C++ and Objective-C
+  exceptions.
+- Foundation: Darling's, or enough native classes for command-line tools.

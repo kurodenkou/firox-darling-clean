@@ -460,6 +460,7 @@ struct Pending {
     std::vector<segment_command_64> segs;
     std::vector<section_64> init_sections;
     std::vector<section_64> tlv_sections;  // thread-local regular/zerofill/variables
+    std::vector<section_64> all_sections;
     linkedit_data_command chained{};
     bool has_chained = false;
     dyld_info_command dyld_info{};
@@ -594,6 +595,7 @@ private:
                     section_64 sec;
                     std::memcpy(&sec, sp, sizeof(sec));
                     const uint32_t type = sec.flags & SECTION_TYPE;
+                    pend->all_sections.push_back(sec);
                     if (type == S_MOD_INIT_FUNC_POINTERS || type == S_INIT_FUNC_OFFSETS)
                         pend->init_sections.push_back(sec);
                     if (type == S_THREAD_LOCAL_REGULAR || type == S_THREAD_LOCAL_ZEROFILL ||
@@ -978,6 +980,11 @@ private:
             img->tlv_template = lo;
             img->tlv_size = hi - lo;
             img->tlv_init_size = init_hi > lo ? init_hi - lo : 0;
+        }
+        for (const auto& sec : p.all_sections) {
+            auto fixed = [](const char* s, size_t n) { return std::string(s, strnlen(s, n)); };
+            img->sections.push_back({fixed(sec.segname, sizeof(sec.segname)), fixed(sec.sectname, sizeof(sec.sectname)),
+                                     sec.addr + img->slide, sec.size});
         }
         for (const auto& dp : p.protects)
             if (::mprotect(reinterpret_cast<void*>(dp.start), dp.size, dp.prot) != 0)

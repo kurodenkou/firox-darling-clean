@@ -212,7 +212,11 @@ def main():
     for dirpath, _, files in os.walk(a.sdk_include):
         for fn in sorted(files):
             if fn.endswith(".h") and not fn.startswith("_"):
-                sdk_headers.append(os.path.relpath(os.path.join(dirpath, fn), a.sdk_include))
+                path = os.path.join(dirpath, fn)
+                with open(path) as f:
+                    if re.search(r"^\s*@(interface|protocol)\b", f.read(), re.M):
+                        continue  # Objective-C only
+                sdk_headers.append(os.path.relpath(path, a.sdk_include))
     resource = subprocess.run([a.clang, "-print-resource-dir"], check=True, capture_output=True,
                               text=True).stdout.strip()
     guest_src = "".join(f"#include <{h}>\n" for h in sorted(sdk_headers))

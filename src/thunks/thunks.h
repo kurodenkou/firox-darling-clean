@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -59,6 +60,9 @@ struct DataDef {
     std::string name;
     size_t size;
     void (*init)(void* cell);
+    // If set, the symbol binds to this object instead of a fresh cell (the
+    // Objective-C runtime's class objects); size and init are ignored.
+    void* (*address)() = nullptr;
 };
 
 // Native argument lists for x86_64 SysV: integer class and SSE class.
@@ -127,6 +131,11 @@ public:
     // svc #kThunkSvc entry point.
     void invoke(Process& proc, Cpu& cpu);
 
+    // A stub for a function that has no symbol (method implementations,
+    // imp_implementationWithBlock). `def` must outlive the process.
+    // Thread-safe.
+    uint64_t make_stub(const ThunkDef* def, const std::string& name);
+
     uint64_t callback_return_stub() const { return stub_base_; }
     void* data_cell(const std::string& name) const;  // after resolve(); nullptr if never bound
 
@@ -145,7 +154,8 @@ private:
     std::unordered_map<std::string, ThunkDef> funcs_;    // key: Mach-O name
     std::unordered_map<std::string, DataDef> data_;      // key: Mach-O name
     std::unordered_map<std::string, uint64_t> bound_;    // key: Mach-O name -> address
-    std::vector<Stub> stubs_;
+    std::vector<Stub> stubs_;  // reserved up front: invoke() reads it without a lock
+    std::mutex stub_mu_;
     std::vector<std::string> missing_;
     uint64_t stub_base_ = 0, stub_cap_ = 0;
     uint8_t* data_base_ = nullptr;
@@ -196,6 +206,17 @@ void threads_main_exit_hooks();               // TLV/TSD destructors of the call
 // on it. False if it could not be created.
 bool start_guest_worker(std::function<void()> body, uint64_t stack_size = 512u << 10);
 void register_blocks(ThunkManager& m);           // called by register_libsystem
+// Objective-C runtime (objc.cpp): libobjc.A.dylib. Registered separately
+// from libSystem (it has its own .tbd).
+void register_objc(ThunkManager& m);
+void objc_map_images(const macho::Program& program);  // all images, before any initializer
+void objc_call_loads(const macho::LoadedImage& img);  // +load methods, before img's initializers
+// The class objects blocks point at: 0 stack, 1 malloc, 2 global, 3 auto,
+// 4 finalizing, 5 weak __block variable.
+void* objc_block_class(int kind);
+// Autorelease pool push/pop for native code (GCD workers wrap each item).
+uint64_t objc_pool_push();
+void objc_pool_pop(uint64_t token);
 void register_dispatch(ThunkManager& m);         // called by register_libsystem
 // Blocks runtime (blocks.cpp): _Block_copy / _Block_release on guest blocks.
 uint64_t block_copy(uint64_t block);

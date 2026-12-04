@@ -281,8 +281,10 @@ private:
             Work w = std::move(q_.front());
             q_.pop_front();
             lk.unlock();
+            const uint64_t pool = objc_pool_push();  // as GCD's threads: drained after each item
             w();
             w = nullptr;
+            objc_pool_pop(pool);
             lk.lock();
             completed_++;
         }

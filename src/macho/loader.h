@@ -25,6 +25,11 @@ struct Export {
     std::string reexport_name; // empty: same name
 };
 
+struct Section {
+    std::string segment, name;  // e.g. "__DATA", "__objc_classlist"
+    uint64_t addr, size;        // guest address (slid)
+};
+
 struct LoadedImage {
     std::string path;          // file it was loaded from
     std::string install_name;  // LC_ID_DYLIB (dylibs)
@@ -39,6 +44,7 @@ struct LoadedImage {
     std::vector<bool> reexported;     // per dependency: LC_REEXPORT_DYLIB
     std::vector<std::string> rpaths;  // LC_RPATH, unexpanded
     std::vector<MappedSegment> segments;
+    std::vector<Section> sections;
     std::vector<uint64_t> initializers;  // guest addresses, in order
     // Thread-local variables: each thread gets a copy of [tlv_template,
     // +tlv_size), the first tlv_init_size bytes initialized from it and the
