@@ -121,7 +121,9 @@ struct SyncWait {
 struct Item {
     Work fn;
     bool barrier = false;
-    SyncWait* sync = nullptr;  // dispatch_sync: let the waiting thread run
+    // dispatch_sync: let the waiting thread run. Shared, because the main
+    // queue waits on it for `done` after the waiter may have returned.
+    std::shared_ptr<SyncWait> sync = nullptr;
 };
 
 struct Queue : Obj {
@@ -496,24 +498,22 @@ void sync(Queue* q, const Work& fn, bool barrier) {
             fn();
             return;
         }
-        SyncWait w;
-        enqueue(q, Item{nullptr, true, &w});
-        wait_go(w);
+        const auto w = std::make_shared<SyncWait>();
+        enqueue(q, Item{nullptr, true, w});
+        wait_go(*w);
         {
             CurrentQueue cq(q);
             fn();
         }
-        {
-            std::lock_guard lk(w.m);
-            w.done = true;
-        }
-        w.cv.notify_all();
+        std::lock_guard lk(w->m);
+        w->done = true;
+        w->cv.notify_all();
         return;
     }
-    SyncWait w;
+    const auto w = std::make_shared<SyncWait>();
     const bool effective = barrier || q->width == 1;
-    enqueue(q, Item{nullptr, barrier, &w});
-    wait_go(w);
+    enqueue(q, Item{nullptr, barrier, w});
+    wait_go(*w);
     {
         CurrentQueue cq(q);
         fn();
