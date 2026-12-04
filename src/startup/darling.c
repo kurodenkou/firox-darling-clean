@@ -51,6 +51,34 @@ uid_t g_originalUid, g_originalGid;
 bool g_fixPermissions = false;
 char g_workingDirectory[4096];
 
+static unsigned debug_mask;
+static const char *debug_log;
+enum { DBG_LOADER=1, DBG_DYLD=2, DBG_OBJC=4, DBG_STUBS=8,
+       DBG_GRAPHICS=16, DBG_CRASH=32 };
+static int parseDebug(const char *arg)
+{
+	static const struct { const char *name; unsigned mask; } categories[] = {
+		{"loader", DBG_LOADER}, {"dyld", DBG_DYLD}, {"objc", DBG_OBJC},
+		{"stubs", DBG_STUBS}, {"graphics", DBG_GRAPHICS}, {"crash", DBG_CRASH},
+		{"all", 63}
+	};
+	if (!arg) { debug_mask |= DBG_LOADER|DBG_OBJC|DBG_STUBS|DBG_CRASH; return 0; }
+	while (*arg) {
+		size_t n = strcspn(arg, ",");
+		bool found = false;
+		for (size_t i=0; i<sizeof(categories)/sizeof(categories[0]); ++i)
+			if (strlen(categories[i].name)==n && !strncmp(arg,categories[i].name,n)) {
+				debug_mask |= categories[i].mask; found=true; break;
+			}
+		if (!found) return -1;
+		arg += n;
+		if (!*arg) return 0;
+		++arg;
+	}
+	return -1;
+}
+
+
 int main(int argc, char ** argv)
 {
 	pid_t pidInit;
@@ -100,6 +128,8 @@ int main(int argc, char ** argv)
 		{
 			{"help", 	no_argument, 0, 0},
 			{"version", no_argument, 0, 0},
+			{"debug", optional_argument, 0, 1000},
+			{"debug-log", required_argument, 0, 1001},
 			{0, 		0, 			 0, 0}
 		};
 		int option_index = 0;
@@ -125,12 +155,27 @@ int main(int argc, char ** argv)
 				exit(EXIT_SUCCESS);
 			}
 			break;
-			case '?':
+			case 1000:
+			if (parseDebug(optarg)) {
+				fprintf(stderr, "Unknown or empty debug category\n");
+				return 2;
+			}
 			break;
+			case 1001:
+			debug_log = optarg;
+			break;
+			case '?':
+			return 2;
 			default:
 			abort();
 		}
 	}
+
+	/* Preserve argv[0] and make existing command dispatch option-aware. */
+	argc -= optind - 1;
+	argv += optind - 1;
+	if (argc < 2) { fprintf(stderr, "Missing command\n"); return 2; }
+	if (debug_log && !debug_mask) parseDebug(NULL);
 
 	pidInit = getInitProcess();
 
@@ -190,7 +235,26 @@ int main(int argc, char ** argv)
 	joinNamespace(pidInit, CLONE_NEWNS, "mnt");
 #endif
 
-	seteuid(g_originalUid);
+	if (setegid(g_originalGid) || seteuid(g_originalUid)) {
+		perror("drop effective credentials");
+		return 1;
+	}
+	/* Open user-selected paths only with the invoking user's credentials. */
+	if (debug_log) {
+		int fd = open(debug_log, O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW|O_NONBLOCK, 0600);
+		struct stat st;
+		if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+		    st.st_uid != g_originalUid || (st.st_mode & 077) ||
+		    dup2(fd, STDERR_FILENO) < 0) {
+			fprintf(stderr, "Cannot open private debug log: %s\n", debug_log);
+			if (fd >= 0) close(fd);
+			return 1;
+		}
+		if (fd != STDERR_FILENO) close(fd);
+	}
+	if (debug_mask)
+		fprintf(stderr, "[darling debug] build=%s commit=%s pid=%ld categories=0x%x command=%s\n",
+			GIT_BRANCH, GIT_COMMIT_HASH, (long)getpid(), debug_mask, argv[1]);
 
 	if (strcmp(argv[1], "shell") == 0)
 	{
@@ -440,7 +504,10 @@ static void shellLoop(int sockfd, int master)
 			int exitStatus;
 			
 			if (read(sockfd, &exitStatus, sizeof(int)) == sizeof(int))
+				{
+				if (debug_mask) fprintf(stderr, "[darling debug] exit status=%d%s\n", exitStatus, exitStatus == 139 ? " (SIGSEGV convention)" : exitStatus == 134 ? " (SIGABRT convention)" : "");
 				exit(exitStatus);
+			}
 			else
 				exit(1);
 		}
@@ -634,6 +701,27 @@ void setupShellspawnEnv(int sockfd)
 
 		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, var);
 	}
+	if (debug_mask & DBG_LOADER) {
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "DYLD_PRINT_LIBRARIES=1");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "DYLD_PRINT_RPATHS=1");
+	}
+	if (debug_mask & DBG_DYLD) {
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "DYLD_PRINT_LIBRARIES=1");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "DYLD_PRINT_INITIALIZERS=1");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "DYLD_PRINT_BINDINGS=1");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "DYLD_PRINT_RPATHS=1");
+	}
+	if (debug_mask & DBG_OBJC) {
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "OBJC_PRINT_EXCEPTIONS=YES");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "OBJC_PRINT_RESOLVED_METHODS=YES");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "NSUnbufferedIO=YES");
+	}
+	if (debug_mask & DBG_STUBS)
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "STUB_VERBOSE=1");
+	if (debug_mask & DBG_GRAPHICS) {
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "LIBGL_DEBUG=verbose");
+		pushShellspawnCommand(sockfd, SHELLSPAWN_SETENV, "EGL_LOG_LEVEL=debug");
+	}
 }
 
 void setupWorkingDir(int sockfd)
@@ -752,6 +840,7 @@ void showHelp(const char* argv0)
 	fprintf(stderr, "\t%s shell [arguments...]\n", argv0);
 	fprintf(stderr, "\t%s exec <program-path> [arguments...]\n", argv0);
 	fprintf(stderr, "\t%s shutdown\n", argv0);
+	fprintf(stderr, "\t%s --debug[=loader,dyld,objc,stubs,graphics,crash,all] [--debug-log=FILE] shell ...\n", argv0);
 	fprintf(stderr, "\n");
 	fprintf(stderr, "Environment variables:\n"
 		"DPREFIX - specifies the location of Darling prefix, defaults to ~/.darling\n");
