@@ -15,12 +15,19 @@ python3 smoke.py ./native ./guest
 ```
 The launcher must preserve stdin/stdout and accept host executable paths.
 The client API is single-caller, and a transport failure poisons the
-connection. Protocol v3 is incompatible with earlier prototypes.
+connection. Protocol v4 is incompatible with earlier prototypes.
 Smoke tests cover UTF-16 lengths, ownership, stale handles, malformed UTF-8,
 native NSString length and signed intValue, and rejected selectors.
 The bridge assumes Darling's CFString/NSString toll-free bridging works.
 No full Darling build or runtime test has been performed.
 
-Next: guest proxy classes, generated Mach-O framework shims, dedicated
-transport descriptors, main-thread AppKit dispatch and callback protocol.
+Synchronous callbacks: FB_INVOKE_CALLBACK sends a native scalar event to the guest; the guest may make nested framework calls and returns a scalar or error. Recursion is bounded to 16 levels. One owning thread per connection; no unsolicited or asynchronous events. The smoke client exercises a nested length call. This is a synthetic callback trigger, not an AppKit delegate.
+
+An explicit FBStringProxy Objective-C class is provided. Build the ARM64 client/proxy dylib with:
+```sh
+clang -target arm64-apple-macos11 -isysroot "$SDK" -dynamiclib client.c proxy.m -framework Foundation -Wl,-install_name,@rpath/libFiroxFrameworkBridge.dylib -o libFiroxFrameworkBridge.dylib
+```
+The proxy requires manual reference counting and a client that outlives it. It is not a transparent system framework replacement.
+
+Next: generated system framework shims, dedicated transport descriptors, main-thread AppKit dispatch and asynchronous callbacks.
 This is not transparent dyld bridging and does not yet support VLC.
