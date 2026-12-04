@@ -225,17 +225,18 @@ timers, thread teardown, and default and ignored dispositions.
   unsupported. The signal source drops process-directed signals when only the
   kqueue thread blocks them. A diagnostic run with an inherited blocked
   `SIGUSR1` mask delivered the event. Guest handler delivery and context
-  restoration still need implementation.
+  restoration still need implementation. (Both addressed in the 2026-12-04 findings
+  below, not yet verified under Darling.)
 - VLC gets past the earlier nonblocking-read errno abort and writes PCM data,
   then times out before finalizing the WAV. Sublime crashes before opening a
   window. Both app smoke tests remain open.
 - An earlier run measured about 0.335 s with memory callbacks and 0.331 s with
   fastmem, with matching checksums. This predates the guest code reader changes.
 
-The Darling checkout (`firox-darling-clean`) contains local integration changes
-and a staged BoxArm submodule pin at `4ca05cb`. This BoxArm branch contains
-the shared CPU, ABI, and guest test changes. The Darling worktree changes still
-need to be committed in the Darling repository.
+The Darling integration changes were committed as `9b918f5` on Darling's
+`main`, pinning BoxArm at `4ca05cb`. This BoxArm branch contains the shared
+CPU, ABI, and guest test changes. Later changes are in the 2026-12-04
+findings below.
 
 To reproduce the checks from configured build trees, run
 `ctest --test-dir <boxarm-build> -LE darling --output-on-failure` for standalone
@@ -244,58 +245,168 @@ installed Darling with the ARM64 loader and libraries. Darling's
 `tools/arm64-app-smoke.sh` takes the ARM64 VLC and Sublime executables and
 requires an X display.
 
-## Guest signal delivery (2026-12-04)
+## Findings and changes (2026-12-04)
 
-The loader returned `ENOTSUP` for any guest `sigaction` with a handler,
-which is why the shared signals test failed and why the dispatch signal
-source lost signals. Darling commit `d79f9ace` on branch
-`claude/gracious-gauss-7ajywm` (exported as a patch; it is not pushed)
-adds `src/startup/mldr/arm64-jit-signals.{h,cpp}`:
+### Where things stand
+
+| | State |
+|---|---|
+| BoxArm branch `claude/gracious-gauss-7ajywm` | pushed; 26 standalone tests pass (`ctest -LE darling`) |
+| Darling commit `d79f9ace` (guest signals, kqueue signal watches, BoxArm pin `4c3e18c`) | **local only**: committed on a local `claude/gracious-gauss-7ajywm` branch of the Darling checkout and exported with `git format-patch`; not pushed, because the session had no write access to `firox-darling-clean` |
+| Under a Darling build | **not run.** A full Darling build (150 submodules, the arm64 userland) was not practical in the session, so nothing below has been checked against installed Darling, the shared conformance tests, VLC or Sublime |
+
+### BoxArm fixes
+
+- **Use-after-return in `dispatch_sync` to the main queue** (`8f167a7`,
+  standalone `src/thunks/dispatch.cpp`). The waiting thread set `done`,
+  notified and returned, destroying its stack `SyncWait` while the main
+  thread was still inside `cv.wait` and had to re-lock that mutex. gdb
+  showed the main thread blocked forever on a garbage mutex inside another
+  thread's stack, which hung the standalone `dispatch` test (ctest has no
+  default timeout, so the whole run stalled). `SyncWait` is now a
+  `shared_ptr` held by both sides. The dispatch, ARC and threads tests then
+  passed 30 repeats each.
+- **XPACD was not emulated** (`d716301`). The XPAC check, taken from the
+  fork, used `(insn & 0xffffffc0) == 0xdac143c0`: that matches XPACI but not
+  XPACD (`0xdac147e0 | Rd`), and accepts unallocated encodings with
+  Rn != 31. It now matches `XPAC<I|D> Xd` exactly
+  (`(insn & 0xfffffbe0) == 0xdac143e0`).
+- **Fallback runs.** Dynarmic passes `InterpreterFallback` a run of
+  consecutive undecodable instructions (LDADD followed by CASAL arrives as
+  one call with `num_instructions == 2`). This was fixed on the branch
+  before this session; the new C API test covers it.
+- **`tests/host/cpu_capi.c`** (`d716301`) drives `libboxarm-cpu` through
+  `boxarm-cpu.h` alone with hand-assembled code: SVCs, one fallback run of
+  LDADD + CASAL + XPACI + XPACD, a nested call via
+  `boxarm_cpu_prepare_guest_call`, vector/FPSR/FPCR access and a
+  cross-thread interrupt.
+- **`Cpu::set_fpcr` / `boxarm_cpu_set_fpcr`** (`4c3e18c`), for `sigreturn`.
+
+### Why the Darling signals and dispatch tests failed
+
+- **Signals.** The loader's `sigaction` returned `ENOTSUP` for any guest
+  handler (only `SIG_DFL`/`SIG_IGN` were accepted), and `sigaltstack` and
+  `sigreturn` were unimplemented, so no guest handler could ever run.
+- **Dispatch signal sources.** The guest's libkqueue implements
+  EVFILT_SIGNAL with `signalfd` and blocks the signal only in the calling
+  (kqueue) thread. A process-directed signal is then delivered to some other
+  thread that does not block it, where the host disposition applies: lost
+  under `SIG_IGN` (the usual libdispatch pattern), fatal under `SIG_DFL`.
+  macOS records every attempt to send a watched signal whatever its
+  disposition or mask. This matches the earlier observation that an
+  inherited blocked `SIGUSR1` mask made the event arrive.
+- **Not covered:** the dispatch suite's fork case. Multithreaded fork is
+  still unsupported.
+
+### Guest signal delivery in the loader (Darling `d79f9ace`)
+
+New `src/startup/mldr/arm64-jit-signals.{h,cpp}`, which depends only on
+the BoxArm CPU and libc:
 
 - **Delivery as XNU does it on arm64.** A host handler only records the
   signal and calls `Cpu::interrupt()`. At the next block boundary the
-  interrupt hook pushes a Darwin siginfo, ucontext and `mcontext64` (816
-  bytes) onto the guest stack, or the alternate stack, and enters the
-  trampoline the guest passed to `__sigaction` (libplatform's generic
-  `_sigtramp`). `sigreturn` (184) restores all registers, NEON/FP state
-  and the mask from the ucontext, so `siglongjmp` and context edits work.
+  interrupt hook pushes a Darwin siginfo (104 bytes), ucontext (56) and
+  `mcontext64` (816) onto the guest stack, below the 128-byte red zone, or
+  onto the alternate stack. It then enters the trampoline the guest passed
+  to `__sigaction` with x0 = handler, x1 = style (`UC_FLAVOR` with
+  `SA_SIGINFO`, else `UC_TRAD`), x2 = signal, x3 = siginfo, x4 = ucontext.
+  arm64 uses libplatform's generic `_sigtramp`, which calls the handler and
+  then `__sigreturn(uctx, UC_FLAVOR, token)`.
+- **`sigreturn` (184)** restores x0–x30, SP, PC, NZCV, v0–v31, FPSR, FPCR
+  and the signal mask from the ucontext and writes no syscall result, so
+  handlers can edit the context or leave through `siglongjmp`.
+  `sigreturn(NULL, UC_SET/RESET_ALT_STACK)` from `_sigunaltstack` succeeds.
   No nested CPU is involved.
 - **Covered:** `SA_SIGINFO`, `SA_ONSTACK`, `SA_NODEFER`, `SA_RESETHAND`,
-  `SA_RESTART`; `sigaltstack` (53); `sigsuspend` runs the handler under the
-  suspend mask and restores the original on `sigreturn`; unblocking a
-  pending signal delivers it as the syscall returns; `sigpending` includes
-  caught, undelivered signals; signals caught on a host thread without a
-  guest CPU (a native library's) are taken by a guest thread that does not
-  block them.
-- **EVFILT_SIGNAL.** `ARM64_KQ_SIGNALFD` returns a pipe of
-  `signalfd_siginfo` records. While a signal is watched the host handler
-  stays installed whatever the guest's disposition and writes a record per
-  watch; a helper thread blocking every signal drains a real signalfd for
-  signals that every thread blocks. This replaces the plain signalfd, which
-  missed signals that reached a thread not blocking them (dropped under
-  `SIG_IGN`, fatal under `SIG_DFL`).
-- **BoxArm:** `Cpu::set_fpcr` / `boxarm_cpu_set_fpcr` (4c3e18c), and the
-  Darling pin moves to that commit.
+  `SA_RESTART` (passed to the host). `sigaltstack` (53) is per thread, and
+  "on the stack" is derived from SP. `sigsuspend` runs the handler under the
+  suspend mask and puts the pre-suspend mask in the frame's `uc_sigmask`, as
+  XNU does; a signal already caught and waiting makes it return at once.
+  Unblocking a pending signal with `sigprocmask`/`pthread_sigmask` delivers
+  it as the syscall returns, and `sigpending` includes caught, undelivered
+  signals. Several pending signals nest frames as on the kernel.
+- **Threads without a guest CPU.** A signal caught on such a thread (a
+  native library's, say) goes to a process-wide pending set. Every guest
+  CPU registered for its run (`arm64_signals::ThreadScope`) is interrupted,
+  and the first thread whose mask lets the signal through takes it.
+- **Fault signals** (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGTRAP`):
+  guest dispositions are recorded but not installed on the host, because
+  Dynarmic's fastmem owns the host `SIGSEGV` handler.
+- **EVFILT_SIGNAL.** `ARM64_KQ_SIGNALFD` now returns a *watch*: a pipe
+  yielding `signalfd_siginfo` records (Linux numbering, as signalfd). While
+  a signal is watched the host handler stays installed even under the
+  guest's `SIG_DFL`/`SIG_IGN`: it writes a record to each watch, then the
+  guest's disposition applies. A helper thread that blocks every signal
+  drains a real signalfd for the watched signals, so a process-directed
+  signal that every guest thread blocks is still recorded, and it stays
+  pending for the guest. `ARM64_KQ_CLOSE` closes watches. libkqueue reads
+  one record per event and reports `data = 1`, so one record per signal
+  gives one event per signal (closer to macOS than signalfd's coalescing).
+- **Smaller changes:** the sampler (`DARLING_ARM64_SAMPLE`) now sets a flag
+  instead of replacing the interrupt hook. The `guest_signals` table and
+  mask helpers moved from `arm64-jit-internal.h` to `arm64-jit-signals.h`.
 
-`tools/arm64-signal-test` in the Darling tree runs a freestanding arm64
-guest against the module and the pinned BoxArm CPU, without Darling: 35
-checks covering the cases above, stable over 100 runs, with fastmem and
-with `BOXARM_NO_FASTMEM=1`. The loader's arm64 sources were syntax-checked
-against generated darlingserver headers (all but the X11 file, which needs
-EGL and libtiff headers). **The change has not run under a Darling
-build**: the shared signals and dispatch tests, and VLC and Sublime, still
-need checking there.
+### How it was tested
 
-Known limits:
+- **`tools/arm64-signal-test`** (new, in the Darling tree) runs a
+  freestanding arm64 guest, built with clang and linked flat at 0, against
+  the module and the pinned BoxArm CPU, without Darling or darlingserver.
+  It has its own copy of `_sigtramp`, and a driver answers the guest's
+  syscalls the way the loader does. 35 checks:
+  - self-sent signals: registers and FP state survive the handler;
+  - blocked signals stay pending and run when unblocked;
+  - a signal raised inside a handler runs inside it;
+  - the handler's mask, and its restoration afterwards;
+  - `SA_RESETHAND`;
+  - `SA_ONSTACK` on an alternate stack;
+  - a signal caught by a thread without a guest CPU;
+  - interrupting a busy loop with no syscalls;
+  - `sigsuspend`, both waiting and with a signal already caught;
+  - watches under `SIG_IGN`, blocked process-directed signals, a watch
+    beside a real handler, and closing a watch;
+  - a handler that edits the ucontext to resume elsewhere.
 
-- A handler for a signal that arrives during a blocking host syscall
-  with `SA_RESTART` runs only when that syscall returns (the host restarts
-  it). Without `SA_RESTART` the syscall returns `EINTR` first, as on macOS.
-- Guest handlers for fault signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`,
-  `SIGTRAP`) are recorded but not run: Dynarmic's fastmem owns the host
-  `SIGSEGV` handler, and BoxArm's fault hook only reports. Delivering them
-  needs a fault hook that can redirect the guest.
+  All 35 pass on every one of 100 runs, both with fastmem and with
+  `BOXARM_NO_FASTMEM=1`. To run it:
+
+  ```sh
+  cmake -S tools/arm64-signal-test -B build-signal-test
+  cmake --build build-signal-test
+  ctest --test-dir build-signal-test --output-on-failure
+  ```
+
+- **Compile check:** every arm64 loader source except the X11 one compiles
+  (`-Wall -Wextra`, no new warnings) against darlingserver headers made with
+  its `generate-rpc-wrappers.py`. The X11 file needs EGL and libtiff
+  headers that were not available; it does not use the signal code.
+
+### Known limits
+
+- A handler for a signal that arrives during a blocking host syscall with
+  `SA_RESTART` runs only once that syscall returns (the host restarts it).
+  Without `SA_RESTART` the syscall returns `EINTR` first, as on macOS.
+  Emulating restarts in the loader would mean host calls made inside
+  darlingserver RPCs could see `EINTR`, which they do not all handle.
+- Guest handlers for fault signals do not run. That needs BoxArm's fault
+  hook (currently `std::function<void()>`, called just before exiting) to
+  be able to redirect the guest to a signal frame.
 - A watched signal the guest ignores can still make a non-restartable host
   call (`epoll_wait`, `sigsuspend`) return `EINTR`.
 - A forked child has no signalfd helper thread, so there EVFILT_SIGNAL sees
   only signals that reach an unblocked thread.
+- Signal numbers 7 (`SIGEMT`) and 29 (`SIGINFO`), which do not exist on
+  Linux, are accepted and recorded but never arrive.
+
+### Next steps
+
+1. Apply the exported patch to Darling (`git am`), update the BoxArm
+   submodule to `4c3e18c` or later, rebuild Darling with the ARM64 options
+   and install.
+2. Run `ctest --test-dir <boxarm-build> -L darling --output-on-failure`; the
+   signals and dispatch tests are the ones expected to change.
+3. Run `tools/arm64-app-smoke.sh` for VLC (still hanging before the WAV
+   finalize?) and Sublime (still crashing before a window?). If Sublime
+   installs crash handlers for `SIGSEGV`/`SIGBUS`, add redirecting fault
+   delivery (see Known limits).
+4. Consider a default ctest timeout in BoxArm so a hang fails one test
+   instead of stalling the run.
