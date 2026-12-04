@@ -24,7 +24,7 @@ for `./firox-rpm-output`. Each run has a new subdirectory containing
 `build.log` and, on success, `RPMS/`. If a build fails, the log and work tree
 are retained. The work tree may be large; delete it once you no longer need it.
 Use `JOBS=2 bash build-fedora45.sh /path/to/output` on a memory-constrained
-server. Without `JOBS`, the script uses up to four compiler jobs.
+server. Without `JOBS`, the script uses one compile job per available processor.
 
 The local build queries the generated RPM headers. It does not install or
 runtime-test Darling on the build server.

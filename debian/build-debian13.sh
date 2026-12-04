@@ -12,7 +12,7 @@ filesystem with space for a recursive checkout, container image and build tree.
 
 OUTPUT_DIR defaults to ./firox-deb-output. Each run gets its own directory
 with build.log and, on success, DEBS/. Set JOBS to limit compile parallelism
-(default: up to 4, capped by the available CPU count).
+(default: all processors reported by nproc).
 EOF
 }
 
@@ -34,7 +34,6 @@ if [[ -n ${JOBS:-} ]]; then
   jobs=$JOBS
 else
   jobs=$(nproc)
-  if (( jobs > 4 )); then jobs=4; fi
 fi
 
 out=${1:-./firox-deb-output}

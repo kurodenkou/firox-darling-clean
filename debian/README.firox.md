@@ -18,7 +18,8 @@ architecture or ARM64 guest support.
 
 Each run writes a `build.log` and, on success, a `DEBS/` directory beneath
 `./firox-deb-output/`. Pass a directory to override the output location.
-Use `JOBS=2 bash build-debian13.sh` to reduce parallelism. Failed runs keep the
+By default the script uses one compile job per available processor. Use
+`JOBS=2 bash build-debian13.sh` to reduce parallelism. Failed runs keep the
 build tree for troubleshooting, so use a local filesystem with ample space.
 The script inspects package metadata but does not install or runtime-test
 Darling. GitHub Actions is not used.
