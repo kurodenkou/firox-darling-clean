@@ -188,27 +188,34 @@ set(BOXARM_DARLING_EXECUTABLE "" CACHE FILEPATH "Run ARM64 conformance tests und
 if(BOXARM_DARLING_EXECUTABLE)
     add_sdk_guest(arm64_memory_bench guest/arm64_memory_bench.c
         CFLAGS -ffreestanding -fno-stack-protector)
+    add_sdk_guest(pthread_cancel_wait guest/pthread_cancel_wait.c)
     add_sdk_guest(arm64_libm_leaf guest/arm64_libm_leaf.c
         CFLAGS -fno-builtin -fno-stack-protector)
     configure_file(run_test.sh run_test.sh COPYONLY)
     configure_file(run_darling_guest.sh run_darling_guest.sh COPYONLY)
 endif()
 
+function(add_darling_conformance_test name)
+    add_test(NAME darling_${name}
+        COMMAND ${CMAKE_CURRENT_BINARY_DIR}/run_test.sh
+            ${CMAKE_CURRENT_BINARY_DIR}/run_darling_guest.sh ${ARGN})
+    set_tests_properties(darling_${name} PROPERTIES
+        ENVIRONMENT "BOXARM_DARLING_EXECUTABLE=${BOXARM_DARLING_EXECUTABLE};BOXARM_TEST=yes"
+        LABELS darling
+        RUN_SERIAL TRUE
+        TIMEOUT 60)
+endfunction()
+
 function(add_conformance_test name)
     add_test(NAME ${name} COMMAND ${RUN} ${ARGN})
     if(BOXARM_DARLING_EXECUTABLE)
-        add_test(NAME darling_${name}
-            COMMAND ${CMAKE_CURRENT_BINARY_DIR}/run_test.sh
-                ${CMAKE_CURRENT_BINARY_DIR}/run_darling_guest.sh ${ARGN})
-        set_tests_properties(darling_${name} PROPERTIES
-            ENVIRONMENT "BOXARM_DARLING_EXECUTABLE=${BOXARM_DARLING_EXECUTABLE};BOXARM_TEST=yes"
-            LABELS darling
-            RUN_SERIAL TRUE
-            TIMEOUT 60)
+        add_darling_conformance_test(${name} ${ARGN})
     endif()
 endfunction()
 
 if(BOXARM_DARLING_EXECUTABLE)
+    add_darling_conformance_test(pthread_cancel_wait 0 "canceled blocked thread\n" ${GUEST_pthread_cancel_wait})
+    set_tests_properties(darling_pthread_cancel_wait PROPERTIES TIMEOUT 10)
     add_conformance_test(arm64_libm_leaf 0 "libm leaf: 0.50 4 1.00\n" ${GUEST_arm64_libm_leaf})
 endif()
 
