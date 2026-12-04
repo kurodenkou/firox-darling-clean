@@ -252,7 +252,7 @@ requires an X display.
 | | State |
 |---|---|
 | BoxArm branch `claude/gracious-gauss-7ajywm` | pushed; 26 standalone tests pass (`ctest -LE darling`) |
-| Darling commit `d79f9ace` (guest signals, kqueue signal watches, BoxArm pin `4c3e18c`) | **local only**: committed on a local `claude/gracious-gauss-7ajywm` branch of the Darling checkout and exported with `git format-patch`; not pushed, because the session had no write access to `firox-darling-clean` |
+| Darling commit `d79f9ace` (guest signals, kqueue signal watches, BoxArm pin `4c3e18c`) | pushed to branch `claude/gracious-gauss-7ajywm` of `firox-darling-clean` (on top of `main` at `9b918f5`); not merged |
 | Under a Darling build | **not run.** A full Darling build (150 submodules, the arm64 userland) was not practical in the session, so nothing below has been checked against installed Darling, the shared conformance tests, VLC or Sublime |
 
 ### BoxArm fixes
@@ -399,7 +399,7 @@ the BoxArm CPU and libc:
 
 ### Next steps
 
-1. Apply the exported patch to Darling (`git am`), update the BoxArm
+1. Check out Darling's `claude/gracious-gauss-7ajywm` branch, update the BoxArm
    submodule to `4c3e18c` or later, rebuild Darling with the ARM64 options
    and install.
 2. Run `ctest --test-dir <boxarm-build> -L darling --output-on-failure`; the
