@@ -17,10 +17,12 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#ifndef _QUICKLOOKUI_H_
-#define _QUICKLOOKUI_H_
+#import <QuickLookUI/QLPreviewItem.h>
 
-#import <QuickLookUI/QLPreviewPanel.h>
-#import <QuickLookUI/QLPreviewView.h>
+@implementation NSURL (QLPreviewConvenienceAdditions)
 
-#endif
+- (NSURL *) previewItemURL {
+    return self;
+}
+
+@end
