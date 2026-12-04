@@ -59,12 +59,20 @@ long Arm64JitCallbacks::handle_kqueue_call() {
             return -14;
         uint32_t mask;
         std::memcpy(&mask, buffer, sizeof(mask));
-        sigset_t linux_mask;
-        sigemptyset(&linux_mask);
-        apply_guest_signal_mask(linux_mask, mask, false);
         int flags = 0;
         if (args[2] & 0x4) flags |= SFD_NONBLOCK;
         if (args[2] & 0x01000000) flags |= SFD_CLOEXEC;
+        // EVFILT_SIGNAL sees every signal sent, as on macOS, not only
+        // blocked ones (see arm64_signals::watch).
+        const int watch = arm64_signals::watch(fd, mask, flags);
+        if (watch >= 0 || fd < 0 || watch != -EBADF) {
+            if (watch < 0) errno = -watch;
+            result = watch < 0 ? -1 : watch;
+            break;
+        }
+        sigset_t linux_mask;  // a signalfd the guest got some other way
+        sigemptyset(&linux_mask);
+        apply_guest_signal_mask(linux_mask, mask, false);
         result = signalfd(fd, &linux_mask, flags);
         break;
     }
@@ -80,7 +88,7 @@ long Arm64JitCallbacks::handle_kqueue_call() {
         break;
     }
     case ARM64_KQ_CLOSE:
-        result = close(fd);
+        result = arm64_signals::unwatch(fd) ? 0 : close(fd);
         break;
     case ARM64_KQ_DUP:
         result = dup(fd);

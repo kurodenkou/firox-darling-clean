@@ -58,12 +58,19 @@ fi
 
 timeout -k 2 5 "$darling" shutdown >"$work/vlc-shutdown.log" 2>&1 || true
 export DPREFIX="$work/sublime-prefix"
+if [[ ${SUBLIME_SOFTWARE_RENDERING:-0} == 1 ]]; then
+    timeout -k 2 12 "$darling" shell /usr/bin/true >"$work/sublime-initialize.log" 2>&1
+    settings="$DPREFIX/Users/$(id -un)/Library/Application Support/Sublime Text/Packages/User"
+    mkdir -p "$settings"
+    printf '%s\n' '{"hardware_acceleration": "none"}' >"$settings/Preferences.sublime-settings"
+fi
 timeout -k 5 35 "$darling" exec "$sublime" --new-window >"$work/sublime.log" 2>&1 &
 launcher=$!
 window_status=1
 for ((poll=0; poll<30; ++poll)); do
     windows=$(xwininfo -root -tree)
-    if [[ ${windows,,} == *"sublime text"* ]]; then
+    window=$(awk '/\("sublime_text" "sublime_text"\)/ && /[1-9][0-9]+x[1-9][0-9]+/ { print $1; exit }' <<<"$windows")
+    if [[ -n $window ]] && xwininfo -id "$window" 2>/dev/null | grep -q 'Map State: IsViewable'; then
         window_status=0
         break
     fi

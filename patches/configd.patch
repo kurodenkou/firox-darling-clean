@@ -2,6 +2,36 @@ Firox changes to src/external/configd
 Upstream: https://github.com/darlinghq/darling-configd.git @ 98e52de19c52f7938e581ed20385f38abd7fa197
 Apply inside src/external/configd (tools/firox-patches apply does it for every patch).
 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bc039df0709604f949c18f7cd9bcda1a38704676..1fef31427763d10e516f73107700f7ab41271687 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -16,7 +16,7 @@ include_directories(
+     Plugins/IPMonitor
+ )
+ 
+-add_darling_library(system_configuration    
++set(system_configuration_sources
+     # dnsinfo/dnsinfo_copy.c
+     nwi/network_information.c
+     libSystemConfiguration/libSystemConfiguration_client.c
+@@ -27,6 +27,7 @@ add_darling_library(system_configuration
+     darling/src/dnsinfo/dnsinfo.c
+ )
+ 
++add_darling_library(system_configuration ${system_configuration_sources})
+ make_fat(system_configuration)
+ target_link_libraries(system_configuration 
+     PRIVATE
+@@ -45,3 +46,8 @@ target_link_libraries(system_configuration
+ )
+ 
+ install(TARGETS system_configuration DESTINATION libexec/darling/usr/lib/system)
++
++if (BUILD_TARGET_ARM64)
++    add_darling_arm64_library(system_configuration_arm64_firstpass ${system_configuration_sources})
++    target_link_options(system_configuration_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
 diff --git a/SystemConfiguration.fproj/CMakeLists.txt b/SystemConfiguration.fproj/CMakeLists.txt
 index eef0df1162251c2e296a34958a2ff489186818e9..b9d0e5c7853fcd51102dc3bf808b1ad8133589d3 100644
 --- a/SystemConfiguration.fproj/CMakeLists.txt

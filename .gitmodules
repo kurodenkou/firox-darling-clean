@@ -454,6 +454,6 @@
 [submodule "src/external/xnu"]
 	path = src/external/xnu
 	url = https://github.com/darlinghq/darling-xnu.git
-[submodule "src/external/boxarm"]
-	path = src/external/boxarm
-	url = ../firox-boxARM.git
+[submodule "src/boxarm/externals/dynarmic"]
+	path = src/boxarm/externals/dynarmic
+	url = https://github.com/yuzu-mirror/dynarmic

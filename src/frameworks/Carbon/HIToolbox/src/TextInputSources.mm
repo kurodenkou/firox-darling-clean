@@ -1,6 +1,7 @@
 #include <HIToolbox/TextInputSources.h>
 #include <CoreFoundation/CFDictionary.h>
 #include <CoreFoundation/CFData.h>
+#include <CoreFoundation/CFNumber.h>
 #include <os/lock.h>
 #import <AppKit/NSDisplay.h>
 
@@ -11,11 +12,34 @@ static TISInputSourceRef g_lastKeyboardLayout = NULL;
 const CFStringRef kTISPropertyInputSourceLanguages = CFSTR("TISPropertyInputSourceLanguages");
 const CFStringRef kTISPropertyLocalizedName = CFSTR("TISPropertyLocalizedName");
 
-static int verbose = 0;
-
-__attribute__((constructor))
-static void initme(void) {
-    verbose = getenv("STUB_VERBOSE") != NULL;
+static bool layoutSupportsASCII(const UCKeyboardLayout* layout)
+{
+	const auto* bytes = reinterpret_cast<const UInt8*>(layout);
+	const auto* index = reinterpret_cast<const UCKeyToCharTableIndex*>(
+		bytes + layout->keyboardTypeList[0].keyToCharTableIndexOffset);
+	bool letters[26] = {};
+	bool digits[10] = {};
+	for (UInt32 table = 0; table < index->keyToCharTableCount; ++table)
+	{
+		const auto* keys = reinterpret_cast<const UCKeyOutput*>(bytes + index->keyToCharTableOffsets[table]);
+		for (UInt16 key = 0; key < index->keyToCharTableSize; ++key)
+		{
+			const auto character = keys[key];
+			if (character >= 'a' && character <= 'z')
+				letters[character - 'a'] = true;
+			else if (character >= 'A' && character <= 'Z')
+				letters[character - 'A'] = true;
+			else if (character >= '0' && character <= '9')
+				digits[character - '0'] = true;
+		}
+	}
+	for (bool available : letters)
+		if (!available)
+			return false;
+	for (bool available : digits)
+		if (!available)
+			return false;
+	return true;
 }
 
 TISInputSourceRef TISCopyCurrentKeyboardInputSource(void)
@@ -47,15 +71,16 @@ TISInputSourceRef TISCopyCurrentKeyboardLayoutInputSource(void)
 	if (!layout)
 		return NULL;
 
+	CFBooleanRef asciiCapable = layoutSupportsASCII(layout) ? kCFBooleanTrue : kCFBooleanFalse;
 	CFDataRef data = CFDataCreate(NULL, (UInt8*) layout, length);
 	free(layout);
 
 	NSString *name, *fullName;
 	[display keyboardLayoutName: &name fullName:&fullName];
 
-	const void* keys[] = { kTISPropertyUnicodeKeyLayoutData, kTISPropertyLocalizedName, kTISPropertyInputSourceLanguages };
-	const void* values[] = { data, fullName, @[name] };
-	CFDictionaryRef dict = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	const void* keys[] = { kTISPropertyUnicodeKeyLayoutData, kTISPropertyLocalizedName, kTISPropertyInputSourceLanguages, kTISPropertyInputSourceIsASCIICapable };
+	const void* values[] = { data, fullName, @[name], asciiCapable };
+	CFDictionaryRef dict = CFDictionaryCreate(NULL, keys, values, sizeof(keys) / sizeof(keys[0]), &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 
 	CFRelease(data);
 
@@ -74,14 +99,15 @@ TISInputSourceRef TISCopyCurrentKeyboardLayoutInputSource(void)
 
 void* TISGetInputSourceProperty(TISInputSourceRef inputSourceRef, CFStringRef key)
 {
-	return (void*) CFDictionaryGetValue((CFDictionaryRef)inputSourceRef, key);
+	return inputSourceRef && key ? (void*) CFDictionaryGetValue((CFDictionaryRef)inputSourceRef, key) : NULL;
 }
 
 TISInputSourceRef TISCopyCurrentASCIICapableKeyboardLayoutInputSource(void)
 {
-    if (verbose) {
-        puts("STUB: TISCopyCurrentASCIICapableKeyboardLayoutInputSource");
-    }
-
-    return NULL;
+	TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+	if (TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) == kCFBooleanTrue)
+		return source;
+	if (source)
+		CFRelease((CFDictionaryRef)source);
+	return NULL;
 }

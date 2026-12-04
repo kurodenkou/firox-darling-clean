@@ -5,10 +5,10 @@ cmake_minimum_required(VERSION 3.13)
 option(MLDR_ARM64 "Build the arm64 emulation path for mldr using Dynarmic" ON)
 
 if(MLDR_ARM64)
-    set(BOXARM_SOURCE_DIR "${CMAKE_SOURCE_DIR}/src/external/boxarm" CACHE PATH "BoxArm source checkout")
+    set(BOXARM_SOURCE_DIR "${CMAKE_SOURCE_DIR}/src/boxarm" CACHE PATH "BoxArm source checkout")
     if(NOT TARGET boxarm-cpu)
         if(NOT EXISTS "${BOXARM_SOURCE_DIR}/CMakeLists.txt")
-            message(FATAL_ERROR "BoxArm submodule missing. Run git submodule update --init --recursive.")
+            message(FATAL_ERROR "BoxArm source missing. Run git submodule update --init --recursive.")
         endif()
         function(add_mldr_boxarm)
             # Darling also builds the BSD fmt executable.
@@ -91,6 +91,7 @@ if(MLDR_ARM64)
         arm64-jit-kqueue.cpp
         arm64-jit-libm.cpp
         arm64-jit-mach.cpp
+        arm64-jit-signals.cpp
         arm64-jit-spawn.cpp
         arm64-jit-syscalls.cpp
         arm64-jit-threads.cpp

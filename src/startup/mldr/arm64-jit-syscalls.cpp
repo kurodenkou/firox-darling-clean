@@ -1173,66 +1173,36 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         break;
     }
     case SYS_sigaction: {
-        struct GuestAction {
-            uint64_t handler;
-            uint32_t mask;
-            uint32_t flags;
-        };
-        struct GuestActionWithTrampoline {
-            uint64_t handler;
-            uint64_t trampoline;
-            uint32_t mask;
-            uint32_t flags;
-        };
-        const auto signal = static_cast<unsigned>(a[0]);
-        if (!signal || signal >= std::size(guest_signals) || !guest_signals[signal]) {
-            set_error(EINVAL);
-            break;
-        }
-        const auto* input = guest_buffer(a[1], sizeof(GuestActionWithTrampoline));
-        auto* output = guest_buffer(a[2], sizeof(GuestAction));
+        const auto* input = guest_buffer(a[1], sizeof(arm64_signals::GuestSigactionIn));
+        auto* output = guest_buffer(a[2], sizeof(arm64_signals::GuestSigaction));
         if ((a[1] && !input) || (a[2] && !output)) { set_error(EFAULT); break; }
-        constexpr std::pair<uint32_t, unsigned> flags[] = {
-            {0x01, SA_ONSTACK}, {0x02, SA_RESTART}, {0x04, SA_RESETHAND},
-            {0x08, SA_NOCLDSTOP}, {0x10, SA_NODEFER}, {0x20, SA_NOCLDWAIT},
-            {0x40, SA_SIGINFO},
-        };
-        const int host_signal = guest_signals[signal];
-        struct sigaction previous{};
-        if (sigaction(host_signal, nullptr, &previous) < 0) {
-            set_host_io_result(-1);
-            break;
-        }
-        const bool host_handler = previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN;
-        if (input) {
-            GuestActionWithTrampoline action;
-            std::memcpy(&action, input, sizeof(action));
-            if (action.handler > 1 || host_handler) { set_error(45); break; } // ENOTSUP
-            struct sigaction next{};
-            next.sa_handler = action.handler ? SIG_IGN : SIG_DFL;
-            sigemptyset(&next.sa_mask);
-            apply_guest_signal_mask(next.sa_mask, action.mask, true);
-            for (const auto& [guest_flag, host_flag] : flags) {
-                if (action.flags & guest_flag)
-                    next.sa_flags |= host_flag;
-            }
-            if (sigaction(host_signal, &next, &previous) < 0) {
-                set_host_io_result(-1);
-                break;
-            }
-        }
-        if (output) {
-            GuestAction action{previous.sa_handler == SIG_IGN ? 1u : 0u, 0, 0};
-            if (!host_handler) {
-                action.mask = host_to_guest_signal_mask(previous.sa_mask);
-                for (const auto& [guest_flag, host_flag] : flags) {
-                    if (static_cast<unsigned>(previous.sa_flags) & host_flag)
-                        action.flags |= guest_flag;
-                }
-            }
-            std::memcpy(output, &action, sizeof(action));
-        }
+        arm64_signals::GuestSigactionIn action;
+        arm64_signals::GuestSigaction previous;
+        if (input) std::memcpy(&action, input, sizeof(action));
+        const int error = arm64_signals::sigaction(static_cast<unsigned>(a[0]), input ? &action : nullptr,
+                                                   output ? &previous : nullptr);
+        if (error) { set_error(guest_signal_error(error)); break; }
+        if (output) std::memcpy(output, &previous, sizeof(previous));
         set_result(0, 0);
+        break;
+    }
+    case 53: { // sigaltstack
+        const auto* input = guest_buffer(a[0], sizeof(arm64_signals::GuestStack));
+        auto* output = guest_buffer(a[1], sizeof(arm64_signals::GuestStack));
+        if ((a[0] && !input) || (a[1] && !output)) { set_error(EFAULT); break; }
+        arm64_signals::GuestStack stack, previous;
+        if (input) std::memcpy(&stack, input, sizeof(stack));
+        const int error = arm64_signals::sigaltstack(*jit_ptr, input ? &stack : nullptr,
+                                                     output ? &previous : nullptr);
+        if (error) { set_error(guest_signal_error(error)); break; }
+        if (output) std::memcpy(output, &previous, sizeof(previous));
+        set_result(0, 0);
+        break;
+    }
+    case 184: { // sigreturn: on success every register comes from the ucontext
+        const int error = arm64_signals::sigreturn(*jit_ptr, a[0], a[1], guest_memory());
+        if (error) set_error(guest_signal_error(error));
+        else if (!a[0]) set_result(0, 0);
         break;
     }
     case 328: { // __pthread_kill
@@ -1241,7 +1211,21 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
             set_error(EINVAL);
             break;
         }
-        const int result = dserver_rpc_pthread_kill(static_cast<uint32_t>(a[0]), guest_signals[signal]);
+        const auto port = static_cast<uint32_t>(a[0]);
+        uint32_t self_port = 0;
+        const uint64_t tsd = jit_ptr->tpidrro_el0() & ~7ULL;
+        if (tsd && address_space_.thread_port_offset) {
+            const auto* port_slot = guest_buffer(tsd + address_space_.thread_port_offset, sizeof(self_port));
+            if (port_slot) std::memcpy(&self_port, port_slot, sizeof(self_port));
+        }
+        if (port && port == self_port) {
+            // The server runs outside the guest PID namespace. Deliver a self
+            // signal locally so SA_SIGINFO sees the guest process as sender.
+            const int error = pthread_kill(pthread_self(), guest_signals[signal]);
+            set_result(0, error ? boxarm::darwin::errno_from_linux(error) : 0);
+            break;
+        }
+        const int result = dserver_rpc_pthread_kill(port, guest_signals[signal]);
         set_result(0, result < 0 ? boxarm::darwin::errno_from_linux(-result) : 0);
         break;
     }
@@ -1252,7 +1236,8 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
         sigset_t pending;
         const int result = sigpending(&pending);
         if (result == 0) {
-            const uint32_t mask = host_to_guest_signal_mask(pending);
+            // Also signals caught but not yet delivered to the guest.
+            const uint32_t mask = host_to_guest_signal_mask(pending) | arm64_signals::pending();
             std::memcpy(output, &mask, sizeof(mask));
         }
         set_host_io_result(result);
@@ -1260,14 +1245,23 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
     }
     case 111: // sigsuspend
     case 410: { // sigsuspend_nocancel
-        sigset_t mask;
-        const int error = pthread_sigmask(SIG_SETMASK, nullptr, &mask);
+        sigset_t original;
+        const int error = pthread_sigmask(SIG_SETMASK, nullptr, &original);
         if (error) {
             set_error(boxarm::darwin::errno_from_linux(error));
             break;
         }
-        apply_guest_signal_mask(mask, static_cast<uint32_t>(a[0]), true);
-        set_host_io_result(sigsuspend(&mask));
+        const auto guest_mask = static_cast<uint32_t>(a[0]);
+        sigset_t mask = original;
+        apply_guest_signal_mask(mask, guest_mask, true);
+        // Unless one is already caught and waiting, sleep until a handler
+        // runs. Either way the handler runs under the suspend mask and its
+        // sigreturn restores the original one.
+        if (!(arm64_signals::pending() & ~guest_mask))
+            sigsuspend(&mask);
+        pthread_sigmask(SIG_SETMASK, &mask, nullptr);
+        arm64_signals::suspended(*jit_ptr, original);
+        set_error(EINTR);
         break;
     }
     case SYS_setitimer:
@@ -1333,6 +1327,8 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
             const uint32_t mask = host_to_guest_signal_mask(before);
             std::memcpy(output, &mask, sizeof(mask));
         }
+        if (result == 0 && input)
+            arm64_signals::mask_changed(*jit_ptr);
         set_result(0, result);
         break;
     }

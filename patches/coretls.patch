@@ -1,0 +1,97 @@
+Firox changes to src/external/coretls
+Upstream: https://github.com/darlinghq/darling-coretls.git @ b61a4f075726e7d5ef4652033f8d7b829c008d06
+Apply inside src/external/coretls (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b9a01c57bc6a8c4e61f1412e21774378f8dddc19..21beef3ee02e8b145a0bee22eaaaa35f9fa4c9e8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -48,44 +48,46 @@ endif()
+ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu99")
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_coretls.dylib")
+-add_circular(system_coretls FAT
+-	SOURCES
+-		lib/tls_cache.c
+-		lib/appleSession.c
++set(system_coretls_sources
++	lib/tls_cache.c
++	lib/appleSession.c
+ 
+-		lib/tls_ciphersuites.c
++	lib/tls_ciphersuites.c
+ 
+-		lib/tls_record_crypto.c
+-		lib/tls_record.c
+-		lib/sslRc4Cipher.c
+-		lib/sslMemory.c
+-		lib/sslUtils.c
+-		lib/symCipherParams.c
+-		lib/sslNullCipher.c
+-		lib/symCipher.c
+-		lib/tls_digest.c
+-		lib/tls_hmac.c
+-		lib/sslAesGcmCipher.c
++	lib/tls_record_crypto.c
++	lib/tls_record.c
++	lib/sslRc4Cipher.c
++	lib/sslMemory.c
++	lib/sslUtils.c
++	lib/symCipherParams.c
++	lib/sslNullCipher.c
++	lib/symCipher.c
++	lib/tls_digest.c
++	lib/tls_hmac.c
++	lib/sslAesGcmCipher.c
+ 
+-		lib/sslDecode.c
+-		lib/sslSession.c
+-		lib/sslCipherSpecs.c
+-		lib/sslDigests.c
+-		lib/sslCrypto.c
+-		lib/sslChangeCipher.c
+-		lib/sslCert.c
+-		lib/tls_metrics.c
+-		lib/sslKeyExchange.c
+-		lib/sslAlertMessage.c
+-		lib/sslHandshake.c
+-		lib/sslHandshakeFinish.c
+-		lib/tls1Callouts.c
+-		lib/sslHandshakeHello.c
+-		lib/tls_handshake.c
+-		lib/ssl3Callouts.c
++	lib/sslDecode.c
++	lib/sslSession.c
++	lib/sslCipherSpecs.c
++	lib/sslDigests.c
++	lib/sslCrypto.c
++	lib/sslChangeCipher.c
++	lib/sslCert.c
++	lib/tls_metrics.c
++	lib/sslKeyExchange.c
++	lib/sslAlertMessage.c
++	lib/sslHandshake.c
++	lib/sslHandshakeFinish.c
++	lib/tls1Callouts.c
++	lib/sslHandshakeHello.c
++	lib/tls_handshake.c
++	lib/ssl3Callouts.c
+ 
+-		lib/tls_stream_parser.c
++	lib/tls_stream_parser.c
++)
+ 
++add_circular(system_coretls FAT
++	SOURCES ${system_coretls_sources}
+ 	SIBLINGS
+ 		system_dyld
+ 		compiler_rt
+@@ -106,3 +108,8 @@ add_circular(system_coretls FAT
+ #	"-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/coretls.exp")
+ 
+ install(TARGETS system_coretls DESTINATION libexec/darling/usr/lib/system)
++
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(system_coretls_arm64_firstpass ${system_coretls_sources})
++	target_link_options(system_coretls_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()
