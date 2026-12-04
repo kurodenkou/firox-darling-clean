@@ -52,8 +52,15 @@ The ARM64 build requires CMake 3.16 or newer. With an installed build and
 ARM64 copies of VLC and Sublime Text, run the app checks with an X server.
 
 ```sh
-xvfb-run -a tools/arm64-app-smoke.sh /path/to/VLC /path/to/sublime_text
+SUBLIME_SOFTWARE_RENDERING=1 xvfb-run -a tools/arm64-app-smoke.sh \
+    /path/to/VLC /path/to/sublime_text
 ```
+
+The smoke test uses fresh Darling prefixes and enables software rendering in
+the Sublime test prefix when requested. To repeat the ARM64 run with memory
+callbacks, set `BOXARM_NO_FASTMEM=1`. Use a thin ARM64 Sublime executable
+to exercise BoxArm on x86-64 hosts. Darling normally selects the native
+x86-64 slice from a universal Sublime executable on those hosts.
 
 The rest of this README is upstream's.
 
