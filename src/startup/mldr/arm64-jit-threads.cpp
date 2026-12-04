@@ -64,7 +64,10 @@ int Arm64JitCallbacks::create_guest_thread(const uint64_t* args) {
                 jit.set_reg(4, stack);
                 jit.set_reg(5, flags | tsd_base_set);
                 started.set_value(0);
-                jit.run();
+                {
+                    arm64_signals::ThreadScope signal_scope(jit);
+                    jit.run();
+                }
                 if (!child.thread_exited)
                     _exit(1);
             }

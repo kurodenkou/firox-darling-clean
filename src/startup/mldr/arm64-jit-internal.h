@@ -37,6 +37,8 @@
 #include <unordered_map>
 
 #include "cpu/cpu.h"
+#include "arm64-jit-signals.h"
+#include "darwin/errno.h"
 
 #include <unistd.h>
 #include <sys/mman.h>
@@ -87,33 +89,6 @@
 // ============================================================================
 // Mapping tracking
 // ============================================================================
-// Darwin sigset_t uses the BSD signal numbering and is 32 bits wide.
-inline constexpr int guest_signals[] = {
-    0, SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, 0, SIGFPE,
-    SIGKILL, SIGBUS, SIGSEGV, SIGSYS, SIGPIPE, SIGALRM, SIGTERM, SIGURG,
-    SIGSTOP, SIGTSTP, SIGCONT, SIGCHLD, SIGTTIN, SIGTTOU, SIGIO,
-    SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGWINCH, 0, SIGUSR1, SIGUSR2,
-};
-
-inline void apply_guest_signal_mask(sigset_t& host, uint32_t guest, bool replace) {
-    for (unsigned i = 1; i < std::size(guest_signals); ++i) {
-        const int signal = guest_signals[i];
-        if (!signal) continue;
-        if (guest & (uint32_t{1} << (i - 1)))
-            sigaddset(&host, signal);
-        else if (replace)
-            sigdelset(&host, signal);
-    }
-}
-
-inline uint32_t host_to_guest_signal_mask(const sigset_t& host) {
-    uint32_t guest = 0;
-    for (unsigned i = 1; i < std::size(guest_signals); ++i)
-        if (guest_signals[i] && sigismember(&host, guest_signals[i]) == 1)
-            guest |= uint32_t{1} << (i - 1);
-    return guest;
-}
-
 struct Mapping {
     uint64_t guest_start;
     uint64_t guest_end;       // exclusive
@@ -180,6 +155,16 @@ public:
     std::string root_path;
     bool thread_exited = false;
     bool fork_child_pending = false;
+    std::atomic<bool> sample_requested{false};
+
+    arm64_signals::GuestMemory guest_memory() const {
+        return [this](uint64_t address, size_t size) { return guest_buffer(address, size) != nullptr; };
+    }
+
+    // Linux errno from the signal module to the guest's.
+    static int guest_signal_error(int error) {
+        return error == EOPNOTSUPP ? 45 : boxarm::darwin::errno_from_linux(error); // ENOTSUP
+    }
 
     void add_mapping(uint64_t guest_start, uint64_t size, uint8_t* host_ptr) {
         if (!size || guest_start != reinterpret_cast<uintptr_t>(host_ptr) ||
@@ -196,6 +181,13 @@ public:
     void attach_cpu(boxarm::Cpu& cpu) {
         jit_ptr = &cpu;
         cpu.set_fault_hook([this] { dump_guest_stack(); });
+        // Runs at a block boundary after Cpu::interrupt(): pending guest
+        // signals get their frames here (see arm64-jit-signals.h).
+        cpu.set_interrupt_hook([this](boxarm::Cpu& self) {
+            if (sample_requested.exchange(false))
+                sample_guest();
+            arm64_signals::deliver(self, guest_memory());
+        });
         cpu.set_code_reader([this](uint64_t address) -> std::optional<uint32_t> {
             const auto* code = guest_buffer(address, sizeof(uint32_t));
             if (!code) return std::nullopt;

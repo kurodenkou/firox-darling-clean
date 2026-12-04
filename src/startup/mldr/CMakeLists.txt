@@ -91,6 +91,7 @@ if(MLDR_ARM64)
         arm64-jit-kqueue.cpp
         arm64-jit-libm.cpp
         arm64-jit-mach.cpp
+        arm64-jit-signals.cpp
         arm64-jit-spawn.cpp
         arm64-jit-syscalls.cpp
         arm64-jit-threads.cpp

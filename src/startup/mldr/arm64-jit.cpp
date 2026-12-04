@@ -208,8 +208,8 @@ bool arm64_jit_run(struct arm64_jit_context* ctx) {
     		        (unsigned long)ctx->callbacks.entry_pc(),
     		        (unsigned long)ctx->callbacks.entry_sp());
     	fprintf(stderr, "arm64 JIT: about to call ctx->jit.Run()\n");
+    arm64_signals::ThreadScope signal_scope(*ctx->jit);
     if (getenv("DARLING_ARM64_SAMPLE")) {
-        ctx->jit->set_interrupt_hook([&](boxarm::Cpu&) { ctx->callbacks.sample_guest(); });
         std::mutex mutex;
         std::condition_variable wake;
         bool finished = false;
@@ -218,6 +218,7 @@ bool arm64_jit_run(struct arm64_jit_context* ctx) {
             for (unsigned index = 0; index < 90; ++index) {
                 if (wake.wait_for(lock, std::chrono::milliseconds(3007), [&] { return finished; }))
                     break;
+                ctx->callbacks.sample_requested = true;
                 ctx->jit->interrupt();
             }
         });
@@ -228,7 +229,6 @@ bool arm64_jit_run(struct arm64_jit_context* ctx) {
         }
         wake.notify_one();
         sampler.join();
-        ctx->jit->set_interrupt_hook({});
     } else {
         ctx->jit->run();
     }
