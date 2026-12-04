@@ -12,7 +12,8 @@ filesystem with space for a recursive checkout, container image and build tree.
 
 OUTPUT_DIR defaults to ./firox-rpm-output. Each run gets its own directory
 with build.log and, on success, RPMS/. Set JOBS to limit compile parallelism
-(default: all processors reported by nproc).
+(default: all processors reported by nproc). Set DARLING_SOURCE_BRANCH to
+select a remote branch (default: main).
 EOF
 }
 
@@ -52,8 +53,8 @@ build() {
   phase 'Check rootless Podman'
   podman info >/dev/null
 
-  phase 'Check out packaging/fedora-45 and submodules'
-  GIT_LFS_SKIP_SMUDGE=1 git clone --single-branch --branch packaging/fedora-45 \
+  phase 'Check out requested source branch and submodules'
+  GIT_LFS_SKIP_SMUDGE=1 git clone --single-branch --branch "${DARLING_SOURCE_BRANCH:-main}" \
     https://github.com/kurodenkou/firox-darling-clean.git "$src"
   (
     cd -- "$src"
