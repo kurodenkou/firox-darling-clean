@@ -1,17 +1,16 @@
-ARG OS=fedora:37
+ARG OS=fedora:45
 FROM ${OS}
 
 SHELL ["bash", "-euxvc"]
 
 RUN dnf install -y rpm-build dnf-utils rpmdevtools git; \
-    source /etc/os-release; \
-    dnf install -y https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-${VERSION_ID}.noarch.rpm; \
+    dnf install -y sudo git-lfs; \
     dnf clean all
 
 COPY SPECS/darling.spec /darling.spec
 
 # Bootstrap
-RUN yum-builddep -y /darling.spec; \
+RUN dnf builddep -y /darling.spec; \
     dnf clean all
 
 RUN rm /darling.spec
