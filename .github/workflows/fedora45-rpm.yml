@@ -1,0 +1,38 @@
+name: Fedora 45 RPM
+on:
+  push:
+    branches: [packaging/fedora-45]
+  pull_request:
+    paths:
+      - 'rpm/**'
+      - '.github/workflows/fedora45-rpm.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+          fetch-depth: 0
+      - name: Apply fork patches
+        run: bash tools/firox-patches apply
+      - name: Build Fedora 45 image
+        run: docker build -t firox-rpm:45 rpm
+      - name: Build RPMs
+        run: |
+          mkdir -p rpm/RPMS
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/rpm/RPMS:/root/rpmbuild/RPMS" firox-rpm:45
+      - name: Inspect RPMs
+        run: |
+          docker run --rm -v "$PWD/rpm/RPMS:/rpms:ro" firox-rpm:45 bash -ec 'find /rpms -name "*.rpm" -print -exec rpm -qp {} \;'
+          find rpm/RPMS -name '*.fc45.x86_64.rpm' | grep .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firox-darling-fedora45-x86_64
+          path: rpm/RPMS/**/*.rpm
+          if-no-files-found: error
