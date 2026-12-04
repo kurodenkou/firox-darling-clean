@@ -872,6 +872,10 @@ void register_libsystem(ThunkManager& m) {
         m.add(std::move(d));
     }
 
+    add(m, "_Unwind_Resume", [](CallCtx& c) {
+        fatal("%s: unwinding guest frames is not supported yet", c.def.name.c_str());
+    });
+
     // errno & strings
     add(m, "__error", h_error);
     add(m, "strerror", h_strerror);

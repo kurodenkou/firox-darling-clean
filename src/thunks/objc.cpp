@@ -1773,7 +1773,6 @@ void register_objc(ThunkManager& m) {
         std::abort();
     });
     add(m, "__objc_personality_v0", h_no_unwind);
-    add(m, "_Unwind_Resume", h_no_unwind);
     add(m, "objc_setUncaughtExceptionHandler", [](CallCtx& c) {
         const uint64_t old = g_uncaught_handler;
         g_uncaught_handler = c.arg(0);
