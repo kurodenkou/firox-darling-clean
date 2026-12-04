@@ -43,6 +43,15 @@ endforeach ()
 list(LENGTH names count)
 message(STATUS "arm64: ${count} arm64 slices will be added to the installed files")
 
+# RPM packaging installs individual components into separate staging roots.
+# Run the merge in each component's install pass, after its Intel files.
+# ALL_COMPONENTS requires CMake 3.21; retain the legacy full-install path.
+if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+	set(merge_component ALL_COMPONENTS)
+else ()
+	set(merge_component "")
+endif ()
+
 foreach(name IN LISTS names)
 	string(MAKE_C_IDENTIFIER "${name}" key)
 	install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\"
@@ -53,5 +62,5 @@ foreach(name IN LISTS names)
 		RESULT_VARIABLE failed)
 	if (failed)
 		message(FATAL_ERROR \"arm64: couldn't add the arm64 slice of ${name}\")
-	endif ()")
+	endif ()" ${merge_component})
 endforeach ()
