@@ -317,19 +317,23 @@ static void test_sources(void) {
         usleep(20000);
         _exit(3);
     }
-    dispatch_source_t proc = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, child, DISPATCH_PROC_EXIT, q);
-    __block unsigned long proc_data = 0;
-    dispatch_source_set_event_handler(proc, ^{
-        proc_data = dispatch_source_get_data(proc);
-        dispatch_source_cancel(proc);
-        dispatch_semaphore_signal(done);
-    });
-    dispatch_resume(proc);
-    CHECK(dispatch_semaphore_wait(done, in_ms(5000)) == 0);
-    CHECK(proc_data == DISPATCH_PROC_EXIT);
-    int status = 0;
-    waitpid(child, &status, 0);
-    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3);
+    if (child < 0) {
+        CHECK(child >= 0);
+    } else {
+        dispatch_source_t proc = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, child, DISPATCH_PROC_EXIT, q);
+        __block unsigned long proc_data = 0;
+        dispatch_source_set_event_handler(proc, ^{
+            proc_data = dispatch_source_get_data(proc);
+            dispatch_source_cancel(proc);
+            dispatch_semaphore_signal(done);
+        });
+        dispatch_resume(proc);
+        CHECK(dispatch_semaphore_wait(done, in_ms(5000)) == 0);
+        CHECK(proc_data == DISPATCH_PROC_EXIT);
+        int status = 0;
+        waitpid(child, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3);
+    }
 
     // SIGNAL with the signal ignored, the usual pattern.
     signal(SIGUSR1, SIG_IGN);
