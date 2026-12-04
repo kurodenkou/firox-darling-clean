@@ -1,0 +1,170 @@
+# Plan: incorporating firox-darling-clean into boxARM
+
+Status: proposal. Written from reading
+[kurodenkou/firox-darling-clean](https://github.com/kurodenkou/firox-darling-clean)
+at commit `767cf1fe`; the fork has not been built or run for this, so
+nothing below about its speed is measured.
+
+## Summary
+
+The two projects solve the same problem from opposite ends. The fork runs
+the entire macOS userland as emulated arm64 code on top of Darling; boxARM
+emulates only the app and runs system libraries natively. Rather than
+merging the codebases, give each a role: **Darling is the OS layer, and
+boxARM's CPU core becomes the engine for both** — which is what
+[DESIGN.md](DESIGN.md) already says ("Darling = OS layer, boxARM = CPU
+layer").
+
+## What the fork does
+
+- **Darling's userland, built a second time for arm64.** dyld, libSystem,
+  objc4, CoreFoundation, Foundation, Cocotron's AppKit, CoreAudio and other
+  frameworks get arm64 builds, which `make install` merges in as arm64
+  slices (`src/arm64-slices`). An arm64 app therefore runs entirely
+  emulated, system libraries included. The changes are about 45 patches to
+  Darling's submodules (`patches/`; the largest are Cocotron/AppKit with
+  ~1,900 added lines, xnu, CoreFoundation and Foundation) plus framework
+  changes in the main tree.
+- **A Dynarmic JIT inside mldr** (`src/startup/mldr/arm64-jit.cpp`, about
+  4,800 lines in one file):
+  - About 326 Darwin syscall and Mach-trap cases, handled in the JIT. Mach
+    IPC goes to darlingserver over Darling's RPC.
+  - Private host-call SVCs: `0x82` kqueue, `0x84` libm, `0x85`–`0x8a`
+    X11/EGL/fontconfig/FreeType/TIFF/GL, `0x87` the dyld lock. Darling's
+    arm64 libraries reach Linux libraries through small `svc` stubs
+    (e.g. `src/frameworks/OpenGL/arm64-gl.S`, `src/libm/Source/ARM/jit_libm.c`).
+  - Guest memory goes through a mapping table (guest address → host
+    pointer, with a per-page cache). There is no fastmem: every guest load
+    and store is a C++ callback.
+  - Like boxARM, it emulates LSE atomics, CASP and RCpc loads in Dynarmic's
+    interpreter fallback. It also treats XPACI/XPACD as no-ops, which
+    boxARM does not yet.
+- **App-specific fixes.** The README credits VLC, Sublime Text and iTerm2.
+  The code shows VLC's plugin-cache writes, an EGL per-thread context fix in
+  `src/frameworks/OpenGL/OpenGL.c`, and much of the Cocotron patch.
+
+## How the two compare
+
+| | firox-darling-clean | boxARM |
+|---|---|---|
+| What runs emulated | the app and the whole system userland | only the app's code |
+| System libraries | Darling's, built for arm64 | native thunks to glibc, plus native runtimes for blocks, GCD and Objective-C |
+| GUI and Foundation | yes: Foundation, Cocotron AppKit, X11 | none |
+| Memory access | callback per access | fastmem over an identity map |
+| Dependencies | all of Darling: darlingserver, prefix, 149 submodules | none: one binary |
+| Tests | no arm64 tests in the repo | 25 ctest cases, guest programs built on Linux |
+
+The fork gets breadth, because a real AppKit and Foundation exist. It pays
+in speed: memcpy, `objc_msgSend` and Cocotron's software rendering all run
+emulated, with a callback on every memory access. boxARM is fast where it
+applies, but has no AppKit or Foundation to call.
+
+## Plan
+
+### Phase 0: decisions before writing code
+
+- **License.** Darling is GPLv3. boxARM has no LICENSE file yet. Moving code
+  either way, or linking boxARM's core into mldr, makes the combined work
+  GPLv3. Choose boxARM's license first.
+- **Repository layout.** Make boxARM's CPU core a library that the fork
+  pulls in as a submodule, replacing `build-dynarmic.sh`.
+- **One Dynarmic.** The fork builds lioncash/dynarmic and installs it in
+  `/usr/local`; boxARM pins yuzu-mirror/dynarmic as a submodule. Use one
+  pinned version, with any patches carried in one place.
+
+### Phase 1: extract `libboxarm-cpu` from boxARM
+
+- **What moves into the library:**
+  - `Cpu`: fastmem, identity map, the shared exclusive monitor, per-thread
+    CPUs, deferred cross-thread code invalidation;
+  - the LSE/CASP/RCpc emulation;
+  - the interrupt hook used for signal delivery;
+  - nested `call_guest`.
+- **API:** a small C interface: create, run, register an SVC handler,
+  register an interrupt hook.
+- **Taken from the fork:** XPACI/XPACD as no-ops, and its counter settings
+  (`cntfrq`, wall-clock `cntpct`).
+- **Done when:** standalone boxARM uses the library unchanged and every
+  existing test passes.
+
+### Phase 2: port the fork's JIT onto `libboxarm-cpu`
+
+- **Memory:** replace `Arm64JitCallbacks`' memory callbacks and the mapping
+  table with identity mapping. Load segments at their real addresses (dyld
+  slides them when a range is taken) so fastmem applies. This is the main
+  expected speed gain.
+- **SVC handlers:** keep the syscall, Mach-trap and darlingserver RPC
+  handling and the `0x82`–`0x8a` host calls, registered as SVC handlers on
+  the new core.
+- **Restructuring:** split the 4,800-line file along the way: syscalls,
+  Mach traps, threads/fork, kqueue, X11/GL/fonts host calls.
+- **Measure:** time a few workloads before and after (VLC playback, Sublime
+  startup, a CPU-bound command-line tool). The phase is worth it only if
+  fastmem makes a clear difference, which it usually does for memory-heavy
+  code.
+- **Check first:** whether the fork's threads, signal delivery and
+  fork/exec rely on the non-identity mapping anywhere.
+
+### Phase 3: native leaf functions inside Darling
+
+The fork's libm, GL and X11 host calls are boxARM's thunk idea, written by
+hand. Generalize them:
+
+- **Stubs:** a function in one of Darling's arm64 libraries becomes a `svc`
+  stub; the host side uses boxARM's signature-driven marshaller.
+- **Generated tables:** the thunk generator (`tools/gen-thunks.py`)
+  produces both the arm64 stub file and the host table from a manifest,
+  instead of a hand-written `svc` per function.
+- **Candidates, hottest first:**
+  - string and memory functions (`memcpy`, `memmove`, `memset`, `strlen`
+    and friends);
+  - zlib, bzip2 and libcompression;
+  - libm, replacing the hand-made `0x84` path;
+  - image codecs in ImageIO;
+  - Cocotron/Onyx2D's rasterizer inner loops.
+- **The limit:** only C functions whose arguments are plain values and
+  pointers to plain memory can go native. Anything handing Objective-C or
+  CoreFoundation objects across stays emulated, because there is a single
+  objc4 in the process.
+
+### Phase 4: what standalone boxARM keeps
+
+- **Standalone boxARM stays the lightweight path** for command-line tools
+  that need only libSystem, libobjc, zlib and GCD (bash, pigz and similar),
+  with no Darling install.
+- **GUI and Foundation apps (VLC, Sublime) go through Darling with
+  `libboxarm-cpu`.** Porting Darling's Foundation or AppKit into standalone
+  boxARM is not recommended: they expect Mach IPC (cfprefsd, launchd,
+  notifyd) and objc4's internals, which boxARM's native runtime does not
+  provide.
+- **Optional later experiment:** load Darling's arm64 objc4 and Foundation
+  inside standalone boxARM, emulated, with libSystem still native. That
+  needs `_dyld_objc_notify_register` in boxARM's loader and enough Mach
+  messaging to satisfy CoreFoundation, and could give command-line tools
+  that use Foundation without a full Darling.
+
+### Phase 5: shared tests
+
+- **Regression suite:** boxARM's guest test programs (libc, POSIX, signals,
+  threads, dispatch, Objective-C) run under Darling + `libboxarm-cpu` as an
+  arm64 conformance suite. The fork has no arm64 tests today.
+- **App smoke tests:** a few app-level checks in the fork, such as VLC
+  transcoding with `--sout` and a scripted Sublime start.
+
+## Unknowns to settle early
+
+- **Building the fork at all:** it needs the 149 submodules (several GB),
+  `tools/firox-patches apply`, Fedora build dependencies and darlingserver.
+- **The fork's real speed today,** and how much of it is memory-callback
+  overhead (Phase 2's payoff) versus emulated system code (Phase 3's
+  payoff).
+- **Address-space layout:** whether everything the fork maps (commpage,
+  shared region, mldr itself) fits an identity map without collisions.
+
+## First steps
+
+1. Decide boxARM's license (Phase 0).
+2. Build the fork and get a baseline on a simple arm64 command-line program
+   and on one GUI app.
+3. Prototype Phase 2's identity mapping on that program to confirm the
+   fastmem gain before committing to the full port.
