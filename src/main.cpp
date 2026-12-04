@@ -69,6 +69,7 @@ void print_tbd(bool objc) {
     std::fputs("    symbols:     [ ", stdout);
     bool first = true;
     for (const auto& n : m.exported_names()) {
+        if (objc && n == "___CFConstantStringClassReference") continue;
         std::printf("%s'%s'", first ? "" : ",\n                   ", n.c_str());
         first = false;
     }

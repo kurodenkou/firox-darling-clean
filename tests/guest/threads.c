@@ -292,7 +292,7 @@ static void test_exit_detach(void) {
 
 // --- attributes, identity ------------------------------------------------------------------
 
-static char own_stack[256 * 1024] __attribute__((aligned(16)));
+static char own_stack[256 * 1024] __attribute__((aligned(16384)));
 
 static void *ident_thread(void *arg) {
     pthread_setname_np("worker");

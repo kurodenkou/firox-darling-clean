@@ -60,6 +60,7 @@ add_custom_command(
     VERBATIM)
 add_custom_target(libsystem_tbd ALL DEPENDS ${LIBSYSTEM_TBD})
 set(LIBOBJC_TBD ${GUEST_DIR}/libobjc.tbd)
+set(COREFOUNDATION_TBD ${CMAKE_CURRENT_SOURCE_DIR}/sdk/CoreFoundation.tbd)
 add_custom_command(
     OUTPUT ${LIBOBJC_TBD}
     COMMAND $<TARGET_FILE:boxarm> --print-libobjc-tbd > ${LIBOBJC_TBD}
@@ -81,7 +82,7 @@ function(add_sdk_guest name src)
                -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wall ${ARG_CFLAGS})
     set(libs ${LIBSYSTEM_TBD})
     if(ARG_OBJC)
-        list(APPEND libs ${LIBOBJC_TBD})
+        list(APPEND libs ${LIBOBJC_TBD} ${COREFOUNDATION_TBD})
     endif()
     add_custom_command(
         OUTPUT ${exe}
@@ -144,10 +145,10 @@ add_custom_command(
     COMMAND ${GUEST_CLANG} ${_ocflags} -c ${_os}/shapes.m -o ${_od}/shapes.o
     COMMAND ${GUEST_CLANG} ${_ocflags} -c ${_os}/main.m -o ${_od}/main.o
     COMMAND ${_olink} -fixup_chains -dylib -install_name @rpath/libshapes.dylib ${_od}/shapes.o ${LIBSYSTEM_TBD}
-            ${LIBOBJC_TBD} -o ${_od}/libshapes.dylib
-    COMMAND ${_olink} ${_od}/main.o ${_od}/libshapes.dylib ${LIBSYSTEM_TBD} ${LIBOBJC_TBD} -rpath @executable_path
+            ${LIBOBJC_TBD} ${COREFOUNDATION_TBD} -o ${_od}/libshapes.dylib
+    COMMAND ${_olink} ${_od}/main.o ${_od}/libshapes.dylib ${LIBSYSTEM_TBD} ${LIBOBJC_TBD} ${COREFOUNDATION_TBD} -rpath @executable_path
             -o ${_od}/main
-    DEPENDS ${_os}/shapes.m ${_os}/shapes.h ${_os}/main.m ${SDK_HEADERS} ${LIBSYSTEM_TBD} ${LIBOBJC_TBD}
+    DEPENDS ${_os}/shapes.m ${_os}/shapes.h ${_os}/main.m ${SDK_HEADERS} ${LIBSYSTEM_TBD} ${LIBOBJC_TBD} ${COREFOUNDATION_TBD}
     COMMENT "Building arm64 Objective-C dylib test"
     VERBATIM)
 add_custom_target(guest_objc_dylib ALL DEPENDS ${_od}/main)
