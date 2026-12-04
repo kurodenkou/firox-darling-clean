@@ -312,6 +312,7 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
             BOXARM_ERROR("no interpreter fallback at %#" PRIx64 " (opcode %08x)",
                          pc, instruction.value_or(0));
             cpu->dump_state();
+            if (cpu->fault_hook_) cpu->fault_hook_();
             fatal("unsupported guest instruction");
         }
         cpu->set_pc(pc);
@@ -333,6 +334,7 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
         BOXARM_ERROR("guest exception: %s at %#" PRIx64 " (opcode %08x)", exception_name(e), pc,
                      MemoryReadCode(pc).value_or(0));
         cpu->dump_state();
+        if (cpu->fault_hook_) cpu->fault_hook_();
         fatal("guest crashed");
     }
 

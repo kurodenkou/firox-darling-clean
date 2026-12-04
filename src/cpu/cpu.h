@@ -47,6 +47,8 @@ public:
     void set_interrupt_hook(InterruptHook h) { interrupt_hook_ = std::move(h); }
     // The Cpu running guest code on this host thread (innermost), or nullptr.
     static Cpu* running();
+    using FaultHook = std::function<void()>;
+    void set_fault_hook(FaultHook hook) { fault_hook_ = std::move(hook); }
     using CodeReader = std::function<std::optional<uint32_t>(uint64_t)>;
     void set_code_reader(CodeReader reader) { code_reader_ = std::move(reader); }
     bool halted() const { return halted_; }
@@ -84,6 +86,7 @@ private:
     std::unique_ptr<Dynarmic::A64::Jit> jit_;
     SvcHandler svc_;
     CodeReader code_reader_;
+    FaultHook fault_hook_;
     uint64_t tpidr_el0_ = 0;
     uint64_t tpidrro_el0_ = 0;
     bool halted_ = false;
