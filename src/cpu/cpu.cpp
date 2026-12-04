@@ -102,7 +102,7 @@ std::unordered_set<Cpu*> g_cpus;
 //
 // Apple's arm64 baseline (apple-m1) has LSE atomics and RCpc loads, and
 // compilers emit them inline. Dynarmic hands undecodable instructions to
-// InterpreterFallback one at a time with the guest state synced, so they are
+// InterpreterFallback with the guest state synced, so they are
 // emulated here with host atomics (all sequentially consistent, which is at
 // least as strong as any acquire/release variant).
 
@@ -268,6 +268,7 @@ namespace {
 
 struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
     Cpu* cpu = nullptr;
+    uint32_t counter_frequency = kCntfrq;
 
     std::optional<std::uint32_t> MemoryReadCode(VAddr a) override { return load<uint32_t>(a); }
 
@@ -297,14 +298,18 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
     }
 
     void InterpreterFallback(VAddr pc, size_t num_instructions) override {
-        if (num_instructions == 1 && emulate_extension(*cpu, load<uint32_t>(pc))) {
-            cpu->set_pc(pc + 4);
-            return;
+        // Dynarmic can merge adjacent instructions into one fallback call.
+        for (size_t i = 0; i < num_instructions; ++i, pc += sizeof(uint32_t)) {
+            const uint32_t instruction = load<uint32_t>(pc);
+            // Guest pointers are unsigned, so XPACI and XPACD leave them unchanged.
+            if ((instruction & 0xffffffc0U) == 0xdac143c0U || emulate_extension(*cpu, instruction))
+                continue;
+            cpu->set_pc(pc);
+            BOXARM_ERROR("no interpreter fallback at %#" PRIx64 " (opcode %08x)", pc, instruction);
+            cpu->dump_state();
+            fatal("unsupported guest instruction");
         }
-        BOXARM_ERROR("no interpreter fallback for %zu instruction(s) at %#" PRIx64 " (opcode %08x)",
-                     num_instructions, pc, load<uint32_t>(pc));
-        cpu->dump_state();
-        fatal("unsupported guest instruction");
+        cpu->set_pc(pc);
     }
 
     void CallSVC(std::uint32_t imm) override { cpu->svc_(*cpu, imm); }
@@ -332,19 +337,22 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
     std::uint64_t GetCNTPCT() override {
         timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
-        return uint64_t(ts.tv_sec) * kCntfrq + uint64_t(ts.tv_nsec) * (kCntfrq / 1'000'000) / 1000;
+        return uint64_t(ts.tv_sec) * counter_frequency +
+               uint64_t(ts.tv_nsec) * counter_frequency / 1'000'000'000;
     }
 };
 
-Cpu::Cpu(SvcHandler svc, size_t code_cache_size)
+Cpu::Cpu(SvcHandler svc, size_t code_cache_size, uint32_t counter_frequency)
     : callbacks_(std::make_unique<Callbacks>()), svc_(std::move(svc)), processor_id_(alloc_processor_id()) {
     callbacks_->cpu = this;
+    if (counter_frequency) callbacks_->counter_frequency = counter_frequency;
 
     Dynarmic::A64::UserConfig cfg;
     cfg.callbacks = callbacks_.get();
     cfg.tpidr_el0 = &tpidr_el0_;
     cfg.tpidrro_el0 = &tpidrro_el0_;
-    cfg.cntfrq_el0 = kCntfrq;
+    cfg.cntfrq_el0 = callbacks_->counter_frequency;
+    cfg.wall_clock_cntpct = true;
     cfg.dczid_el0 = 4;  // DC ZVA block = 64 bytes, as on Apple cores
     cfg.enable_cycle_counting = false;
     cfg.define_unpredictable_behaviour = true;
@@ -395,6 +403,18 @@ void Cpu::run() {
     t_running = outer;
 }
 
+void Cpu::prepare_guest_call(const Cpu& outer, uint64_t entry, uint64_t return_address,
+                             std::span<const uint64_t> args) {
+    if (args.size() > 8) fatal("guest callback has more than 8 register arguments");
+    tpidrro_el0_ = outer.tpidrro_el0_;
+    tpidr_el0_ = outer.tpidr_el0_;
+    // Leave space below the outer frame and Darwin's 128-byte red zone.
+    set_sp((outer.sp() - 1024) & ~uint64_t(15));
+    for (size_t i = 0; i < args.size(); ++i) set_reg(static_cast<int>(i), args[i]);
+    set_reg(30, return_address);
+    set_pc(entry);
+}
+
 void Cpu::interrupt() { jit_->HaltExecution(); }
 
 void Cpu::halt() {
@@ -410,6 +430,9 @@ uint64_t Cpu::pc() const { return jit_->GetPC(); }
 void Cpu::set_pc(uint64_t v) { jit_->SetPC(v); }
 std::array<uint64_t, 2> Cpu::vec(int i) const { return jit_->GetVector(i); }
 void Cpu::set_vec(int i, std::array<uint64_t, 2> v) { jit_->SetVector(i, v); }
+uint32_t Cpu::fpcr() const { return jit_->GetFpcr(); }
+uint32_t Cpu::fpsr() const { return jit_->GetFpsr(); }
+void Cpu::set_fpsr(uint32_t value) { jit_->SetFpsr(value); }
 uint32_t Cpu::nzcv() const { return jit_->GetPstate() & 0xf0000000; }
 void Cpu::set_nzcv(uint32_t v) { jit_->SetPstate((jit_->GetPstate() & 0x0fffffff) | (v & 0xf0000000)); }
 

@@ -256,3 +256,8 @@ send leaves the JIT for a host hash lookup. Test programs link against
 - A guest unwinder (compact unwind / DWARF), for C++ and Objective-C
   exceptions.
 - Foundation: Darling's, or enough native classes for command-line tools.
+
+## License
+
+BoxArm is licensed under GNU GPL version 3. Its dependencies retain their
+respective licenses. [GPLv3 text](LICENSE)

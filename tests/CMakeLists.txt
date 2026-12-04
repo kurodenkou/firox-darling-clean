@@ -169,6 +169,35 @@ endif()
 
 set(RUN ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh $<TARGET_FILE:boxarm>)
 
+set(BOXARM_DARLING_EXECUTABLE "" CACHE FILEPATH "Run ARM64 conformance tests under this Darling executable")
+
+if(BOXARM_DARLING_EXECUTABLE)
+    add_sdk_guest(arm64_memory_bench guest/arm64_memory_bench.c
+        CFLAGS -ffreestanding -fno-stack-protector)
+    add_sdk_guest(arm64_libm_leaf guest/arm64_libm_leaf.c
+        CFLAGS -fno-builtin -fno-stack-protector)
+    configure_file(run_test.sh run_test.sh COPYONLY)
+    configure_file(run_darling_guest.sh run_darling_guest.sh COPYONLY)
+endif()
+
+function(add_conformance_test name)
+    add_test(NAME ${name} COMMAND ${RUN} ${ARGN})
+    if(BOXARM_DARLING_EXECUTABLE)
+        add_test(NAME darling_${name}
+            COMMAND ${CMAKE_CURRENT_BINARY_DIR}/run_test.sh
+                ${CMAKE_CURRENT_BINARY_DIR}/run_darling_guest.sh ${ARGN})
+        set_tests_properties(darling_${name} PROPERTIES
+            ENVIRONMENT "BOXARM_DARLING_EXECUTABLE=${BOXARM_DARLING_EXECUTABLE};BOXARM_TEST=yes"
+            LABELS darling
+            RUN_SERIAL TRUE
+            TIMEOUT 60)
+    endif()
+endfunction()
+
+if(BOXARM_DARLING_EXECUTABLE)
+    add_conformance_test(arm64_libm_leaf 0 "libm leaf: 0.50 4 1.00\n" ${GUEST_arm64_libm_leaf})
+endif()
+
 add_test(NAME hello COMMAND ${RUN} 0 "Hello, boxARM!\n" ${GUEST_hello})
 add_test(NAME cmain_args COMMAND ${RUN} 42
     "argc=3\nargv[0]=${GUEST_cmain}\nargv[1]=foo\nargv[2]=bar baz\nfib(20)=6765\nsorted: 1 2 3 5 8 13 21\nenv BOXARM_TEST=yes\n"
@@ -182,11 +211,11 @@ add_test(NAME flat_lookup COMMAND ${RUN} 0 "flat lookup ok\n" ${GUEST_imports})
 add_test(NAME flat_lookup_chained COMMAND ${RUN} 0 "flat lookup ok\n" ${GUEST_imports_chained})
 
 # Milestone 2
-add_test(NAME hello_libc COMMAND ${RUN} 2
+add_conformance_test(hello_libc 2
     "Hello from arm64! 2 + 3 = 5, pi ~ 3.14159, e ~ 2.71828\nputs works too\n" ${GUEST_hello_libc} a b)
 set(SUITE_OUT "strings ok\nprintf ok\nconversions ok\nmemory ok\ncallbacks ok\nctype ok\nerrno ok\nfiles ok\ntime ok\nmath ok\nsetjmp ok\npthread ok\ngetopt ok\nsystem ok\natexit handler ran (121 checks, 0 failed)\n")
-add_test(NAME libc_suite COMMAND ${RUN} 0 "${SUITE_OUT}" ${GUEST_libc_suite})
-add_test(NAME libc_suite_opcodes COMMAND ${RUN} 0 "${SUITE_OUT}" ${GUEST_libc_suite_opcodes})
+add_conformance_test(libc_suite 0 "${SUITE_OUT}" ${GUEST_libc_suite})
+add_conformance_test(libc_suite_opcodes 0 "${SUITE_OUT}" ${GUEST_libc_suite_opcodes})
 set_tests_properties(libc_suite libc_suite_opcodes PROPERTIES ENVIRONMENT "BOXARM_TEST=yes")
 set(DATA ${CMAKE_CURRENT_SOURCE_DIR}/data)
 add_test(NAME wc COMMAND ${RUN} 0
@@ -196,22 +225,22 @@ add_test(NAME wc_lines COMMAND ${RUN} 0 "       4 ${DATA}/sample.txt\n" ${GUEST_
 add_test(NAME missing_symbol COMMAND ${RUN} 127 "before the missing call\n" ${GUEST_missing})
 add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
     ${GUEST_syscalls})
-add_test(NAME posix_suite COMMAND ${RUN} 0
+add_conformance_test(posix_suite 0
     "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwctype ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n84 checks, 0 failed\n"
     ${GUEST_posix_suite} ${GUEST_DIR}/posix_suite.tmp)
-add_test(NAME signals COMMAND ${RUN} 0
+add_conformance_test(signals 0
     "delivery ok\nmasks ok\nasync ok\nsigchld ok\nresethand ok\nsiglongjmp ok\n21 checks, 0 failed\n"
     ${GUEST_signals})
-add_test(NAME threads COMMAND ${RUN} 0
+add_conformance_test(threads 0
     "create/join/atomics ok\ncond ok\nonce/mutex types ok\ntls/keys ok\nexit/detach ok\nattr/identity ok\nos_unfair_lock ok\n80 checks, 0 failed\n"
     ${GUEST_threads})
-add_test(NAME dispatch COMMAND ${RUN} 0
+add_conformance_test(dispatch 0
     "queues ok\napply/once/_f ok\nsemaphore/after/group ok\ntargets/specific/suspend ok\nblocks ok\nsources ok\nmain queue ok\n47 checks, 0 failed\n"
     ${GUEST_dispatch})
-add_test(NAME objc_runtime COMMAND ${RUN} 0
+add_conformance_test(objc_runtime 0
     "classes ok\nsignatures ok\nprotocols ok\nrefcount ok\nforwarding ok\nruntime classes ok\nobjects ok\nsynchronized ok\n86 checks, 0 failed\n"
     ${GUEST_objc_runtime})
-add_test(NAME objc_arc COMMAND ${RUN} 0
+add_conformance_test(objc_arc 0
     "strong/weak ok\nautorelease ok\nproperties ok\ndealloc order ok\nblocks ok\nthreads ok\n74 checks, 0 failed\n"
     ${GUEST_objc_arc})
 add_test(NAME objc_dylib COMMAND ${RUN} 0

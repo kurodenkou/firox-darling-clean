@@ -1,9 +1,41 @@
 # Plan: incorporating firox-darling-clean into boxARM
 
-Status: proposal. Written from reading
+The original proposal was based on reading Darling commit `767cf1fe`.
+The verification section records subsequent builds and measurements.
 [kurodenkou/firox-darling-clean](https://github.com/kurodenkou/firox-darling-clean)
-at commit `767cf1fe`; the fork has not been built or run for this, so
-nothing below about its speed is measured.
+
+## Verification so far
+
+The standalone BoxArm build links against `boxarm-cpu` and passes its 23
+tests on Fedora 45 x86-64. The Darling fork builds with both ARM64 options.
+Darling's ARM64 loader uses `boxarm-cpu` with identity-mapped fastmem.
+Use `BOXARM_NO_FASTMEM=1` to measure the shared core's callback mode.
+
+Configure the BoxArm build with the path to an installed Darling launcher
+to build the guest benchmark and register both runtime test suites.
+
+```sh
+cmake -S . -B build -DBOXARM_DARLING_EXECUTABLE=/usr/local/bin/darling
+cmake --build build
+ctest --test-dir build -LE darling --output-on-failure
+ctest --test-dir build -L darling --output-on-failure
+BOXARM_DARLING_EXECUTABLE=/usr/local/bin/darling python3 tests/benchmark_darling.py build
+```
+
+The ARM64 memory benchmark produced the same checksum with callbacks and
+fastmem. Five timed runs in each mode had medians of 0.431 s with callbacks
+and 0.280 s with fastmem. The benchmark uses the Darwin exit syscall
+directly because the baseline fails during normal libc exit. The shared
+conformance tests exercise the installed Darling runtime. The callback baseline failed
+eight checks and timed out in the dispatch test. VLC emitted matching PCM
+in both modes, then hung before finalizing the WAV headers. Sublime did
+not open a window in the baseline smoke test.
+
+BoxArm uses GPLv3. Darling normally builds the pinned BoxArm submodule and
+accepts `BOXARM_SOURCE_DIR` for development against another checkout.
+The numbers above were measured with the original Darling JIT. The shared
+core produced medians of 0.340 s with callbacks and 0.339 s with fastmem
+on the same workload. The two modes produced the same checksum.
 
 ## Summary
 

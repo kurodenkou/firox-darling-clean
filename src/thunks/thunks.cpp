@@ -38,6 +38,7 @@ void generic_handler(CallCtx& c) {
     const std::string& sig = c.def.sig;
     const size_t colon = sig.find(':');
     if (colon != 1) fatal("thunk %s: malformed signature '%s'", c.def.name.c_str(), sig.c_str());
+    if (call_native_leaf(c.cpu, c.def.native, sig.c_str())) return;
     const char ret = sig[0];
 
     GuestArgReader r(c.cpu);
@@ -197,53 +198,6 @@ const char* apply_drops(const char* fmt, const std::vector<size_t>& drop, std::s
 
 }  // namespace
 
-// --- NativeArgs / native calls ---------------------------------------------------
-
-void NativeArgs::add_int(uint64_t v) {
-    if (nint == kMaxInt) fatal("native call needs more than %d integer arguments", kMaxInt);
-    ints[nint++] = v;
-}
-
-void NativeArgs::add_fp(uint64_t bits) {
-    if (nfp == kMaxFp) fatal("native call needs more than %d floating-point arguments", kMaxFp);
-    fps[nfp++] = bits;
-}
-
-namespace {
-double as_double(uint64_t bits) {
-    double d;
-    std::memcpy(&d, &bits, 8);
-    return d;
-}
-}  // namespace
-
-// The callee is called through a variadic prototype: SysV places integer and
-// SSE arguments the same way for variadic and fixed calls, and the variadic
-// form makes the compiler set %al, which variadic natives such as printf need
-// to find their SSE arguments. Integer arguments past the sixth go to the
-// stack in order, after the eight SSE registers are filled.
-using VarFnI = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, ...);
-using VarFnD = double (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, ...);
-
-#define BOXARM_NATIVE_ARGS                                                                                   \
-    a.ints[0], a.ints[1], a.ints[2], a.ints[3], a.ints[4], a.ints[5], as_double(a.fps[0]), as_double(a.fps[1]), \
-        as_double(a.fps[2]), as_double(a.fps[3]), as_double(a.fps[4]), as_double(a.fps[5]),                   \
-        as_double(a.fps[6]), as_double(a.fps[7]), a.ints[6], a.ints[7], a.ints[8], a.ints[9], a.ints[10],     \
-        a.ints[11], a.ints[12], a.ints[13], a.ints[14], a.ints[15]
-
-uint64_t call_native_int(void* fn, const NativeArgs& a) {
-    return reinterpret_cast<VarFnI>(fn)(BOXARM_NATIVE_ARGS);
-}
-
-uint64_t call_native_fp(void* fn, const NativeArgs& a) {
-    const double d = reinterpret_cast<VarFnD>(fn)(BOXARM_NATIVE_ARGS);
-    uint64_t bits;
-    std::memcpy(&bits, &d, 8);
-    return bits;
-}
-
-#undef BOXARM_NATIVE_ARGS
-
 // --- guest argument reading --------------------------------------------------------
 
 GuestArgReader::GuestArgReader(Cpu& cpu) : cpu_(cpu) {}
@@ -351,14 +305,8 @@ uint64_t call_guest(uint64_t fn, std::initializer_list<uint64_t> args) {
     if (t.exiting) return 0;  // the thread is leaving: run nothing more
     Cpu& outer = *t.cpu;
     Cpu& inner = t.proc->nested_cpu(t.depth + 1);
-    inner.tpidrro_el0() = outer.tpidrro_el0();
-    inner.tpidr_el0() = outer.tpidr_el0();
-    // Below the caller's frame and Darwin's 128-byte red zone.
-    inner.set_sp((outer.sp() - 1024) & ~uint64_t(15));
-    int i = 0;
-    for (uint64_t a : args) inner.set_reg(i++, a);
-    inner.set_reg(30, t.proc->thunks().callback_return_stub());
-    inner.set_pc(fn);
+    inner.prepare_guest_call(outer, fn, t.proc->thunks().callback_return_stub(),
+                             {args.begin(), args.size()});
 
     const GuestThread saved = t;
     t.cpu = &inner;

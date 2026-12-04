@@ -14,6 +14,8 @@
 
 #include "macho/loader.h"
 
+#include "cpu/native-call.h"
+
 namespace boxarm {
 
 class Cpu;
@@ -64,20 +66,6 @@ struct DataDef {
     // Objective-C runtime's class objects); size and init are ignored.
     void* (*address)() = nullptr;
 };
-
-// Native argument lists for x86_64 SysV: integer class and SSE class.
-struct NativeArgs {
-    static constexpr int kMaxInt = 16, kMaxFp = 8;
-    uint64_t ints[kMaxInt] = {};
-    uint64_t fps[kMaxFp] = {};  // raw bits; floats in the low 32
-    int nint = 0, nfp = 0;
-
-    void add_int(uint64_t v);
-    void add_fp(uint64_t bits);
-};
-
-uint64_t call_native_int(void* fn, const NativeArgs& a);
-uint64_t call_native_fp(void* fn, const NativeArgs& a);  // returns xmm0 bits
 
 // Reads guest arguments in order following AAPCS64 as modified by Apple:
 // x0-x7 / v0-v7, then the stack, where named arguments are packed at their

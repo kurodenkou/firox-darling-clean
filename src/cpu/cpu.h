@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -23,7 +24,8 @@ public:
     // Called for `svc #imm`. PC already points past the svc.
     using SvcHandler = std::function<void(Cpu&, uint32_t imm)>;
 
-    explicit Cpu(SvcHandler svc, size_t code_cache_size = 128u << 20);
+    explicit Cpu(SvcHandler svc, size_t code_cache_size = 128u << 20,
+                 uint32_t counter_frequency = 0);
     ~Cpu();
     Cpu(const Cpu&) = delete;
     Cpu& operator=(const Cpu&) = delete;
@@ -31,6 +33,11 @@ public:
     // Runs until halt() is called or a fatal guest fault happens.
     void run();
     void halt();
+
+    // Prepare this separate CPU for a nested AAPCS64 call with integer
+    // register arguments. The owner installs its thread context before run().
+    void prepare_guest_call(const Cpu& outer, uint64_t entry, uint64_t return_address,
+                            std::span<const uint64_t> args);
 
     // Async-signal-safe: stop at the next block boundary and call the
     // interrupt hook (then keep running unless it halted us).
@@ -49,6 +56,9 @@ public:
     void set_pc(uint64_t v);
     std::array<uint64_t, 2> vec(int i) const;  // v0..v31 as {low, high}
     void set_vec(int i, std::array<uint64_t, 2> v);
+    uint32_t fpcr() const;
+    uint32_t fpsr() const;
+    void set_fpsr(uint32_t value);
     uint32_t nzcv() const;
     void set_nzcv(uint32_t v);
     void set_carry(bool c);
