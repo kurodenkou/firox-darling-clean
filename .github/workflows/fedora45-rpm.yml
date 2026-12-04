@@ -26,7 +26,22 @@ jobs:
       - name: Build RPMs
         run: |
           mkdir -p rpm/RPMS
-          docker run --rm -v "$PWD:/src:ro" -v "$PWD/rpm/RPMS:/root/rpmbuild/RPMS" firox-rpm:45
+          status=0
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/rpm/RPMS:/root/rpmbuild/RPMS" firox-rpm:45 > "$RUNNER_TEMP/rpm-build.log" 2>&1 || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "Build failed (exit $status); matching diagnostics:"
+            grep -iE "error:|fatal:|CMake Error|no space left|bad exit status|does not verify|not found|killed" "$RUNNER_TEMP/rpm-build.log" | tail -n 100 | cut -c1-2000 || true
+          fi
+          echo "Final build output:"
+          tail -n 150 "$RUNNER_TEMP/rpm-build.log" | cut -c1-2000
+          exit "$status"
+      - name: Upload complete build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fedora45-rpm-build-log
+          path: ${{ runner.temp }}/rpm-build.log
+          if-no-files-found: ignore
       - name: Inspect RPMs
         run: |
           docker run --rm -v "$PWD/rpm/RPMS:/rpms:ro" firox-rpm:45 bash -ec 'find /rpms -name "*.rpm" -print -exec rpm -qp {} \;'
