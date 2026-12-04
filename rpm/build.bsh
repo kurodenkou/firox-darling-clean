@@ -5,6 +5,9 @@ set -euo pipefail
 # The build checkout can be bind-mounted from a different UID.
 git config --global --add safe.directory /src
 
+printf '\n==> Check the 64-bit GLU runtime for wrapgen\n'
+python3 -c 'import ctypes; ctypes.CDLL("libGLU.so.1")'
+
 mkdir -p "$HOME/rpmbuild/SOURCES"
 printf '\n==> Prepare RPM source archives\n'
 

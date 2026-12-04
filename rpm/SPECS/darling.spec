@@ -37,7 +37,7 @@ BuildRequires:  libglvnd-devel mesa-libGL-devel mesa-libEGL-devel
 BuildRequires:  libxml2-devel elfutils-libelf-devel
 BuildRequires:  libbsd-devel
 BuildRequires:  libavcodec-free-devel libavformat-free-devel pulseaudio-libs-devel openssl-devel giflib-devel
-BuildRequires:  libXrandr-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel
+BuildRequires:  libXrandr-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel(x86-64) mesa-libGLU(x86-64)
 BuildRequires:  vulkan-headers llvm-devel libcap-devel bash vulkan-loader-devel
 
 BuildRequires: lld libX11-devel gcc gcc-c++ boost-devel fmt-devel libXi-devel gawk xz
