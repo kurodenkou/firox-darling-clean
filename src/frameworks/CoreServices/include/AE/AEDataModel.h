@@ -10,6 +10,8 @@
 typedef SInt32 AESendMode;
 
 typedef ResType DescType;
+
+enum { typeNull = 'null' };
 typedef FourCharCode                    AEKeyword;
 
 #if OPAQUE_TOOLBOX_STRUCTS
@@ -53,5 +55,18 @@ typedef OSErr (*AEEventHandlerProcPtr)(
 	SRefCon handlerRefcon
 );
 typedef AEEventHandlerProcPtr           AEEventHandlerUPP;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+OSErr AECreateDesc(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc *result);
+OSErr AEDisposeDesc(AEDesc *theAEDesc);
+Size AEGetDescDataSize(const AEDesc *theAEDesc);
+OSErr AEGetDescData(const AEDesc *theAEDesc, void *dataPtr, Size maximumSize);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
