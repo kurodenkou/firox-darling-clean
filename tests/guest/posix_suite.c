@@ -131,7 +131,8 @@ static void test_wctype(void) {
     printf("wctype ok\n");
 }
 
-static void test_wait(void) {
+static void test_wait(char *binary) {
+    extern char **environ;
     pid_t p = fork();
     if (p == 0) _exit(3);
     int st = 0;
@@ -145,6 +146,14 @@ static void test_wait(void) {
     CHECK(waitpid(p, &st, 0) == p);
     CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGUSR1);
     CHECK(waitpid(-1, &st, WNOHANG) == -1 && errno == ECHILD);
+    p = fork();
+    if (p == 0) {
+        char *args[] = {binary, "--exec-child", NULL};
+        execve(binary, args, environ);
+        _exit(127);
+    }
+    CHECK(p > 0 && waitpid(p, &st, 0) == p);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 42);
     printf("wait ok\n");
 }
 
@@ -220,12 +229,13 @@ static void test_stdio_macros(const char *tmp) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--exec-child") == 0) return 42;
     test_regex();
     test_fnmatch();
     test_tsearch();
     test_locale_and_ids();
     test_wctype();
-    test_wait();
+    test_wait(argv[0]);
     test_select_and_net();
     test_stdio_macros(argc > 1 ? argv[1] : "/tmp/boxarm_posix_suite.tmp");
     printf("%d checks, %d failed\n", checks, failures);

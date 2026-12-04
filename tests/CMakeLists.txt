@@ -61,6 +61,7 @@ add_custom_command(
 add_custom_target(libsystem_tbd ALL DEPENDS ${LIBSYSTEM_TBD})
 set(LIBOBJC_TBD ${GUEST_DIR}/libobjc.tbd)
 set(COREFOUNDATION_TBD ${CMAKE_CURRENT_SOURCE_DIR}/sdk/CoreFoundation.tbd)
+set(FOUNDATION_TBD ${CMAKE_CURRENT_SOURCE_DIR}/sdk/Foundation.tbd)
 add_custom_command(
     OUTPUT ${LIBOBJC_TBD}
     COMMAND $<TARGET_FILE:boxarm> --print-libobjc-tbd > ${LIBOBJC_TBD}
@@ -83,13 +84,16 @@ function(add_sdk_guest name src)
     set(libs ${LIBSYSTEM_TBD})
     if(ARG_OBJC)
         list(APPEND libs ${LIBOBJC_TBD} ${COREFOUNDATION_TBD})
+        # Foundation installs NSString's Objective-C bridges during initialization.
+        list(APPEND ARG_LDFLAGS -needed_library ${FOUNDATION_TBD})
+        set(foundation_dependency ${FOUNDATION_TBD})
     endif()
     add_custom_command(
         OUTPUT ${exe}
         COMMAND ${GUEST_CLANG} ${cflags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${src} -o ${obj}
         COMMAND ${GUEST_LINK} -arch arm64 -platform_version macos 11.0 11.0 ${ARG_LDFLAGS} ${obj}
                 ${libs} -o ${exe}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${SDK_HEADERS} ${libs}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${SDK_HEADERS} ${libs} ${foundation_dependency}
         COMMENT "Building arm64 Mach-O ${name} (mini SDK)"
         VERBATIM)
     add_custom_target(guest_${name} ALL DEPENDS ${exe})
@@ -227,7 +231,7 @@ add_test(NAME missing_symbol COMMAND ${RUN} 127 "before the missing call\n" ${GU
 add_test(NAME syscalls COMMAND ${RUN} 0 "getpid ok\nmmap ok\nfile ok\nENOENT ok\nlseek ok\ntimebase 125/3\nall ok\n"
     ${GUEST_syscalls})
 add_conformance_test(posix_suite 0
-    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwctype ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n84 checks, 0 failed\n"
+    "regex ok\nfnmatch ok\ntsearch ok\nlocale/ids ok\nwctype ok\nwait ok\nselect/net ok\nputchar_unlocked ok\nstdio macros ok\n86 checks, 0 failed\n"
     ${GUEST_posix_suite} ${GUEST_DIR}/posix_suite.tmp)
 add_conformance_test(signals 0
     "delivery ok\nmasks ok\nasync ok\nsigchld ok\nresethand ok\nsiglongjmp ok\n21 checks, 0 failed\n"
