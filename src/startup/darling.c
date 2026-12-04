@@ -165,9 +165,11 @@ int main(int argc, char ** argv)
 		}
 	}
 
-	/* Preserve argv[0] and make existing command dispatch option-aware. */
+	/* Shift arguments while preserving the original program name. */
+	char *program = argv[0];
 	argc -= optind - 1;
 	argv += optind - 1;
+	argv[0] = program;
 	if (argc < 2) { fprintf(stderr, "Missing command\n"); return 2; }
 	if (debug_log && !debug_mask) parseDebug(NULL);
 
@@ -180,10 +182,19 @@ int main(int argc, char ** argv)
 	pidInit = doctor ? 0 : getInitProcess();
 	if (debug_mask & DBG_STARTUP) fprintf(stderr, "[darling startup] prefix=%s init=%ld uid=%ld gid=%ld\n", prefix, (long)pidInit, (long)g_originalUid, (long)g_originalGid);
 	if (!strcmp(argv[1], "doctor")) {
-		if (argc != 2) { fprintf(stderr, "doctor is read-only and accepts no arguments\n"); return 2; }
+		bool repair = argc == 3 && !strcmp(argv[2], "--repair");
+		if (argc != 2 && !repair) { fprintf(stderr, "Usage: darling doctor [--repair]\n"); return 2; }
 		if (setgid(g_originalGid) || setuid(g_originalUid)) { perror("drop credentials"); return 1; }
 		const char *paths[] = {"/", "/private/var/db", "/var/run", SHELLSPAWN_SOCKPATH};
 		int bad = 0;
+		/* Only create missing directories as the invoking user; never chmod or chown existing data. */
+		if (repair) {
+			const char *dirs[] = {"/private", "/private/var", "/private/var/db", "/var", "/var/run"};
+			for (size_t i=0; i<sizeof(dirs)/sizeof(dirs[0]); ++i) {
+				char path[4096]; snprintf(path,sizeof(path),"%s%s",prefix,dirs[i]);
+				if (mkdir(path,0755) && errno != EEXIST) { perror(path); bad=1; }
+			}
+		}
 		for (size_t i=0; i<sizeof(paths)/sizeof(paths[0]); ++i) {
 			char path[4096]; struct stat st;
 			snprintf(path,sizeof(path),"%s%s",prefix,paths[i]);
@@ -860,7 +871,7 @@ void showHelp(const char* argv0)
 	fprintf(stderr, "\t%s shell [arguments...]\n", argv0);
 	fprintf(stderr, "\t%s exec <program-path> [arguments...]\n", argv0);
 	fprintf(stderr, "\t%s shutdown\n", argv0);
-	fprintf(stderr, "\t%s doctor (prefix diagnostics)\n", argv0);
+	fprintf(stderr, "\t%s doctor [--repair] (prefix diagnostics)\n", argv0);
 	fprintf(stderr, "\t%s --debug[=loader,dyld,objc,stubs,graphics,crash,startup,all] [--debug-log=FILE] shell ...\n", argv0);
 	fprintf(stderr, "\n");
 	fprintf(stderr, "Environment variables:\n"
