@@ -200,3 +200,46 @@ hand. Generalize them:
    and on one GUI app.
 3. Prototype Phase 2's identity mapping on that program to confirm the
    fastmem gain before committing to the full port.
+
+## Implementation status (2026-12-03)
+
+BoxArm is GPLv3. Darling's ARM64 loader builds against the pinned
+`libboxarm-cpu` and its Dynarmic. The loader uses identity-mapped guest memory,
+shared CPU state, and generated native math and memory thunks. The shared
+Linux-to-Darwin errno converter is used by the loader's read and write paths.
+The Darwin POSIX path supports single-threaded fork and exec, and can launch
+Mach-O and ELF binaries via `posix_spawn`. Script execution and some spawn
+attributes still need support.
+
+Darling's ARM64 libdispatch uses its internal pthread pool. The loader reports
+CPU availability from host affinity, translates `FIONREAD`, and skips the
+Darling server child check-in wait when fork failed. Signal syscall handling
+covers thread-directed sends, masks and pending queries, suspension, interval
+timers, thread teardown, and default and ignored dispositions.
+
+- All 24 standalone BoxArm tests passed after the dispatch API fixes. The
+  standalone dispatch test also passed after the subsequent fork fixture change.
+- Darling passed 8 of 10 shared tests, covering native libm, libc, POSIX, threads,
+  Objective-C runtime, and ARC. The signals and dispatch tests still fail.
+- The dispatch suite reaches its main queue checks. Multithreaded fork remains
+  unsupported. The signal source drops process-directed signals when only the
+  kqueue thread blocks them. A diagnostic run with an inherited blocked
+  `SIGUSR1` mask delivered the event. Guest handler delivery and context
+  restoration still need implementation.
+- VLC gets past the earlier nonblocking-read errno abort and writes PCM data,
+  then times out before finalizing the WAV. Sublime crashes before opening a
+  window. Both app smoke tests remain open.
+- An earlier run measured about 0.335 s with memory callbacks and 0.331 s with
+  fastmem, with matching checksums. This predates the guest code reader changes.
+
+The Darling checkout (`firox-darling-clean`) contains local integration changes
+and a staged BoxArm submodule pin at `4ca05cb`. This BoxArm branch contains
+the shared CPU, ABI, and guest test changes. The Darling worktree changes still
+need to be committed in the Darling repository.
+
+To reproduce the checks from configured build trees, run
+`ctest --test-dir <boxarm-build> -LE darling --output-on-failure` for standalone
+and `ctest --test-dir <boxarm-build> -L darling --output-on-failure` against an
+installed Darling with the ARM64 loader and libraries. Darling's
+`tools/arm64-app-smoke.sh` takes the ARM64 VLC and Sublime executables and
+requires an X display.
