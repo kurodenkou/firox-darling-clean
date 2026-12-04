@@ -54,15 +54,15 @@ char g_workingDirectory[4096];
 static unsigned debug_mask;
 static const char *debug_log;
 enum { DBG_LOADER=1, DBG_DYLD=2, DBG_OBJC=4, DBG_STUBS=8,
-       DBG_GRAPHICS=16, DBG_CRASH=32 };
+       DBG_GRAPHICS=16, DBG_CRASH=32, DBG_STARTUP=64 };
 static int parseDebug(const char *arg)
 {
 	static const struct { const char *name; unsigned mask; } categories[] = {
 		{"loader", DBG_LOADER}, {"dyld", DBG_DYLD}, {"objc", DBG_OBJC},
 		{"stubs", DBG_STUBS}, {"graphics", DBG_GRAPHICS}, {"crash", DBG_CRASH},
-		{"all", 63}
+		{"startup", DBG_STARTUP}, {"all", 127}
 	};
-	if (!arg) { debug_mask |= DBG_LOADER|DBG_OBJC|DBG_STUBS|DBG_CRASH; return 0; }
+	if (!arg) { debug_mask |= DBG_LOADER|DBG_OBJC|DBG_STUBS|DBG_CRASH|DBG_STARTUP; return 0; }
 	while (*arg) {
 		size_t n = strcspn(arg, ",");
 		bool found = false;
@@ -114,12 +114,6 @@ int main(int argc, char ** argv)
 	unsetenv("DPREFIX");
 	getcwd(g_workingDirectory, sizeof(g_workingDirectory));
 
-	if (!checkPrefixDir())
-	{
-		setupPrefix();
-		g_fixPermissions = true;
-	}
-	checkPrefixOwner();
 
 	int c;
 	while (1)
@@ -177,7 +171,29 @@ int main(int argc, char ** argv)
 	if (argc < 2) { fprintf(stderr, "Missing command\n"); return 2; }
 	if (debug_log && !debug_mask) parseDebug(NULL);
 
-	pidInit = getInitProcess();
+	bool doctor = !strcmp(argv[1], "doctor");
+	if (!checkPrefixDir()) {
+		if (doctor) { fprintf(stderr,"Prefix does not exist: %s\n",prefix); return 1; }
+		setupPrefix(); g_fixPermissions = true;
+	}
+	checkPrefixOwner();
+	pidInit = doctor ? 0 : getInitProcess();
+	if (debug_mask & DBG_STARTUP) fprintf(stderr, "[darling startup] prefix=%s init=%ld uid=%ld gid=%ld\n", prefix, (long)pidInit, (long)g_originalUid, (long)g_originalGid);
+	if (!strcmp(argv[1], "doctor")) {
+		if (argc != 2) { fprintf(stderr, "doctor is read-only and accepts no arguments\n"); return 2; }
+		if (setgid(g_originalGid) || setuid(g_originalUid)) { perror("drop credentials"); return 1; }
+		const char *paths[] = {"/", "/private/var/db", "/var/run", SHELLSPAWN_SOCKPATH};
+		int bad = 0;
+		for (size_t i=0; i<sizeof(paths)/sizeof(paths[0]); ++i) {
+			char path[4096]; struct stat st;
+			snprintf(path,sizeof(path),"%s%s",prefix,paths[i]);
+			if (stat(path,&st)) { fprintf(stderr,"%s: %s\n",path,strerror(errno)); if(i<3) bad=1; }
+			else { int ok = i==3 ? S_ISSOCK(st.st_mode) : S_ISDIR(st.st_mode) && access(path,W_OK|X_OK)==0;
+				fprintf(stderr,"%s: uid=%ld gid=%ld mode=%04o %s\n",path,(long)st.st_uid,(long)st.st_gid,(unsigned)(st.st_mode&07777),ok?"OK":"CHECK"); if(!ok) bad=1; }
+		}
+		fprintf(stderr,"Run normal startup with --debug=startup to inspect server PID and namespace state.\n");
+		return bad;
+	}
 
 	if (strcmp(argv[1], "shutdown") == 0)
 	{
@@ -219,7 +235,9 @@ int main(int argc, char ** argv)
 		unlink(socketPath);
 		
 		setupWorkdir();
+		if (debug_mask & DBG_STARTUP) fprintf(stderr, "[darling startup] starting darlingserver\n");
 		pidInit = spawnInitProcess();
+		if (debug_mask & DBG_STARTUP) fprintf(stderr, "[darling startup] server pid=%ld waiting for %s\n",(long)pidInit,socketPath);
 		putInitPid(pidInit);
 		
 		// Wait until shellspawn starts
@@ -227,11 +245,13 @@ int main(int argc, char ** argv)
 		{
 			if (access(socketPath, F_OK) == 0)
 				break;
+			if (debug_mask & DBG_STARTUP) fprintf(stderr, "[darling startup] socket wait %d/15: %s\n",i+1,strerror(errno));
 			sleep(1);
 		}
 	}
 
 #if USE_LINUX_4_11_HACK
+	if (debug_mask & DBG_STARTUP) fprintf(stderr, "[darling startup] joining mount namespace pid=%ld\n",(long)pidInit);
 	joinNamespace(pidInit, CLONE_NEWNS, "mnt");
 #endif
 
@@ -840,7 +860,8 @@ void showHelp(const char* argv0)
 	fprintf(stderr, "\t%s shell [arguments...]\n", argv0);
 	fprintf(stderr, "\t%s exec <program-path> [arguments...]\n", argv0);
 	fprintf(stderr, "\t%s shutdown\n", argv0);
-	fprintf(stderr, "\t%s --debug[=loader,dyld,objc,stubs,graphics,crash,all] [--debug-log=FILE] shell ...\n", argv0);
+	fprintf(stderr, "\t%s doctor (prefix diagnostics)\n", argv0);
+	fprintf(stderr, "\t%s --debug[=loader,dyld,objc,stubs,graphics,crash,startup,all] [--debug-log=FILE] shell ...\n", argv0);
 	fprintf(stderr, "\n");
 	fprintf(stderr, "Environment variables:\n"
 		"DPREFIX - specifies the location of Darling prefix, defaults to ~/.darling\n");
