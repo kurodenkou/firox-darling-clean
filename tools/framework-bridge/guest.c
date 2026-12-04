@@ -1,25 +1,36 @@
 /* GPL-3.0-or-later */
-/* Compile as arm64 Mach-O. The transport is two inherited file descriptors. */
 #include "protocol.h"
 #include <stdio.h>
 #include <string.h>
-#include <stdlib.h>
 #if !defined(__aarch64__) || !defined(__APPLE__)
 #error Guest must be arm64 Mach-O
 #endif
+static int request(uint32_t op, uint64_t handle, const char *data, uint32_t length,
+                   uint32_t status, uint64_t *value) {
+    struct fb_request q = {FB_MAGIC, op, length, 0, handle};
+    struct fb_reply r;
+    if (fb_transfer(STDOUT_FILENO, &q, sizeof q, 1) ||
+        (length && fb_transfer(STDOUT_FILENO, (void *)data, length, 1)) ||
+        fb_transfer(STDIN_FILENO, &r, sizeof r, 0) ||
+        r.magic != FB_MAGIC || r.status != status) return 1;
+    if (value) *value = r.value;
+    return 0;
+}
 int main(int argc, char **argv) {
     if (argc != 2 || strlen(argv[1]) > FB_MAX) return 2;
-    struct fb_request request = {FB_MAGIC, FB_STRING_LENGTH,
-        (uint32_t)strlen(argv[1]), 0};
-    struct fb_reply reply;
-    if (fb_transfer(STDOUT_FILENO, &request, sizeof request, 1) ||
-        fb_transfer(STDOUT_FILENO, argv[1], request.length, 1) ||
-        fb_transfer(STDIN_FILENO, &reply, sizeof reply, 0)) return 1;
-    if (reply.magic != FB_MAGIC || reply.status != FB_OK) {
-        fprintf(stderr, "framework bridge rejected request\n");
-        return 1;
-    }
-    fprintf(stderr, "framework bridge UTF-16 length: %llu\n",
-        (unsigned long long)reply.value);
+    uint64_t id, length, replacement;
+    if (request(FB_CREATE, 0, argv[1], strlen(argv[1]), FB_OK, &id) || !id ||
+        request(FB_RETAIN, id, NULL, 0, FB_OK, NULL) ||
+        request(FB_RELEASE, id, NULL, 0, FB_OK, NULL) ||
+        request(FB_LENGTH, id, NULL, 0, FB_OK, &length) ||
+        request(FB_RELEASE, id, NULL, 0, FB_OK, NULL) ||
+        request(FB_LENGTH, id, NULL, 0, FB_BAD_HANDLE, NULL) ||
+        request(FB_RELEASE, id, NULL, 0, FB_BAD_HANDLE, NULL) ||
+        request(FB_CREATE, 0, "x", 1, FB_OK, &replacement) || replacement == id ||
+        request(FB_LENGTH, id, NULL, 0, FB_BAD_HANDLE, NULL) ||
+        request(FB_RELEASE, replacement, NULL, 0, FB_OK, NULL) ||
+        request(FB_CREATE, 0, "\xff", 1, FB_BAD_UTF8, NULL) ||
+        request(FB_QUIT, 0, NULL, 0, FB_OK, NULL)) return 1;
+    fprintf(stderr, "framework bridge UTF-16 length: %llu\n", (unsigned long long)length);
     return 0;
 }
