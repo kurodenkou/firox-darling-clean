@@ -2,6 +2,9 @@
 
 set -eu
 
+# The CI checkout is bind-mounted from a different UID.
+git config --global --add safe.directory /src
+
 mkdir -p $HOME/rpmbuild/SOURCES
 
 if [ -e "/src/rpm/SOURCES/darling.tar.gz" ]; then
@@ -26,7 +29,7 @@ else
 fi
 
 rpmbuild -bb /src/rpm/SPECS/darling-macho-deps.spec
-rpm -U --force $HOME/rpmbuild/RPMS/x86_64/darling-macho-deps*.rpm
+rpm -U --force --nosignature $HOME/rpmbuild/RPMS/x86_64/darling-macho-deps*.rpm
 
 #spectool -g -R /src/rpm/SPECS/darling.spec
 rpmbuild -bb /src/rpm/SPECS/darling.spec
