@@ -274,6 +274,15 @@ pushd build
 		cp -rla tmp/${PACKAGE_SUFFIXES[index]}/. %{?buildroot}/
 	done
 
+	# Fail packaging rather than ship an Intel-only Cocoa/AppKit.
+	for framework in Cocoa:A AppKit:C; do
+		name=${framework%%:*}
+		version=${framework#*:}
+		binary="%{?buildroot}%{_prefix}/libexec/darling/System/Library/Frameworks/$name.framework/Versions/$version/$name"
+		test -f "$binary"
+		src/external/cctools-port/cctools/misc/lipo "$binary" -verify_arch x86_64 arm64
+	done
+
 	# pack up a "source" (actually binary) tarball for `darling-cli-devenv`
 	# NOTE: this is probably not the best approach. fix this if something better comes up.
 	rm -rf tmp/cli-devenv
