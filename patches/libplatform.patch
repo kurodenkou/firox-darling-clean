@@ -3,10 +3,10 @@ Upstream: https://github.com/darlinghq/darling-libplatform.git @ 5a3e5b529d25c70
 Apply inside src/external/libplatform (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 54d2843cdc132704b41cc5f55751c91a10c10d55..dfc9c7abd16441b9ab813ed5540167919a5973d2 100644
+index 54d2843cdc132704b41cc5f55751c91a10c10d55..d13c568258ac14aade8d32f1f14a9b5c30809ea1 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -115,15 +115,31 @@ set_target_properties(platform PROPERTIES OUTPUT_NAME "system_platform")
+@@ -115,15 +115,40 @@ set_target_properties(platform PROPERTIES OUTPUT_NAME "system_platform")
  #target_link_libraries(platform PRIVATE system_kernel compiler_rt)
  
  if (BUILD_TARGET_32BIT)
@@ -34,9 +34,57 @@ index 54d2843cdc132704b41cc5f55751c91a10c10d55..dfc9c7abd16441b9ab813ed554016791
 +		src/ucontext/arm64/mcontext.c
 +	)
 +	add_darling_static_library(platform_static_arm64 ARM64_ONLY SOURCES ${platform_arm64_sources})
-+	add_darling_arm64_library(platform_arm64_firstpass ${platform_arm64_sources})
++	set(platform_shared_arm64_sources ${platform_arm64_sources})
++	if (TARGET mldr_memory_stubs)
++		set_source_files_properties("${MLDR_MEMORY_STUBS}" PROPERTIES GENERATED TRUE)
++		list(APPEND platform_shared_arm64_sources "${MLDR_MEMORY_STUBS}")
++	endif ()
++	add_darling_arm64_library(platform_arm64_firstpass ${platform_shared_arm64_sources})
++	if (TARGET mldr_memory_stubs)
++		add_dependencies(platform_arm64_firstpass mldr_memory_stubs)
++		target_compile_definitions(platform_arm64_firstpass PRIVATE DARLING_ARM64_NATIVE_MEMORY)
++	endif ()
 +	target_link_options(platform_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +	target_compile_options(platform_static_arm64 PRIVATE -DVARIANT_STATIC -fvisibility=hidden)
 +endif ()
 +
  install(TARGETS platform DESTINATION libexec/darling/usr/lib/system)
+diff --git a/src/string/generic/bzero.c b/src/string/generic/bzero.c
+index 4559ddea282a60af6c18771da1ce65a26e9cdffc..b12554965bbc009eb011daa509a2a561e5b8583b 100644
+--- a/src/string/generic/bzero.c
++++ b/src/string/generic/bzero.c
+@@ -33,7 +33,7 @@ memset(void *b, int c, size_t len)
+ }
+ #endif
+
+-#if !_PLATFORM_OPTIMIZED_MEMSET
++#if !_PLATFORM_OPTIMIZED_MEMSET && !defined(DARLING_ARM64_NATIVE_MEMORY)
+
+ void *
+ _platform_memset(void *b, int c, size_t len) {
+diff --git a/src/string/generic/memmove.c b/src/string/generic/memmove.c
+index e11f68c286290e4666da6d4cdb7c100f58a294f7..e1b918c85b76d3ffd1287f33162d7c95558bae5d 100644
+--- a/src/string/generic/memmove.c
++++ b/src/string/generic/memmove.c
+@@ -32,7 +32,7 @@
+
+ #include <platform/string.h>
+
+-#if !_PLATFORM_OPTIMIZED_MEMMOVE
++#if !_PLATFORM_OPTIMIZED_MEMMOVE && !defined(DARLING_ARM64_NATIVE_MEMORY)
+
+ #include <sys/types.h>
+
+diff --git a/src/string/generic/strlen.c b/src/string/generic/strlen.c
+index f7e332368428f0a1cc418d189fbdefffeba20295..21067ec9e76299eafec2277dc70f33d4dee780b0 100644
+--- a/src/string/generic/strlen.c
++++ b/src/string/generic/strlen.c
+@@ -31,7 +31,7 @@ __FBSDID("$FreeBSD: src/lib/libc/string/strlen.c,v 1.7 2009/01/26 07:31:28 delph
+ #include <sys/types.h>
+ #include <platform/string.h>
+
+-#if !_PLATFORM_OPTIMIZED_STRLEN
++#if !_PLATFORM_OPTIMIZED_STRLEN && !defined(DARLING_ARM64_NATIVE_MEMORY)
+
+ /*
+  * Portable strlen() for 32-bit and 64-bit systems.

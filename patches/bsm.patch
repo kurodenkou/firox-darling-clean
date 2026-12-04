@@ -1,0 +1,33 @@
+Firox changes to src/external/bsm
+Upstream: https://github.com/darlinghq/darling-bsm.git @ bec0dd61bb07469d1fcb3985822d350abc9934f7
+Apply inside src/external/bsm (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 142e0ec15d34f51660865462c2aa9ba3687c5e3c..fb69daa699b55a80ca791a712bfed5fd875630ea 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -12,7 +12,7 @@ add_definitions(
+ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/openbsm)
+ 
+ set(DYLIB_INSTALL_NAME "/usr/lib/libbsm.0.dylib")
+-add_darling_library(bsm.0 SHARED
++set(bsm_sources
+ 	openbsm/libbsm/bsm_audit.c
+ 	openbsm/libbsm/bsm_class.c
+ 	openbsm/libbsm/bsm_control.c
+@@ -31,9 +31,15 @@ add_darling_library(bsm.0 SHARED
+ 
+ 	stub.c
+ )
++add_darling_library(bsm.0 SHARED ${bsm_sources})
+ make_fat(bsm.0)
+ target_link_libraries(bsm.0 system)
+ 
++if (BUILD_TARGET_ARM64)
++    add_darling_arm64_library(bsm_arm64 ${bsm_sources})
++    target_link_libraries(bsm_arm64 PRIVATE system_arm64)
++endif ()
++
+ install(TARGETS bsm.0 DESTINATION libexec/darling/usr/lib)
+ InstallSymlink(libbsm.0.dylib ${CMAKE_INSTALL_PREFIX}/libexec/darling/usr/lib/libbsm.dylib)
+ 

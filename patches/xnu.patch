@@ -742,10 +742,10 @@ index 6619381c23737ad67b6691332c3404adbc046434..1ad49a90016a66d1fce32729b10ebe93
  	unsigned int cpu_num = 0;
 diff --git a/libsyscall/wrappers/arm64-kqueue.c b/libsyscall/wrappers/arm64-kqueue.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae3f07807ee8ff2fc05e446998259c98ba840ba2
+index 0000000000000000000000000000000000000000..888a34ed2ea2270bf46a5ee38af8db5b360b6a34
 --- /dev/null
 +++ b/libsyscall/wrappers/arm64-kqueue.c
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,206 @@
 +#include <errno.h>
 +#include <stdarg.h>
 +#include <stdint.h>
@@ -896,6 +896,11 @@ index 0000000000000000000000000000000000000000..ae3f07807ee8ff2fc05e446998259c98
 +int __linux_inotify_init(void)
 +{
 +    return kqueue_errno(kqueue_call(ARM64_KQ_INOTIFY_INIT, 0, 0, 0, 0, 0));
++}
++
++int __linux_inotify_init1(int flags)
++{
++    return kqueue_errno(kqueue_call(ARM64_KQ_INOTIFY_INIT, flags, 0, 0, 0, 0));
 +}
 +
 +int __linux_inotify_add_watch(int fd, const char *path, uint32_t mask)

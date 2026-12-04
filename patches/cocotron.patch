@@ -2108,6 +2108,69 @@ index ad5e4f9d789eeb64c1b1d7c1595e9e0307f6f1a9..2f523c00c43bf408e5c4b671b68d87fd
  - (NSDictionary *) activeApplication {
      NSInvalidAbstractInvocation();
      return 0;
+diff --git a/AppKit/X11.backend/X11Cursor.m b/AppKit/X11.backend/X11Cursor.m
+index bdc97bdf4aca9375d7d0289ee4c1eada4e395904..3b6f2d0005aa78840798cba509bedcd2a84c70f0 100644
+--- a/AppKit/X11.backend/X11Cursor.m
++++ b/AppKit/X11.backend/X11Cursor.m
+@@ -2,6 +2,8 @@
+ #import "X11Display.h"
+ #import <AppKit/NSGraphicsContext.h>
+ #import <string.h>
++#import <stdint.h>
++#import <stdlib.h>
+
+ @implementation X11Cursor
+
+@@ -35,9 +37,25 @@
+     const size_t width = image.size.width;
+     const size_t height = image.size.height;
+
++#if defined(__arm64__) || defined(__aarch64__)
++    if (!width || !height || width > UINT32_MAX || height > UINT32_MAX ||
++        height > SIZE_MAX / sizeof(XcursorPixel) / width)
++        return [self initWithName: "left_ptr"];
++    XcursorImage imageStorage = {
++        .version = XCURSOR_IMAGE_VERSION,
++        .size = width > height ? width : height,
++        .width = width,
++        .height = height,
++        .pixels = malloc(width * height * sizeof(XcursorPixel)),
++    };
++    XcursorImage *ximage = &imageStorage;
++    if (!ximage->pixels)
++        return [self initWithName: "left_ptr"];
++#else
+     XcursorImage *ximage = XcursorImageCreate(width, height);
+     if (!ximage)
+         return [self initWithName: "left_ptr"];
++#endif
+
+     ximage->xhot = hotPoint.x;
+     ximage->yhot = hotPoint.y;
+@@ -67,16 +85,17 @@
+     const uint8_t *rowBytes = CGBitmapContextGetData(context);
+     const size_t bytesPerRow = CGBitmapContextGetBytesPerRow(context);
+
+-    for (int row = 0; row < height; row++, rowBytes += bytesPerRow) {
+-        for (int column = 0; column < width; column++) {
+-            memcpy(ximage->pixels + row * width, &rowBytes[column * 4],
+-                   bytesPerRow);
+-        }
+-    }
++    for (size_t row = 0; row < height; row++, rowBytes += bytesPerRow)
++        memcpy(ximage->pixels + row * width, rowBytes, width * sizeof(XcursorPixel));
+
+     CGContextRelease(context);
+
+     _cursor = XcursorImageLoadCursor(display, ximage);
++#if defined(__arm64__) || defined(__aarch64__)
++    free(ximage->pixels);
++#else
++    XcursorImageDestroy(ximage);
++#endif
+     if (_cursor == None)
+         _cursor = XcursorLibraryLoadCursor(display, "left_ptr");
+     return self;
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
 index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6aafff92d 100644
 --- a/AppKit/X11.backend/X11Display.m
@@ -2489,10 +2552,10 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..eb3dacdd036d22ea8c2246d75ef73386
  - (Visual *) visual {
 diff --git a/AppKit/X11.backend/arm64-display.S b/AppKit/X11.backend/arm64-display.S
 new file mode 100644
-index 0000000000000000000000000000000000000000..23f19987835ff540fabce5033004e642ebb3cc89
+index 0000000000000000000000000000000000000000..b765ba9ac0af5ede8be0b9aa1c2aaa8176f3b5d5
 --- /dev/null
 +++ b/AppKit/X11.backend/arm64-display.S
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,81 @@
 +// The JIT translates these calls to the host Xlib ABI.
 +.text
 +.macro X11_BRIDGE symbol, operation
@@ -2572,6 +2635,8 @@ index 0000000000000000000000000000000000000000..23f19987835ff540fabce5033004e642
 +X11_BRIDGE Xutf8LookupString, 65
 +X11_BRIDGE XkbKeycodeToKeysym, 66
 +X11_BRIDGE XkbGetState, 67
++X11_BRIDGE XcursorImageLoadCursor, 68
++X11_BRIDGE XCreateFontCursor, 69
 diff --git a/AppKit/include/AppKit/NSAccessibility.h b/AppKit/include/AppKit/NSAccessibility.h
 index e441489de611cfa28e7b5aefd9ab9ec59bc48113..11a0f62a51da984ef50a91889222bd3c7404ddb0 100644
 --- a/AppKit/include/AppKit/NSAccessibility.h

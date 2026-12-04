@@ -200,6 +200,12 @@ if (BUILD_TARGET_ARM64)
 		Source/ARM/sqrt.c
 		Source/ARM/sqrtf.c
 	)
+	if (TARGET mldr_libm_stubs)
+		set(mlib_guest_stubs "${MLDR_LIBM_STUBS}")
+		set_source_files_properties("${mlib_guest_stubs}" PROPERTIES GENERATED TRUE)
+	else ()
+		set(mlib_guest_stubs Source/ARM/jit_libm_legacy.c)
+	endif ()
 	add_darling_arm64_library(system_m_arm64_firstpass
 		Source/ARM/acos_freeBSD.c
 		Source/ARM/asin_freeBSD.c
@@ -207,11 +213,14 @@ if (BUILD_TARGET_ARM64)
 		Source/ARM/fpclassify.c
 		Source/ARM/log.c
 		Source/ARM/fpclassifyf.c
-		Source/ARM/jit_libm.c
+		Source/ARM/jit_libm.c ${mlib_guest_stubs}
 		Source/ARM/modf_IncrediblySkanky.c
 		Source/ARM/nan.c
 		Source/ARM/sqrt.c
 	)
+	if (TARGET mldr_libm_stubs)
+		add_dependencies(system_m_arm64_firstpass mldr_libm_stubs)
+	endif ()
 	target_include_directories(system_m_arm64_firstpass PRIVATE ${CMAKE_SOURCE_DIR}/src/startup/mldr)
 	target_link_options(system_m_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 endif ()

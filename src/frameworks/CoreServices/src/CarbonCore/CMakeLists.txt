@@ -58,3 +58,12 @@ add_framework(CarbonCore
 		icucore
 		iconv
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/${SUBFRAMEWORK_VERSION}/CarbonCore")
+    add_darling_arm64_library(CarbonCore_arm64 ${CarbonCore_SRCS})
+    target_compile_definitions(CarbonCore_arm64 PRIVATE U_SHOW_CPLUSPLUS_API=1)
+    target_link_libraries(CarbonCore_arm64 PRIVATE system_arm64
+        CoreFoundation_arm64_firstpass icucore_arm64_firstpass cxx_arm64_firstpass)
+    target_link_options(CarbonCore_arm64 PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

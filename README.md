@@ -16,7 +16,6 @@ cd darling
 git submodule update --init --recursive
 tools/firox-patches apply
 sudo bash install-prereqs.sh     # Fedora build dependencies (dnf)
-sudo bash build-dynarmic.sh      # the ARM64 JIT needs Dynarmic in /usr/local
 ```
 
 Then build as described in Darling's build instructions below, configuring
@@ -28,7 +27,8 @@ cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ```
 
-`MLDR_ARM64` builds the JIT into mldr; `TARGET_arm64` adds ARM64 slices to
+`MLDR_ARM64` links the BoxArm CPU core and its pinned Dynarmic into mldr.
+`TARGET_arm64` adds ARM64 slices to
 Darling's own libraries, including dyld, which ARM64 apps need ("No
 supported architecture found in fat binary" without it). `make install` adds
 those ARM64 builds to the installed files as arm64 slices (see
@@ -36,6 +36,15 @@ those ARM64 builds to the installed files as arm64 slices (see
 ARM64 support and Dynarmic, leave both out and set `-DMLDR_ARM64=OFF`.
 `patches/README.md` explains working on the patched submodules. The packages
 under upstream's releases, mentioned below, don't include this fork's changes.
+
+A development build can use a separate checkout via `-DBOXARM_SOURCE_DIR=/path/to/boxarm`.
+
+The ARM64 build requires CMake 3.16 or newer. With an installed build and
+ARM64 copies of VLC and Sublime Text, run the app checks with an X server.
+
+```sh
+xvfb-run -a tools/arm64-app-smoke.sh /path/to/VLC /path/to/sublime_text
+```
 
 The rest of this README is upstream's.
 

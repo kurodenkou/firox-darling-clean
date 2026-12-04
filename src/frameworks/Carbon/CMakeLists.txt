@@ -77,5 +77,9 @@ reexport(Carbon ApplicationServices ${ApplicationServices_BUILD})
 if (BUILD_TARGET_ARM64)
     set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Carbon.framework/Versions/${FRAMEWORK_VERSION}/Carbon")
     add_darling_arm64_library(Carbon_arm64_firstpass src/Carbon.c)
-    target_link_options(Carbon_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+    target_link_libraries(Carbon_arm64_firstpass PRIVATE
+        CoreFoundation_arm64_firstpass HIToolbox_arm64)
+    target_link_options(Carbon_arm64_firstpass PRIVATE
+        -Wl,-flat_namespace -Wl,-undefined,suppress
+        "-Wl,-reexport_library,$<TARGET_FILE:HIToolbox_arm64>")
 endif ()

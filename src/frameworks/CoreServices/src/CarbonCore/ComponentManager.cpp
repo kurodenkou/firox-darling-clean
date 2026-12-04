@@ -292,6 +292,7 @@ void ComponentManager::analyzeComponent(CFBundleRef bundle, ResFileRefNum resFil
 			name = loadResString(thng.NameType, thng.NameId);
 			info = loadResString(thng.InfoType, thng.InfoId);
 
+#ifdef CURRENT_PLATFORM
 			for (int p = 0; p < thng.PlatformInfoCount; p++)
 			{
 				PlatformInfo pi = ((CarbonThng*) *handle)->PlatformInfos[p];
@@ -305,6 +306,7 @@ void ComponentManager::analyzeComponent(CFBundleRef bundle, ResFileRefNum resFil
 					entryPoint = loadResString(pi.CodeType, pi.CodeId);
 				}
 			}
+#endif
 
 			if (!entryPoint.empty())
 			{

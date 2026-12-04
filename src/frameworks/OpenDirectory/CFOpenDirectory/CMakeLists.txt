@@ -31,3 +31,11 @@ add_framework(CFOpenDirectory
 		system
 		CoreFoundation
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CFOpenDirectory.framework/Versions/${FRAMEWORK_VERSION}/CFOpenDirectory")
+    add_darling_arm64_library(CFOpenDirectory_arm64 src/CFOpenDirectory.c src/constants.c)
+    target_link_libraries(CFOpenDirectory_arm64 PRIVATE
+        system_arm64 CoreFoundation_arm64_firstpass)
+    target_link_options(CFOpenDirectory_arm64 PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

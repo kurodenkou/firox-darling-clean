@@ -1,0 +1,5 @@
+@include <string.h>
+
+_platform_memmove = memmove : p:ppL
+_platform_memset = memset : p:piL
+_platform_strlen = strlen : L:p

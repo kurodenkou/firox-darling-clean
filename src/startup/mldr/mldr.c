@@ -73,6 +73,7 @@ int __dserver_process_lifetime_pipe_fd = -1;
 static void load64(int fd, bool expect_dylinker, struct load_results* lr);
 #include "arm64-jit.h"
 static struct arm64_load_info arm64_info;
+void __mldr_close_rpc_socket(int socket);
 static void run_arm64(struct load_results* lr);
 static void load64_arm64(int fd, bool expect_dylinker, struct load_results* lr);
 static void reexec32(char** argv);
@@ -832,7 +833,9 @@ static void run_arm64(struct load_results* lr) {
 	}
 
 	arm64_jit_destroy(ctx);
-	_exit(0);
+	dserver_rpc_checkout(-1, false);
+	__mldr_close_rpc_socket(__dserver_main_thread_socket_fd);
+	pthread_exit(NULL);
 }
 
 #endif

@@ -28,3 +28,10 @@ target_link_libraries(fseventsd system Foundation CarbonCore)
 
 install(TARGETS fseventsd DESTINATION libexec/darling/usr/sbin)
 install(CODE "execute_process(COMMAND ${SETCAP_EXECUTABLE} \"cap_sys_admin+ep\" \"${CMAKE_INSTALL_PREFIX}/libexec/darling/usr/sbin/fseventsd\")")
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/${SUBFRAMEWORK_VERSION}/FSEvents")
+    add_darling_arm64_library(FSEvents_arm64 FSEvents.m FSEventsImpl.m)
+    target_link_libraries(FSEvents_arm64 PRIVATE system_arm64 CoreFoundation_arm64_firstpass)
+    target_link_options(FSEvents_arm64 PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+endif ()

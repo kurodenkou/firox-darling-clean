@@ -2,7 +2,7 @@
 # Install the Fedora packages needed to build this fork of Darling,
 # including the ARM64 JIT (mldr with -DMLDR_ARM64=ON) and Dynarmic.
 #
-# Run this once, before build-dynarmic.sh and before configuring Darling.
+# Run this once, before configuring Darling.
 #
 # Usage:  sudo bash install-prereqs.sh
 
@@ -29,7 +29,7 @@ DARLING_PKGS=(
 )
 
 # This fork's extras: mldr's ARM64 JIT with X11 output, Dynarmic
-# (built with GCC by build-dynarmic.sh, linked against libc++), and the
+# (built from the BoxArm checkout), and the
 # 32-bit LLVM headers (llvm-config-i386.h) for Metal's 32-bit iridium.
 # fuse and xdg-user-dirs are for running Darling: fusermount opens .dmg
 # files, and Darling asks xdg-user-dir where your folders are. procps-ng
@@ -40,7 +40,7 @@ DARLING_PKGS=(
 FORK_PKGS=(
     lld libX11-devel fuse xdg-user-dirs procps-ng
     llvm.x86_64 llvm-devel.x86_64 llvm-devel.i686
-    gcc gcc-c++ boost-devel fmt-devel xbyak-devel zydis-devel libcxx-devel
+    gcc gcc-c++ boost-devel fmt-devel python3
 )
 
 echo "==> Installing Darling build prerequisites..."
@@ -48,6 +48,5 @@ dnf install -y "${DARLING_PKGS[@]}" "${FORK_PKGS[@]}"
 
 echo ""
 echo "==> Done. Next:"
-echo "      sudo bash build-dynarmic.sh"
 echo "      mkdir -p build && cd build"
 echo "      cmake .. -DMLDR_ARM64=ON -DTARGET_arm64=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++"

@@ -3,13 +3,13 @@ Upstream: https://github.com/darlinghq/darling-objc4.git @ 1a12df76d12bfc9fdfffa
 Apply inside src/external/objc4 (tools/firox-patches apply does it for every patch).
 
 diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
-index be9456abc2715c7a484675a03273d8f03dbbeb4c..99e17779bc1ea95fa238d00bdbbd6ce9073de05f 100644
+index be9456abc2715c7a484675a03273d8f03dbbeb4c..a84326eacfecbfc908642aadd17156acc684cdcd 100644
 --- a/runtime/CMakeLists.txt
 +++ b/runtime/CMakeLists.txt
 @@ -74,9 +74,25 @@ set(objc_SRCS
  	Messengers.subproj/objc-msg-x86_64.S
  )
- 
+
 +if (BUILD_TARGET_ARM64)
 +	add_library(objc_arm64_obj OBJECT ${objc_SRCS})
 +	target_compile_options(objc_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
@@ -32,6 +32,17 @@ index be9456abc2715c7a484675a03273d8f03dbbeb4c..99e17779bc1ea95fa238d00bdbbd6ce9
  add_circular(objc FAT
  	SOURCES ${objc_SRCS}
  	SIBLINGS system_c system_malloc system_dyld system_blocks unwind system_m macho platform system_kernel system_pthread compiler_rt libdispatch_shared
+@@ -113,4 +129,10 @@ target_link_options(objc-trampolines PRIVATE
+ 	-Wl,-not_for_dyld_shared_cache
+ )
+
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(objc_trampolines_arm64 dummy.c objc-blocktramps-arm64.S)
++	target_link_libraries(objc_trampolines_arm64 PRIVATE system_arm64)
++	target_link_options(objc_trampolines_arm64 PRIVATE -Wl,-not_for_dyld_shared_cache)
++endif ()
++
+ install(TARGETS objc objc-trampolines DESTINATION libexec/darling/usr/lib)
 diff --git a/runtime/isa.h b/runtime/isa.h
 index 8b552c2f3737bbfb6272895a80cfac47e8d725dd..bdfbf41218df5ea1dca438456cb0df22954f91f3 100644
 --- a/runtime/isa.h
@@ -55,3 +66,67 @@ index 8b552c2f3737bbfb6272895a80cfac47e8d725dd..bdfbf41218df5ea1dca438456cb0df22
  #   define ISA_MASK        0x00007ffffffffff8ULL
  #   define ISA_MAGIC_MASK  0x001f800000000001ULL
  #   define ISA_MAGIC_VALUE 0x001d800000000001ULL
+diff --git a/runtime/objc-lockdebug.mm b/runtime/objc-lockdebug.mm
+index 1429c2dbbbf555774fcb727bbd61f2184e46b64b..5ae5bc400fbf979f2848e220c97a1b9694f0eed5 100644
+--- a/runtime/objc-lockdebug.mm
++++ b/runtime/objc-lockdebug.mm
+@@ -71,7 +71,12 @@ struct lockorder {
+     lockorder(const void *newl) : l(newl) { }
+ };
+
+-static std::unordered_map<const void*, lockorder *> lockOrderList;
++// The runtime can check lock ordering from other C++ destructors at exit.
++static std::unordered_map<const void*, lockorder *>& lockOrderList()
++{
++    static auto *const orders = new std::unordered_map<const void*, lockorder *>;
++    return *orders;
++}
+ // not mutex_t because we don't want lock debugging on this lock
+ static mutex_tt<false> lockOrderLock;
+
+@@ -100,9 +105,9 @@ lockPrecedesLock(const void *oldlock, const void *newlock)
+ {
+     mutex_tt<false>::locker lock(lockOrderLock);
+
+-    auto oldorder = lockOrderList.find(oldlock);
+-    auto neworder = lockOrderList.find(newlock);
+-    if (neworder == lockOrderList.end() || oldorder == lockOrderList.end()) {
++    auto oldorder = lockOrderList().find(oldlock);
++    auto neworder = lockOrderList().find(newlock);
++    if (neworder == lockOrderList().end() || oldorder == lockOrderList().end()) {
+         return false;
+     }
+     return lockPrecedesLock(oldorder->second, neworder->second);
+@@ -116,5 +121,5 @@ lockUnorderedWithLock(const void *oldlock, const void *newlock)
+-    auto oldorder = lockOrderList.find(oldlock);
+-    auto neworder = lockOrderList.find(newlock);
+-    if (neworder == lockOrderList.end() || oldorder == lockOrderList.end()) {
++    auto oldorder = lockOrderList().find(oldlock);
++    auto neworder = lockOrderList().find(newlock);
++    if (neworder == lockOrderList().end() || oldorder == lockOrderList().end()) {
+         return true;
+     }
+@@ -136,15 +141,15 @@ void lockdebug_lock_precedes_lock(const void *oldlock, const void *newlock)
+
+     mutex_tt<false>::locker lock(lockOrderLock);
+
+-    auto oldorder = lockOrderList.find(oldlock);
+-    auto neworder = lockOrderList.find(newlock);
+-    if (oldorder == lockOrderList.end()) {
+-        lockOrderList[oldlock] = new lockorder(oldlock);
+-        oldorder = lockOrderList.find(oldlock);
++    auto oldorder = lockOrderList().find(oldlock);
++    auto neworder = lockOrderList().find(newlock);
++    if (oldorder == lockOrderList().end()) {
++        lockOrderList()[oldlock] = new lockorder(oldlock);
++        oldorder = lockOrderList().find(oldlock);
+     }
+-    if (neworder == lockOrderList.end()) {
+-        lockOrderList[newlock] = new lockorder(newlock);
+-        neworder = lockOrderList.find(newlock);
++    if (neworder == lockOrderList().end()) {
++        lockOrderList()[newlock] = new lockorder(newlock);
++        neworder = lockOrderList().find(newlock);
+     }
+
+     neworder->second->predecessors.push_back(oldorder->second);

@@ -43,3 +43,9 @@ install(
 	DESTINATION
 		libexec/darling/System/Library/LaunchDaemons
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/${FRAMEWORK_VERSION}/CoreSymbolication")
+    add_darling_arm64_library(CoreSymbolication_arm64 src/functions.c)
+    target_link_libraries(CoreSymbolication_arm64 PRIVATE system_arm64)
+endif ()

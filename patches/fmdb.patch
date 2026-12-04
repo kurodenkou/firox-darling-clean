@@ -1,0 +1,19 @@
+Firox changes to src/external/fmdb
+Upstream: https://github.com/darlinghq/fmdb.git @ ad2fdd660d02c24b262d64d7d23d3d4645768f44
+Apply inside src/external/fmdb (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a1b12e82d4489203f7d2210542fdd97f0f7035ab..cd51059fd7129d24a9f5e9582d4a929901819786 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -24,3 +24,10 @@ add_framework(FMDB
+ )
+
+ 
++
++if (BUILD_TARGET_ARM64)
++    set(DYLIB_INSTALL_NAME "/System/Library/PrivateFrameworks/FMDB.framework/Versions/A/FMDB")
++    add_darling_arm64_library(FMDB_arm64 ${sources})
++    target_link_libraries(FMDB_arm64 PRIVATE system_arm64 sqlite_arm64)
++    target_link_options(FMDB_arm64 PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++endif ()

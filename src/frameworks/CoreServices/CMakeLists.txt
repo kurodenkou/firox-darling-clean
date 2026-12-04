@@ -93,6 +93,13 @@ if (BUILD_TARGET_ARM64)
 	add_darling_arm64_library(CoreServices_arm64_firstpass constants.m src/LaunchServices/constants.c)
 	target_link_options(CoreServices_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 	target_link_options(CoreServices_arm64_firstpass PRIVATE
-		"-Wl,-reexport_library,$<TARGET_FILE:system_m_arm64_firstpass>")
+		"-Wl,-reexport_library,$<TARGET_FILE:system_m_arm64_firstpass>"
+		"-Wl,-reexport_library,$<TARGET_FILE:FSEvents_arm64>"
+		"-Wl,-reexport_library,$<TARGET_FILE:LaunchServices_arm64>"
+		"-Wl,-reexport_library,$<TARGET_FILE:CarbonCore_arm64>")
+	target_link_libraries(CoreServices_arm64_firstpass PRIVATE
+		FSEvents_arm64 LaunchServices_arm64 CarbonCore_arm64
+		CoreFoundation_arm64_firstpass FMDB_arm64 sqlite_arm64
+		icucore_arm64_firstpass cxx_arm64_firstpass)
 	add_dependencies(CoreServices_arm64_firstpass system_m_arm64_firstpass)
 endif ()

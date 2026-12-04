@@ -23,3 +23,45 @@ index 50261dd24ffbae7aa26c45a77155f09434f2aee7..12662b80dc498ed845febfbb3034cbfb
  add_circular(libdispatch_shared FAT
  	SOURCES
  		${dispatch_SRCS}
+diff --git a/src/internal.h b/src/internal.h
+index 9bdb9e890543f50aa01cb4084aa1905f8b8ec67f..ca7e903dbf8e80b8c5866907099c26f10ed9d163 100644
+--- a/src/internal.h
++++ b/src/internal.h
+@@ -696,6 +696,12 @@ _dispatch_fork_becomes_unsafe(void)
+ #define DISPATCH_PERF_MON 0
+ #endif
+ 
++#if defined(__arm64__)
++// Darling's ARM64 loader runs pthreads without a kernel workqueue.
++#undef DISPATCH_USE_INTERNAL_WORKQUEUE
++#define DISPATCH_USE_INTERNAL_WORKQUEUE 1
++#endif
++
+ /* #includes dependent on internal.h */
+ #include "shims.h"
+ #include "event/event_internal.h"
+diff --git a/src/queue.c b/src/queue.c
+index 336c657e37a9620ff33ea8583ae446c5e74d878a..94844b5ec6c7b9d11e5dc0a34c940dd144980139 100644
+--- a/src/queue.c
++++ b/src/queue.c
+@@ -4178,7 +4178,11 @@ _dispatch_workloop_activate_attributes(dispatch_workloop_t dwl)
+ #endif // HAVE_PTHREAD_ATTR_SETCPUPERCENT_NP
+ #if TARGET_OS_MAC
+ 	if (_dispatch_workloop_has_kernel_attributes(dwl)) {
++#if defined(__arm64__) && DISPATCH_USE_INTERNAL_WORKQUEUE
++		int rv = ENOTSUP;
++#else
+ 		int rv = _pthread_workloop_create((uint64_t)dwl, 0, &attr);
++#endif
+ 		switch (rv) {
+ 		case 0:
+ 			dwla->dwla_flags |= DISPATCH_WORKLOOP_ATTR_NEEDS_DESTROY;
+@@ -4237,7 +4241,7 @@ _dispatch_workloop_dispose(dispatch_workloop_t dwl, bool *allow_free)
+ 		dwl->dwl_timer_heap = NULL;
+ 	}
+ 
+-#if TARGET_OS_MAC
++#if TARGET_OS_MAC && !(defined(__arm64__) && DISPATCH_USE_INTERNAL_WORKQUEUE)
+ 	if (dwl->dwl_attr && (dwl->dwl_attr->dwla_flags &
+ 			DISPATCH_WORKLOOP_ATTR_NEEDS_DESTROY)) {
+ 		(void)dispatch_assume_zero(_pthread_workloop_destroy((uint64_t)dwl));

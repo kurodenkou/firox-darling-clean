@@ -131,3 +131,52 @@ index a2a99c56dd55bf5100d529d556355d3ee3067c71..01282cecd66a37e9969815f9a71dd44d
  	SIBLINGS
  		macho
  		system_dyld
+diff --git a/gdtoa/CMakeLists.txt b/gdtoa/CMakeLists.txt
+index a60d194a026a866a57dc720d4b03e8600d046bef..404c2c0e00741ed3f7813c6525f8189434deaecc 100644
+--- a/gdtoa/CMakeLists.txt
++++ b/gdtoa/CMakeLists.txt
+@@ -29,7 +29,7 @@ set(gdtoa_sources ${gdtoa_sources}
+ 	FreeBSD/glue.c
+ 	FreeBSD/_hdtoa.c
+ 	FreeBSD/_ldtoa.c
+-	#FreeBSD/machdep_ldisd.c # these are not for x86
++	FreeBSD/machdep_ldisd.c # architectures with double-format long double
+ 	#FreeBSD/machdep_ldisdd.c
+ 	#FreeBSD/machdep_ldisQ.c
+ 	FreeBSD/machdep_ldisx.c)
+diff --git a/gdtoa/FreeBSD/machdep_ldisd.c b/gdtoa/FreeBSD/machdep_ldisd.c
+index f674ebcb60bbc2d6e9ff8dc46d7ea52493d8ae24..c7f9641f6722752a251165dad458e9595b723d4b 100644
+--- a/gdtoa/FreeBSD/machdep_ldisd.c
++++ b/gdtoa/FreeBSD/machdep_ldisd.c
+@@ -30,6 +30,7 @@
+  * is the same as a double, such as the Alpha.
+  */
+
++#if __LDBL_MANT_DIG__ == __DBL_MANT_DIG__
+ #include <sys/cdefs.h>
+ __FBSDID("$FreeBSD: src/lib/libc/gdtoa/machdep_ldisd.c,v 1.1 2003/03/12 20:29:58 das Exp $");
+
+@@ -49,3 +50,5 @@ strtold_l(const char * __restrict s, char ** __restrict sp, locale_t loc)
+ 	return strtod_l(s, sp, loc);
+ }
+
++
++#endif
+diff --git a/gdtoa/FreeBSD/machdep_ldisx.c b/gdtoa/FreeBSD/machdep_ldisx.c
+index 64b14d456ba8021ef3f2f2089b059986449c3b89..219ff769a05f450bd8bcf15950cce32ce6812d06 100644
+--- a/gdtoa/FreeBSD/machdep_ldisx.c
++++ b/gdtoa/FreeBSD/machdep_ldisx.c
+@@ -30,6 +30,7 @@
+  * is an IEEE extended precision number.
+  */
+
++#if __LDBL_MANT_DIG__ != __DBL_MANT_DIG__
+ #include <sys/cdefs.h>
+ __FBSDID("$FreeBSD: src/lib/libc/gdtoa/machdep_ldisx.c,v 1.2 2003/04/09 05:58:43 das Exp $");
+
+@@ -55,3 +56,5 @@ strtold_l(const char * __restrict s, char ** __restrict sp, locale_t loc)
+ 	strtopx(s, sp, &result, loc);
+ 	return result;
+ }
++
++#endif
