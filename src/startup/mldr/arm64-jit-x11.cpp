@@ -8,6 +8,8 @@
 
 #ifdef MLDR_ARM64_X11
 
+#include <X11/extensions/XKBrules.h>
+
 void Arm64JitCallbacks::handle_x11_display_call() {
     static void* library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
     static void* randr = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
@@ -775,6 +777,54 @@ void Arm64JitCallbacks::handle_x11_display_call() {
     case 69: {
         X11_SYMBOL(XCreateFontCursor);
         jit_ptr->set_reg(0, function && display ? function(display, reg(1)) : None);
+        break;
+    }
+    case 70: {
+        X11_SYMBOL(XkbGetState);
+        static const auto get_keyboard = library
+            ? reinterpret_cast<decltype(&XkbGetKeyboard)>(dlsym(library, "XkbGetKeyboard")) : nullptr;
+        static const auto free_keyboard = library
+            ? reinterpret_cast<decltype(&XkbFreeKeyboard)>(dlsym(library, "XkbFreeKeyboard")) : nullptr;
+        static const auto atom_name = library
+            ? reinterpret_cast<decltype(&XGetAtomName)>(dlsym(library, "XGetAtomName")) : nullptr;
+        static const auto release = library
+            ? reinterpret_cast<decltype(&XFree)>(dlsym(library, "XFree")) : nullptr;
+        static void* xkbfile = dlopen("libxkbfile.so.1", RTLD_NOW | RTLD_LOCAL);
+        static const auto get_names = xkbfile
+            ? reinterpret_cast<decltype(&XkbRF_GetNamesProp)>(dlsym(xkbfile, "XkbRF_GetNamesProp")) : nullptr;
+        const auto size = reg(3);
+        auto* short_name = size ? reinterpret_cast<char*>(guest_buffer(reg(1), size)) : nullptr;
+        auto* full_name = size ? reinterpret_cast<char*>(guest_buffer(reg(2), size)) : nullptr;
+        XkbStateRec state{};
+        if (!display || !function || !release || !short_name || !full_name ||
+            function(display, XkbUseCoreKbd, &state) != Success || state.group >= XkbNumKbdGroups)
+            break;
+
+        if (get_keyboard && free_keyboard && atom_name) {
+            if (auto* keyboard = get_keyboard(display, XkbNamesMask, XkbUseCoreKbd)) {
+                if (keyboard->names && keyboard->names->groups[state.group]) {
+                    if (auto* name = atom_name(display, keyboard->names->groups[state.group])) {
+                        std::snprintf(full_name, size, "%s", name);
+                        release(name);
+                    }
+                }
+                free_keyboard(keyboard, XkbAllComponentsMask, True);
+            }
+        }
+
+        XkbRF_VarDefsRec rules{};
+        if (get_names && get_names(display, nullptr, &rules) && rules.layout) {
+            char* context = nullptr;
+            char* name = strtok_r(rules.layout, ",", &context);
+            for (unsigned group = 0; name && group < state.group; ++group)
+                name = strtok_r(nullptr, ",", &context);
+            if (name)
+                std::snprintf(short_name, size, "%s", name);
+        }
+        release(rules.model);
+        release(rules.layout);
+        release(rules.variant);
+        release(rules.options);
         break;
     }
 #undef X11_SYMBOL

@@ -2172,7 +2172,7 @@ index bdc97bdf4aca9375d7d0289ee4c1eada4e395904..3b6f2d0005aa78840798cba509bedcd2
          _cursor = XcursorLibraryLoadCursor(display, "left_ptr");
      return self;
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
-index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6aafff92d 100644
+index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..a036a2b1f63a5239212fd1708676171c11a198e1 100644
 --- a/AppKit/X11.backend/X11Display.m
 +++ b/AppKit/X11.backend/X11Display.m
 @@ -57,11 +57,26 @@
@@ -2287,7 +2287,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6
      const int defaultDepth =
 -            XDefaultDepthOfScreen(XDefaultScreenOfDisplay(_display));
 +            DefaultDepthOfScreen(DefaultScreenOfDisplay(_display));
-
+ 
      if (!XRRQueryExtension(_display, &eventBase, &errorBase)) {
 -        Screen *defaultScreen = XDefaultScreenOfDisplay(_display);
 +        Screen *defaultScreen = DefaultScreenOfDisplay(_display);
@@ -2295,7 +2295,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6
              @"Width" : @(WidthOfScreen(defaultScreen)),
              @"Height" : @(HeightOfScreen(defaultScreen)),
 @@ -363,8 +399,8 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
-
+ 
              for (int i = 0; i < screen->nmode; i++) {
                  if (screen->modes[i].id == crtc->mode) {
 -                    const int defaultDepth = XDefaultDepthOfScreen(
@@ -2304,8 +2304,69 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6
 +                            DefaultScreenOfDisplay(_display));
                      dict = modeInfoToDictionary(&screen->modes[i],
                                                  defaultDepth);
-
-@@ -1023,20 +1059,22 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+ 
+@@ -395,9 +431,22 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+     return -1;
+ }
+ 
++#if defined(__aarch64__)
++extern void darling_x11_keyboard_layout_names(Display *, char *, char *, size_t);
++#endif
++
+ - (void) keyboardLayoutName: (NSString **) name
+                    fullName: (NSString **) fullName
+ {
++#if defined(__aarch64__)
++    char shortName[256] = "?";
++    char longName[256] = "?";
++    darling_x11_keyboard_layout_names(_display, shortName, longName, sizeof(shortName));
++    if (name)
++        *name = [NSString stringWithUTF8String: shortName];
++    if (fullName)
++        *fullName = [NSString stringWithUTF8String: longName];
++#else
+     int major = XkbMajorVersion, minor = XkbMinorVersion;
+ 
+     if (name)
+@@ -443,13 +492,11 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+             *name = [NSString stringWithUTF8String: tok];
+         }
+     }
++#endif
+ }
+ 
+ - (UCKeyboardLayout *) keyboardLayout: (uint32_t *) byteLength {
+     int major = XkbMajorVersion, minor = XkbMinorVersion;
+-    XkbDescPtr pKBDesc;
+-    unsigned char group = 0;
+-    XkbStateRec state;
+ 
+     struct MyLayout {
+         UCKeyboardLayout layout;
+@@ -469,13 +516,6 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+     if (!XkbQueryExtension(_display, NULL, NULL, &major, &minor, NULL))
+         return NULL;
+ 
+-    pKBDesc = XkbGetMap(_display, XkbAllClientInfoMask, XkbUseCoreKbd);
+-    if (!pKBDesc)
+-        return NULL;
+-
+-    if (XkbGetState(_display, XkbUseCoreKbd, &state) == Success)
+-        group = state.group;
+-
+     struct MyLayout *layout =
+             (struct MyLayout *) malloc(sizeof(struct MyLayout));
+ 
+@@ -528,8 +568,6 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+         }
+     }
+ 
+-    XkbFreeClientMap(pKBDesc, XkbAllClientInfoMask, true);
+-
+     if (byteLength)
+         *byteLength = sizeof(struct MyLayout);
+ 
+@@ -1023,20 +1061,22 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
  
          NSEventModifierFlags modifierFlags = [self modifierFlagsForState: ev->xkey.state];
          char buf[20] = {0};
@@ -2335,7 +2396,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6
  
          id str = [[NSString alloc] initWithCString: buf
                                            encoding: NSUTF8StringEncoding];
-@@ -1113,7 +1151,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1113,7 +1153,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: 0.0];
@@ -2344,7 +2405,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1151,7 +1189,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1151,7 +1191,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: deltaY];
@@ -2353,7 +2414,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..8d91a49bae6ac2e09ce72fc3524345e6
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1195,7 +1233,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1195,7 +1235,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
  
              if (ev->xmotion.state & Button1Mask) {
                  type = NSLeftMouseDragged;
@@ -2552,10 +2613,10 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..eb3dacdd036d22ea8c2246d75ef73386
  - (Visual *) visual {
 diff --git a/AppKit/X11.backend/arm64-display.S b/AppKit/X11.backend/arm64-display.S
 new file mode 100644
-index 0000000000000000000000000000000000000000..b765ba9ac0af5ede8be0b9aa1c2aaa8176f3b5d5
+index 0000000000000000000000000000000000000000..51281ada5ab305b4df0c45c7c1521406313e4321
 --- /dev/null
 +++ b/AppKit/X11.backend/arm64-display.S
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +// The JIT translates these calls to the host Xlib ABI.
 +.text
 +.macro X11_BRIDGE symbol, operation
@@ -2637,6 +2698,7 @@ index 0000000000000000000000000000000000000000..b765ba9ac0af5ede8be0b9aa1c2aaa81
 +X11_BRIDGE XkbGetState, 67
 +X11_BRIDGE XcursorImageLoadCursor, 68
 +X11_BRIDGE XCreateFontCursor, 69
++X11_BRIDGE darling_x11_keyboard_layout_names, 70
 diff --git a/AppKit/include/AppKit/NSAccessibility.h b/AppKit/include/AppKit/NSAccessibility.h
 index e441489de611cfa28e7b5aefd9ab9ec59bc48113..11a0f62a51da984ef50a91889222bd3c7404ddb0 100644
 --- a/AppKit/include/AppKit/NSAccessibility.h

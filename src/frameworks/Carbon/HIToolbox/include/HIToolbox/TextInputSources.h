@@ -15,6 +15,7 @@ extern const CFStringRef kTISPropertyInputSourceCategory;
 extern const CFStringRef kTISPropertyInputSourceType;
 extern const CFStringRef kTISTypeKeyboardLayout;
 extern const CFStringRef kTISPropertyInputSourceLanguages;
+extern const CFStringRef kTISPropertyInputSourceIsASCIICapable;
 extern const CFStringRef kTISPropertyLocalizedName;
 
 typedef struct __TISInputSource* TISInputSourceRef;
