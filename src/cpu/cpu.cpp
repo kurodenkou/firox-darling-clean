@@ -270,7 +270,10 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
     Cpu* cpu = nullptr;
     uint32_t counter_frequency = kCntfrq;
 
-    std::optional<std::uint32_t> MemoryReadCode(VAddr a) override { return load<uint32_t>(a); }
+    std::optional<uint32_t> MemoryReadCode(VAddr address) override {
+        if (cpu->code_reader_) return cpu->code_reader_(address);
+        return load<uint32_t>(address);
+    }
 
     std::uint8_t MemoryRead8(VAddr a) override { return load<uint8_t>(a); }
     std::uint16_t MemoryRead16(VAddr a) override { return load<uint16_t>(a); }
@@ -300,12 +303,14 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
     void InterpreterFallback(VAddr pc, size_t num_instructions) override {
         // Dynarmic can merge adjacent instructions into one fallback call.
         for (size_t i = 0; i < num_instructions; ++i, pc += sizeof(uint32_t)) {
-            const uint32_t instruction = load<uint32_t>(pc);
+            const auto instruction = MemoryReadCode(pc);
             // Guest pointers are unsigned, so XPACI and XPACD leave them unchanged.
-            if ((instruction & 0xffffffc0U) == 0xdac143c0U || emulate_extension(*cpu, instruction))
+            if (instruction && ((*instruction & 0xffffffc0U) == 0xdac143c0U ||
+                                emulate_extension(*cpu, *instruction)))
                 continue;
             cpu->set_pc(pc);
-            BOXARM_ERROR("no interpreter fallback at %#" PRIx64 " (opcode %08x)", pc, instruction);
+            BOXARM_ERROR("no interpreter fallback at %#" PRIx64 " (opcode %08x)",
+                         pc, instruction.value_or(0));
             cpu->dump_state();
             fatal("unsupported guest instruction");
         }
@@ -326,7 +331,7 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
             break;
         }
         BOXARM_ERROR("guest exception: %s at %#" PRIx64 " (opcode %08x)", exception_name(e), pc,
-                     load<uint32_t>(pc));
+                     MemoryReadCode(pc).value_or(0));
         cpu->dump_state();
         fatal("guest crashed");
     }

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 #include <utility>
@@ -46,6 +47,8 @@ public:
     void set_interrupt_hook(InterruptHook h) { interrupt_hook_ = std::move(h); }
     // The Cpu running guest code on this host thread (innermost), or nullptr.
     static Cpu* running();
+    using CodeReader = std::function<std::optional<uint32_t>(uint64_t)>;
+    void set_code_reader(CodeReader reader) { code_reader_ = std::move(reader); }
     bool halted() const { return halted_; }
 
     uint64_t reg(int i) const;  // x0..x30
@@ -80,6 +83,7 @@ private:
     std::unique_ptr<Callbacks> callbacks_;
     std::unique_ptr<Dynarmic::A64::Jit> jit_;
     SvcHandler svc_;
+    CodeReader code_reader_;
     uint64_t tpidr_el0_ = 0;
     uint64_t tpidrro_el0_ = 0;
     bool halted_ = false;
