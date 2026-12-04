@@ -305,7 +305,8 @@ struct Cpu::Callbacks final : Dynarmic::A64::UserCallbacks {
         for (size_t i = 0; i < num_instructions; ++i, pc += sizeof(uint32_t)) {
             const auto instruction = MemoryReadCode(pc);
             // Guest pointers are unsigned, so XPACI and XPACD leave them unchanged.
-            if (instruction && ((*instruction & 0xffffffc0U) == 0xdac143c0U ||
+            // XPAC<I|D> Xd is 1101101011000001010 D 0011111 Rd.
+            if (instruction && ((*instruction & 0xfffffbe0U) == 0xdac143e0U ||
                                 emulate_extension(*cpu, *instruction)))
                 continue;
             cpu->set_pc(pc);

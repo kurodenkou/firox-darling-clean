@@ -1,3 +1,12 @@
+# libboxarm-cpu on its own, from C, with hand-assembled guest code.
+add_executable(cpu_capi host/cpu_capi.c)
+target_compile_options(cpu_capi PRIVATE -Wall -Wextra)
+set_target_properties(cpu_capi PROPERTIES C_STANDARD 11 LINKER_LANGUAGE CXX)
+target_compile_definitions(cpu_capi PRIVATE _POSIX_C_SOURCE=200809L)
+target_link_libraries(cpu_capi PRIVATE boxarm-cpu dynarmic pthread)
+add_test(NAME cpu_capi COMMAND cpu_capi)
+set_tests_properties(cpu_capi PROPERTIES TIMEOUT 30 PASS_REGULAR_EXPRESSION "checks, 0 failed")
+
 # Guest test programs are arm64 Mach-O executables built on the Linux host
 # with clang (-target arm64-apple-macos11) and lld's Mach-O linker.
 
