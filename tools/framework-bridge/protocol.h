@@ -5,11 +5,12 @@
 #include <stddef.h>
 #include <unistd.h>
 #include <errno.h>
-#define FB_MAGIC UINT32_C(0x46425233)
+#define FB_MAGIC UINT32_C(0x46425234)
 #define FB_MAX 4096
 #define FB_SLOTS 256
-enum { FB_CREATE = 1, FB_LENGTH, FB_RETAIN, FB_RELEASE, FB_QUIT, FB_OBJC_SCALAR };
-enum { FB_OK = 0, FB_BAD_REQUEST, FB_BAD_UTF8, FB_BAD_HANDLE, FB_LIMIT, FB_BAD_SELECTOR };
+#define FB_DEPTH 16
+enum { FB_CREATE = 1, FB_LENGTH, FB_RETAIN, FB_RELEASE, FB_QUIT, FB_OBJC_SCALAR, FB_INVOKE_CALLBACK, FB_CALLBACK_RETURN };
+enum { FB_OK = 0, FB_BAD_REQUEST, FB_BAD_UTF8, FB_BAD_HANDLE, FB_LIMIT, FB_BAD_SELECTOR, FB_BAD_CALLBACK, FB_CALLBACK_EVENT };
 struct fb_request { uint32_t magic, operation, length, reserved; uint64_t handle; };
 struct fb_reply { uint32_t magic, status; uint64_t value; };
 _Static_assert(sizeof(struct fb_request) == 24, "request layout");
