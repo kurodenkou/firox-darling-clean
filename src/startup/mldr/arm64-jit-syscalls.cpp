@@ -1211,7 +1211,21 @@ void Arm64JitCallbacks::handle_unix_syscall(bool darwin_abi) {
             set_error(EINVAL);
             break;
         }
-        const int result = dserver_rpc_pthread_kill(static_cast<uint32_t>(a[0]), guest_signals[signal]);
+        const auto port = static_cast<uint32_t>(a[0]);
+        uint32_t self_port = 0;
+        const uint64_t tsd = jit_ptr->tpidrro_el0() & ~7ULL;
+        if (tsd && address_space_.thread_port_offset) {
+            const auto* port_slot = guest_buffer(tsd + address_space_.thread_port_offset, sizeof(self_port));
+            if (port_slot) std::memcpy(&self_port, port_slot, sizeof(self_port));
+        }
+        if (port && port == self_port) {
+            // The server runs outside the guest PID namespace. Deliver a self
+            // signal locally so SA_SIGINFO sees the guest process as sender.
+            const int error = pthread_kill(pthread_self(), guest_signals[signal]);
+            set_result(0, error ? boxarm::darwin::errno_from_linux(error) : 0);
+            break;
+        }
+        const int result = dserver_rpc_pthread_kill(port, guest_signals[signal]);
         set_result(0, result < 0 ? boxarm::darwin::errno_from_linux(-result) : 0);
         break;
     }
