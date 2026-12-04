@@ -31,3 +31,13 @@ The proxy requires manual reference counting and a client that outlives it. It i
 
 Next: generated system framework shims, dedicated transport descriptors, main-thread AppKit dispatch and asynchronous callbacks.
 This is not transparent dyld bridging and does not yet support VLC.
+
+## Fedora RPM packaging
+The branch also enables slice merging during component-scoped CMake installs
+(CMake 3.21+) and checks Cocoa and AppKit for both architectures during RPM
+packaging. This uses the existing ARM64 Cocotron implementation, not the RPC
+proxy. Run the portable transport regression with `bash tools/framework-bridge/check.sh`.
+Rebuild RPMs with the repository's Fedora 45 script, install the matching
+packages, and rerun the original VLC command. A passing slice check does not
+prove VLC compatibility. The RPC prototype remains opt-in and is not installed
+as a replacement for Cocoa.
