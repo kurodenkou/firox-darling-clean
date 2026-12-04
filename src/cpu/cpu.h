@@ -64,6 +64,7 @@ public:
     uint32_t fpcr() const;
     uint32_t fpsr() const;
     void set_fpsr(uint32_t value);
+    void set_fpcr(uint32_t value);
     uint32_t nzcv() const;
     void set_nzcv(uint32_t v);
     void set_carry(bool c);

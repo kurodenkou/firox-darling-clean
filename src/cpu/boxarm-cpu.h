@@ -38,6 +38,7 @@ void boxarm_cpu_set_vec(boxarm_cpu* cpu, unsigned index, const uint64_t value[2]
 uint32_t boxarm_cpu_get_fpcr(const boxarm_cpu* cpu);
 uint32_t boxarm_cpu_get_fpsr(const boxarm_cpu* cpu);
 void boxarm_cpu_set_fpsr(boxarm_cpu* cpu, uint32_t value);
+void boxarm_cpu_set_fpcr(boxarm_cpu* cpu, uint32_t value);
 void boxarm_cpu_set_carry(boxarm_cpu* cpu, int carry);
 void boxarm_cpu_set_tpidr(boxarm_cpu* cpu, uint64_t value);
 void boxarm_cpu_set_tpidrro(boxarm_cpu* cpu, uint64_t value);

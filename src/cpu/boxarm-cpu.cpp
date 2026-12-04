@@ -68,6 +68,7 @@ void boxarm_cpu_set_vec(boxarm_cpu* cpu, unsigned index, const uint64_t value[2]
 uint32_t boxarm_cpu_get_fpcr(const boxarm_cpu* cpu) { return cpu->core.fpcr(); }
 uint32_t boxarm_cpu_get_fpsr(const boxarm_cpu* cpu) { return cpu->core.fpsr(); }
 void boxarm_cpu_set_fpsr(boxarm_cpu* cpu, uint32_t value) { cpu->core.set_fpsr(value); }
+void boxarm_cpu_set_fpcr(boxarm_cpu* cpu, uint32_t value) { cpu->core.set_fpcr(value); }
 void boxarm_cpu_set_carry(boxarm_cpu* cpu, int carry) { cpu->core.set_carry(carry != 0); }
 void boxarm_cpu_set_tpidr(boxarm_cpu* cpu, uint64_t value) { cpu->core.tpidr_el0() = value; }
 void boxarm_cpu_set_tpidrro(boxarm_cpu* cpu, uint64_t value) { cpu->core.tpidrro_el0() = value; }

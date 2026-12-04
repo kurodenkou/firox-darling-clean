@@ -441,6 +441,7 @@ void Cpu::set_vec(int i, std::array<uint64_t, 2> v) { jit_->SetVector(i, v); }
 uint32_t Cpu::fpcr() const { return jit_->GetFpcr(); }
 uint32_t Cpu::fpsr() const { return jit_->GetFpsr(); }
 void Cpu::set_fpsr(uint32_t value) { jit_->SetFpsr(value); }
+void Cpu::set_fpcr(uint32_t value) { jit_->SetFpcr(value); }
 uint32_t Cpu::nzcv() const { return jit_->GetPstate() & 0xf0000000; }
 void Cpu::set_nzcv(uint32_t v) { jit_->SetPstate((jit_->GetPstate() & 0x0fffffff) | (v & 0xf0000000)); }
 

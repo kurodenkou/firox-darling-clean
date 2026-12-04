@@ -98,6 +98,8 @@ static void test_basic(void) {
     CHECK(out[0] == 1 && out[1] == 2);
     boxarm_cpu_set_fpsr(cpu, 0x08000000); /* QC */
     CHECK(boxarm_cpu_get_fpsr(cpu) == 0x08000000);
+    boxarm_cpu_set_fpcr(cpu, 0x00c00000); /* RMode = round toward zero */
+    CHECK(boxarm_cpu_get_fpcr(cpu) == 0x00c00000);
 
     boxarm_cpu_destroy(inner);
     boxarm_cpu_destroy(cpu);
