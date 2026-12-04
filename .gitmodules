@@ -457,3 +457,6 @@
 [submodule "src/boxarm/externals/dynarmic"]
 	path = src/boxarm/externals/dynarmic
 	url = https://github.com/yuzu-mirror/dynarmic
+[submodule "src/external/tcl"]
+	path = src/external/tcl
+	url = https://github.com/tcltk/tcl.git

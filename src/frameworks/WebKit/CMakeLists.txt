@@ -46,6 +46,8 @@ set(WebKit_sources
         src/DOMNode.m
         src/DOMObject.m
         src/WebView.m
+        src/WebArchive.m
+        src/WebResource.m
         src/WebDownload.m
         src/WebHistory.m
         src/WebScriptObject.m

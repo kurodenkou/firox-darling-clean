@@ -17,12 +17,12 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <QuickLookUI/QLPreviewPanel.h>
+#import <QuickLookUI/QLPreviewItem.h>
 
-@implementation QLPreviewPanel
+@implementation NSURL (QLPreviewConvenienceAdditions)
 
-+ (BOOL) sharedPreviewPanelExists {
-    return NO;
+- (NSURL *) previewItemURL {
+    return self;
 }
 
 @end

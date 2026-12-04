@@ -6,6 +6,10 @@ per submodule: `patches/<folder>.patch` changes `src/external/<folder>`.
 Most of them add the ARM64 build target (`BUILD_TARGET_ARM64`); the larger
 ones are `cocotron`, `xnu` and `foundation`.
 
+The exception is `src/external/tcl`, which Firox adds: it is upstream Tcl
+(tcltk/tcl, tag `core-8-5-19`), unmodified. Its build files are in
+`src/frameworks/Tcl`, so it needs no patch.
+
 ## Getting the source
 
 ```sh

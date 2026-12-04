@@ -17,8 +17,11 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/AppKit.h>
+#ifndef _QUICKLOOKUI_H_
+#define _QUICKLOOKUI_H_
 
-@interface QLPreviewPanel : NSPanel
-+ (BOOL) sharedPreviewPanelExists;
-@end
+#import <QuickLookUI/QLPreviewItem.h>
+#import <QuickLookUI/QLPreviewPanel.h>
+#import <QuickLookUI/QLPreviewView.h>
+
+#endif

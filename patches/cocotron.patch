@@ -498,6 +498,145 @@ index 2251b642cf3414d8dc168b0ad982266dba1ec957..8f1a9d0d53e4f0b6c55dfc987dbacc44
  - (CGFloat) pointSize {
      return _pointSize;
  }
+diff --git a/AppKit/NSFontDescriptor.m b/AppKit/NSFontDescriptor.m
+index 02e282ee2a0fef6f2ea00a4620a0b30c2e1b15e6..9facafc5299832f418bedc55809db5f440964c80 100644
+--- a/AppKit/NSFontDescriptor.m
++++ b/AppKit/NSFontDescriptor.m
+@@ -19,6 +19,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <AppKit/NSFontDescriptor.h>
+ #import <AppKit/NSRaise.h>
++#import <AppKit/NSFont.h>
++#import <AppKit/NSFontManager.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSSet.h>
+ #import <Foundation/NSDictionary.h>
+ #import <Foundation/NSString.h>
+ #import <Foundation/NSValue.h>
+@@ -187,13 +191,26 @@ const NSFontWeight NSFontWeightRegular = 0x0000000000000000;
+ }
+ 
+ - (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
+-    NSUnimplementedMethod();
+-    return nil;
++    NSMutableArray *matches = [NSMutableArray array];
++    for (NSString *name in [[NSFontManager sharedFontManager] availableFonts]) {
++        NSFont *font = [NSFont fontWithName: name size: [self pointSize] > 0 ? [self pointSize] : 12];
++        if (!font) continue;
++        NSFontDescriptor *candidate = [font fontDescriptor];
++        if (!candidate) continue;
++        BOOL match = YES;
++        for (NSString *key in (keys ?: [NSSet setWithArray: [_attributes allKeys]])) {
++            id wanted = [_attributes objectForKey: key];
++            id actual = [candidate objectForKey: key];
++            if (wanted && ![wanted isEqual: actual]) { match = NO; break; }
++        }
++        if (match) [matches addObject: candidate];
++    }
++    return matches;
+ }
+ 
+ - (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
+-    NSUnimplementedMethod();
+-    return nil;
++    NSArray *matches = [self matchingFontDescriptorsWithMandatoryKeys: keys];
++    return [matches count] ? [matches objectAtIndex: 0] : nil;
+ }
+ 
+ @end
+diff --git a/AppKit/NSFontManager.m b/AppKit/NSFontManager.m
+index 345689e98f33cec1848bf693f965ca701b381d44..1b09bc570d1b76c4bedc619642f06a1897a36391 100644
+--- a/AppKit/NSFontManager.m
++++ b/AppKit/NSFontManager.m
+@@ -428,32 +428,44 @@ static Class _fontPanelFactory;
+     return [NSFont fontWithName: [font fontName] size: size];
+ }
+ 
+-- (BOOL) _canConvertFont: (NSFont *) font
+-             toHaveTrait: (NSFontTraitMask) addTraits
+-{
+-    NSFontFamily *family =
+-            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
+-    NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
+-    NSFontTraitMask traits = [typeface traits];
+-
+-    if (addTraits & NSItalicFontMask) {
+-        traits |= NSItalicFontMask;
+-    }
+-
+-    if (addTraits & NSBoldFontMask) {
+-        traits |= NSBoldFontMask;
++static NSFontTypeface *typefaceByAddingTraits(NSFont *font,
++                                            NSFontTraitMask addTraits) {
++    NSString *name = [font fontName];
++    NSFontFamily *family = [NSFontFamily fontFamilyWithTypefaceName: name];
++    NSFontTypeface *typeface = [family typefaceWithName: name];
++    if (family == nil) {
++        // A requested family can render through the display's font fallback
++        // without its original name appearing in the list of installed faces.
++        family = [NSFontFamily fontFamilyWithName: name];
+     }
+ 
+-    if (addTraits & NSUnboldFontMask) {
++    NSFontTraitMask traits = [typeface traits];
++    if (addTraits & NSItalicFontMask)
++        traits = (traits & ~NSUnitalicFontMask) | NSItalicFontMask;
++    if (addTraits & NSBoldFontMask)
++        traits = (traits & ~NSUnboldFontMask) | NSBoldFontMask;
++    if (addTraits & NSUnboldFontMask)
+         traits &= ~NSBoldFontMask;
+-    }
+-
+-    if (addTraits & NSUnitalicFontMask) {
++    if (addTraits & NSUnitalicFontMask)
+         traits &= ~NSItalicFontMask;
++
++    NSFontTraitMask negativeTraits = NSUnboldFontMask | NSUnitalicFontMask;
++    NSFontTypeface *match = [family typefaceWithTraits: traits];
++    if (match != nil)
++        return match;
++
++    // Some backends omit negative traits when describing a regular face.
++    for (NSFontTypeface *candidate in [family typefaces]) {
++        if (([candidate traits] & ~negativeTraits) == (traits & ~negativeTraits))
++            return candidate;
+     }
++    return nil;
++}
+ 
+-    NSFontTypeface *newface = [family typefaceWithTraits: traits];
+-    return newface != nil;
++- (BOOL) _canConvertFont: (NSFont *) font
++             toHaveTrait: (NSFontTraitMask) addTraits
++{
++    return font != nil && typefaceByAddingTraits(font, addTraits) != nil;
+ }
+ 
+ - (NSFont *) convertFont: (NSFont *) font
+@@ -463,22 +475,7 @@ static Class _fontPanelFactory;
+         return nil;
+     }
+ 
+-    NSFontFamily *family =
+-            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
+-    NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
+-    NSFontTraitMask traits = [typeface traits];
+-    NSFontTypeface *newface;
+-
+-    if (addTraits & NSItalicFontMask)
+-        traits |= NSItalicFontMask;
+-    if (addTraits & NSBoldFontMask)
+-        traits |= NSBoldFontMask;
+-    if (addTraits & NSUnboldFontMask)
+-        traits &= ~NSBoldFontMask;
+-    if (addTraits & NSUnitalicFontMask)
+-        traits &= ~NSItalicFontMask;
+-
+-    newface = [family typefaceWithTraits: traits];
++    NSFontTypeface *newface = typefaceByAddingTraits(font, addTraits);
+ 
+     if (newface != nil) {
+         return [NSFont fontWithName: [newface name] size: [font pointSize]];
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
 index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e098588880 100644
 --- a/AppKit/NSImage.m
@@ -1056,6 +1195,56 @@ index 083962756b66fa3b59292becb3086e9be911710d..f750f26bb00c190646995f270e63eaba
  + (NSOpenGLPixelFormat *) defaultPixelFormat {
      NSOpenGLPixelFormatAttribute attributes[] = {0};
  
+diff --git a/AppKit/NSOutlineView.m b/AppKit/NSOutlineView.m
+index de801524613b198796414060b3d025232f859b32..d511042642e7553dfdb63892d06b7e017bdf2ced 100644
+--- a/AppKit/NSOutlineView.m
++++ b/AppKit/NSOutlineView.m
+@@ -78,6 +78,11 @@ NSString *const NSOutlineViewDisclosureButtonKey =
+ 
+ @end
+ 
++@interface NSTableView (NSOutlineViewCellLayout)
++- (BOOL) _layoutCellViewAtColumn: (NSInteger) column row: (NSInteger) row;
++- (NSRect) _frameOfCellViewAtColumn: (NSInteger) column row: (NSInteger) row;
++@end
++
+ @implementation NSOutlineView
+ 
+ static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
+@@ -797,6 +802,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+     return result;
+ }
+ 
++- (NSView *) _newCellViewForColumn: (NSTableColumn *) column row: (NSInteger) row {
++    if ([_delegate respondsToSelector: @selector(outlineView:viewForTableColumn:item:)])
++        return [_delegate outlineView: self viewForTableColumn: column item: [self itemAtRow: row]];
++    return nil;
++}
++
++- (NSRect) _frameOfCellViewAtColumn: (NSInteger) column row: (NSInteger) row {
++    NSRect frame = [super _frameOfCellViewAtColumn: column row: row];
++    if ([_tableColumns objectAtIndex: column] == _outlineTableColumn &&
++            [self isExpandable: [self itemAtRow: row]]) {
++        NSRect marker = [self frameOfOutlineCellAtRow: row];
++        CGFloat inset = MAX(0, NSMaxX(marker) - NSMinX(frame));
++        frame.origin.x += inset;
++        frame.size.width = MAX(0, frame.size.width - inset);
++    }
++    return frame;
++}
++
+ - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect {
+     // FIXME: This should be changed to just call super, then draw the markers
+     // But there are some fine differences with _adjustedFrame in NSTableView
+@@ -819,7 +842,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+                 [[NSColor keyboardFocusIndicatorColor] setStroke];
+                 NSFrameRectWithWidth(_editingBorder, 2.0);
+             }
+-        } else {
++        } else if (![self _layoutCellViewAtColumn: drawThisColumn row: row]) {
+             NSCell *dataCell = [self preparedCellAtColumn: drawThisColumn
+                                                       row: row];
+             [dataCell drawWithFrame: [self frameOfCellAtColumn: drawThisColumn
 diff --git a/AppKit/NSParagraphStyle.m b/AppKit/NSParagraphStyle.m
 index 09d92da67379c4b549d5ba689a71ceeeb0fa2afa..2e9a9f6b7dea567f717bf114533ecbedbfc5b5c8 100644
 --- a/AppKit/NSParagraphStyle.m
@@ -1264,6 +1453,20 @@ index ca0410bc4324353e4bc9ff4a68f3d7ba1db5ee58..7c8689e4618a4d824624144f269d1e2b
  - (NSSearchFieldCell *) _searchCell {
      return [self cell];
  }
+diff --git a/AppKit/NSSliderCell.m b/AppKit/NSSliderCell.m
+index 828ed99c63c5d76fa982b468f329ac2171e4f8a4..05c397ab329ebbf68393b8a60d4b0fda5f6582a5 100644
+--- a/AppKit/NSSliderCell.m
++++ b/AppKit/NSSliderCell.m
+@@ -278,8 +278,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ - (NSRect) trackRect {
+-    NSUnimplementedMethod();
+-    return NSZeroRect;
++    return [self _sliderRect];
+ }
+ 
+ - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
 diff --git a/AppKit/NSSplitView.m b/AppKit/NSSplitView.m
 index 58c95c2567cbf16a5c717370c2e407898f290c6e..01f0de5d71b9e6d542c8fee6a20dd6b5dc20643f 100644
 --- a/AppKit/NSSplitView.m
@@ -1461,6 +1664,25 @@ index b43504981db3ec2778525f6a1be6dcb4fe7b6f91..39415bb7170a1d4db59264b33454eb57
  }
  
  @end
+diff --git a/AppKit/NSTableCellView.m b/AppKit/NSTableCellView.m
+index f86c20c2a7b7bde5f78cd0c4adc4e4bc410fb2d4..e118c2f77f85fefc23966adda0a3f31901c24dda 100644
+--- a/AppKit/NSTableCellView.m
++++ b/AppKit/NSTableCellView.m
+@@ -20,6 +20,14 @@
+ #import <AppKit/NSTableCellView.h>
+ 
+ @implementation NSTableCellView
++@synthesize imageView = _imageView;
++@synthesize textField = _textField;
++@synthesize objectValue = _objectValue;
++
++- (void) dealloc {
++    [_objectValue release];
++    [super dealloc];
++}
+ 
+ - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+ {
 diff --git a/AppKit/NSTableColumn.m b/AppKit/NSTableColumn.m
 index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca31309e4d40b8 100644
 --- a/AppKit/NSTableColumn.m
@@ -1877,7 +2099,7 @@ index 824bd7e90c5c4a92bc52d62d193381965a3c4c34..65c285234ee8e985ab96125a89ba84a4
  #if DEBUGLAYOUTGLYPHSINLAYOUTMANAGER
              NSLog(@"_scanRect is zero - bailing...");
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b878f8398 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..70ff0405a8508498191cd1cefce3828ba387f23f 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
 @@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -1906,6 +2128,17 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
  static BOOL NSViewLayersEnabled = YES;
  static BOOL NSShowAllViews = NO;
  
+@@ -179,8 +187,8 @@ typedef struct __VFlags {
+         //[coder encodeObject: _backgroundFilters
+         //             forKey: @"NSViewBackgroundFilters"];
+         [coder encodeObject: _animations forKey: @"NSViewAnimations"];
+-        //[coder encodeBool: _canDrawConcurrently
+-        //           forKey: @"NSViewCanDrawConcurrently"];
++        [coder encodeBool: _canDrawConcurrently
++                   forKey: @"NSViewCanDrawConcurrently"];
+         [coder encodeBool: _wantsLayer forKey: @"NSViewIsLayerTreeHost"];
+         [coder encodeInteger: _layerContentsRedrawPolicy
+                       forKey: @"NSViewLayerContentsRedrawPolicy"];
 @@ -432,6 +440,7 @@ typedef struct __VFlags {
  }
  
@@ -2050,7 +2283,29 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
          } else {
              [[_superview layer] replaceSublayer: _layer with: value];
              [_layer release];
-@@ -2134,17 +2185,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2114,9 +2165,10 @@ static NSView *viewBeingPrinted = nil;
+            (_window != nil && ![self isHiddenOrHasHiddenAncestor]);
+ }
+ 
++// Concurrent drawing is only a hint; Cocotron always draws views serially
++// on the main thread, so just remember the value for callers and archives.
+ - (BOOL) canDrawConcurrently {
+-    NSUnimplementedMethod();
+-    return NO;
++    return _canDrawConcurrently;
+ }
+ 
+ - (void) viewWillDraw {
+@@ -2124,7 +2176,7 @@ static NSView *viewBeingPrinted = nil;
+ }
+ 
+ - (void) setCanDrawConcurrently: (BOOL) canDraw {
+-    NSUnimplementedMethod();
++    _canDrawConcurrently = canDraw;
+ }
+ 
+ - (void) _lockFocusInContext: (NSGraphicsContext *) context {
+@@ -2134,17 +2186,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -2082,7 +2337,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
          } else {
              context = windowContext;
          }
-@@ -2202,7 +2256,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2257,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -2091,7 +2346,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2314,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2315,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -2099,7 +2354,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2365,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2366,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -2110,7 +2365,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2440,24 +2499,30 @@ static NSView *viewBeingPrinted = nil;
+@@ -2440,24 +2500,30 @@ static NSView *viewBeingPrinted = nil;
  
          CGContextClipToRect(graphicsPort, rect);
  
@@ -2158,7 +2413,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0de3196d3875f038a14d0fb22e7488b
          }
  
          [self unlockFocus];
-@@ -2486,8 +2551,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +2552,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -3240,6 +3495,41 @@ index 5231496d3a5d070e576bb2a7161e25843a44b6b3..84a68c81212c91d12d3ee359487ad8b9
  - (NSString *) title;
  - (NSAttributedString *) attributedTitle;
  - (NSString *) mnemonic;
+diff --git a/AppKit/include/AppKit/NSOpenGLView.h b/AppKit/include/AppKit/NSOpenGLView.h
+index 83b8fb8fd933d72eee802753c7b55a01859f6b94..ef5f343938fe7173dd2b41b8efda3dc7378c1738 100644
+--- a/AppKit/include/AppKit/NSOpenGLView.h
++++ b/AppKit/include/AppKit/NSOpenGLView.h
+@@ -26,8 +26,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     NSOpenGLPixelFormat *_pixelFormat;
+     NSOpenGLContext *_context;
+     BOOL _needsReshape;
++    BOOL _wantsBestResolutionOpenGLSurface;
++    BOOL _wantsExtendedDynamicRangeOpenGLSurface;
+ }
+ 
++@property BOOL wantsBestResolutionOpenGLSurface;
++@property BOOL wantsExtendedDynamicRangeOpenGLSurface;
++
++- (NSRect) convertRectToBacking: (NSRect) rect;
++- (NSPoint) convertPointToBacking: (NSPoint) point;
++
+ + (NSOpenGLPixelFormat *) defaultPixelFormat;
+ 
+ - (id) initWithFrame: (NSRect) frame
+diff --git a/AppKit/include/AppKit/NSOutlineView.h b/AppKit/include/AppKit/NSOutlineView.h
+index 7c64380206243f4b8b0369a6cccb6a5a32889146..c5621a566cc9423d56972512b6fe3bf86ad6a28a 100644
+--- a/AppKit/include/AppKit/NSOutlineView.h
++++ b/AppKit/include/AppKit/NSOutlineView.h
+@@ -130,6 +130,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+         willDisplayOutlineCell: cell
+                 forTableColumn: (NSTableColumn *) tableColumn
+                           item: item;
++@optional
++- (NSView *) outlineView: (NSOutlineView *) outlineView
++      viewForTableColumn: (NSTableColumn *) column item: (id) item;
+ @end
+ 
+ @interface NSObject (NSOutlineView_notifications)
 diff --git a/AppKit/include/AppKit/NSRunningApplication.h b/AppKit/include/AppKit/NSRunningApplication.h
 index c577764b2a7593be8e787f564151ac4c64e6ac29..299c9b59cb935416af80a58976bf12d419d48d64 100644
 --- a/AppKit/include/AppKit/NSRunningApplication.h
@@ -3371,6 +3661,26 @@ index 912b5e93336b284bf7cc26406cb344c8c624fe48..2d27990a9303156004926955d29e736e
  - (NSFont *) font;
  - (NSTabViewType) tabViewType;
  - (NSTabPosition) tabPosition;
+diff --git a/AppKit/include/AppKit/NSTableCellView.h b/AppKit/include/AppKit/NSTableCellView.h
+index bf43c9fa9e0424400177d63f47fd31c902f97ccc..3c3f6e8f97ace46eb6e3a531b357a17fb5f0efa3 100644
+--- a/AppKit/include/AppKit/NSTableCellView.h
++++ b/AppKit/include/AppKit/NSTableCellView.h
+@@ -19,5 +19,14 @@
+ 
+ #import <AppKit/NSView.h>
+ 
+-@interface NSTableCellView : NSView
++@class NSImageView, NSTextField;
++
++@interface NSTableCellView : NSView {
++    NSImageView *_imageView;
++    NSTextField *_textField;
++    id _objectValue;
++}
++@property(assign) NSImageView *imageView;
++@property(assign) NSTextField *textField;
++@property(retain) id objectValue;
+ @end
 diff --git a/AppKit/include/AppKit/NSTableColumn.h b/AppKit/include/AppKit/NSTableColumn.h
 index 08a13a2dd63ac4164de1520590859594e14c9dd8..c733c4b8a37916d7d4aa504da03d4ecdc6cd2bdb 100644
 --- a/AppKit/include/AppKit/NSTableColumn.h
@@ -3489,32 +3799,19 @@ index 58e92d34ac8b50f129c91535e6f175f70bfaff65..8f689f10ac87fcea43a01492b484d3ea
  - (NSDictionary *) selectedTextAttributes;
  - (NSArray *) selectedRanges;
  - (NSParagraphStyle *) defaultParagraphStyle;
-diff --git a/AppKit/include/AppKit/NSOpenGLView.h b/AppKit/include/AppKit/NSOpenGLView.h
-index 83b8fb8fd933d72eee802753c7b55a01859f6b94..ef5f343938fe7173dd2b41b8efda3dc7378c1738 100644
---- a/AppKit/include/AppKit/NSOpenGLView.h
-+++ b/AppKit/include/AppKit/NSOpenGLView.h
-@@ -26,8 +26,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-     NSOpenGLPixelFormat *_pixelFormat;
-     NSOpenGLContext *_context;
-     BOOL _needsReshape;
-+    BOOL _wantsBestResolutionOpenGLSurface;
-+    BOOL _wantsExtendedDynamicRangeOpenGLSurface;
- }
- 
-+@property BOOL wantsBestResolutionOpenGLSurface;
-+@property BOOL wantsExtendedDynamicRangeOpenGLSurface;
-+
-+- (NSRect) convertRectToBacking: (NSRect) rect;
-+- (NSPoint) convertPointToBacking: (NSPoint) point;
-+
- + (NSOpenGLPixelFormat *) defaultPixelFormat;
- 
- - (id) initWithFrame: (NSRect) frame
 diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
-index edb456272c4baf4148106aadd5dc949fb037ce1b..cb142eb1da7e543321e43f9f4f04b4fd9f0c1f9b 100644
+index edb456272c4baf4148106aadd5dc949fb037ce1b..6db90f00f78fc44b16766d1b24eb2977444bd11f 100644
 --- a/AppKit/include/AppKit/NSView.h
 +++ b/AppKit/include/AppKit/NSView.h
-@@ -131,8 +131,12 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -122,6 +122,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+     NSFocusRingType _focusRingType;
+ 
+     BOOL _wantsLayer;
++    BOOL _canDrawConcurrently;
+     CALayer *_layer;
+     NSArray *_contentFilters;
+     CIFilter *_compositingFilter;
+@@ -131,8 +132,12 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
      NSDictionary *_animations;
  
      CALayerContext *_layerContext;
@@ -3527,7 +3824,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..cb142eb1da7e543321e43f9f4f04b4fd
      NSLayoutPriority _horizontalContentHuggingPriority;
      NSLayoutPriority _verticalContentHuggingPriority;
      NSLayoutPriority _horizontalContentCompressionResistancePriority;
-@@ -141,6 +145,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -141,6 +146,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
      NSAppearance *_appearance;
  }
  
@@ -3536,7 +3833,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..cb142eb1da7e543321e43f9f4f04b4fd
  @property(class, readonly) BOOL requiresConstraintBasedLayout;
  @property BOOL translatesAutoresizingMaskIntoConstraints;
  
-@@ -338,6 +344,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -338,6 +345,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
  - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy;
  - (void) setLayerContentsRedrawPolicy:
          (NSViewLayerContentsRedrawPolicy) newPolicy;
@@ -3643,6 +3940,82 @@ index bf84986d29fca1f572ce7479f654d160767b0550..e90c8c31325582f174c65d2c44a8c7ed
  - (void) hideOtherApplications;
  
  - (NSInteger) extendPowerOffBy: (NSInteger) milliseconds;
+diff --git a/AppKit/nib.subproj/NSIBObjectData.m b/AppKit/nib.subproj/NSIBObjectData.m
+index 701887ba7aab639d53e49092a9e8fe6d7d945170..4236ee7d2cb3d637e8f424dd52ccde3d271bfff8 100644
+--- a/AppKit/nib.subproj/NSIBObjectData.m
++++ b/AppKit/nib.subproj/NSIBObjectData.m
+@@ -144,7 +144,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+         }
+ 
+         _fileOwner = [[keyed decodeObjectForKey: @"NSRoot"] retain];
+-        if ([_fileOwner isKindOfClass: [NSCustomObject class]]) {
++        if (owner != nil && [_fileOwner isKindOfClass: [NSCustomObject class]]) {
+             if (_fileOwner != owner) {
+                 id formerFileOwner = [_fileOwner autorelease];
+                 _fileOwner = [owner retain];
+@@ -180,7 +180,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+             id aValue = objectValues[i];
+             id replacement = nil;
+ 
+-            if (aValue == owner && [aKey isKindOfClass: [NSCustomObject class]]) {
++            if (aValue == _fileOwner && [aKey isKindOfClass: [NSCustomObject class]]) {
+                 replacement = [aKey createCustomInstance];
+             }
+ 
+@@ -547,7 +547,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+ 
+ - (void) buildConnectionsWithNameTable: (NSDictionary *) nameTable {
+     id owner = [nameTable objectForKey: NSNibOwner];
+-    if (_fileOwner != owner) {
++    if (owner != nil && _fileOwner != owner) {
+         [self replaceObject: _fileOwner withObject: owner];
+         id formerOwner = [_fileOwner autorelease];
+         _fileOwner = [owner retain];
+diff --git a/AppKit/nib.subproj/NSNib.m b/AppKit/nib.subproj/NSNib.m
+index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8f69fc915 100644
+--- a/AppKit/nib.subproj/NSNib.m
++++ b/AppKit/nib.subproj/NSNib.m
+@@ -37,8 +37,8 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+ - initWithCoder: (NSCoder *) coder {
+     if ([coder allowsKeyedCoding]) {
+         _data = [[coder decodeObjectForKey: @"NSNibFileData"] retain];
++        _flags._isKeyed = [coder decodeBoolForKey: @"NSNibFileIsKeyed"];
+ 
+-        // TODO: NSNibFileIsKeyed
+         // NSNibFileUseParentBundle
+         // NSNibFileBundleName
+         // NSNibFileImages
+@@ -60,6 +60,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+         [sounds release];
+     }
+ 
++    _allObjects = [NSMutableArray new];
+     return self;
+ }
+ 
+@@ -259,6 +260,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+ 
+         [_nameTable release];
+         _nameTable = nil;
++        [_allObjects removeAllObjects];
+     }
+ 
+     return (objectData != nil);
+@@ -270,9 +272,11 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+ 
+     NSMutableArray *topLevelObjects =
+             (objects != NULL ? [[NSMutableArray alloc] init] : nil);
+-    NSDictionary *nameTable = [NSDictionary
+-            dictionaryWithObjectsAndKeys: owner, NSNibOwner, topLevelObjects,
+-                                          NSNibTopLevelObjects, nil];
++    NSMutableDictionary *nameTable = [NSMutableDictionary dictionary];
++    if (owner != nil)
++        [nameTable setObject: owner forKey: NSNibOwner];
++    if (topLevelObjects != nil)
++        [nameTable setObject: topLevelObjects forKey: NSNibTopLevelObjects];
+     BOOL result = [self instantiateNibWithExternalNameTable: nameTable];
+ 
+     if (objects != NULL) {
 diff --git a/AppKit/private-include/AppKit/NSTextInput_Internal.h b/AppKit/private-include/AppKit/NSTextInput_Internal.h
 index c4839cae6a7ad2f1613a9769367cb1eec3150513..2f451b8deed01ab55ff2235ee23448f6c287cf33 100644
 --- a/AppKit/private-include/AppKit/NSTextInput_Internal.h
@@ -3775,6 +4148,23 @@ index db8869c8a018632592aee3abeb12b48730351283..5299586988feeb70f0e03cce67abe387
 +    }
 +    CGContextSetTextMatrix(context, textMatrix);
  }
+diff --git a/CoreGraphics/CGDirectDisplay.m b/CoreGraphics/CGDirectDisplay.m
+index e213b066082c33891006891e068aac512cb463fe..cdc255ca44037b8607a83f37802888a760e8496e 100644
+--- a/CoreGraphics/CGDirectDisplay.m
++++ b/CoreGraphics/CGDirectDisplay.m
+@@ -53,6 +53,12 @@ static NSDisplay *currentDisplay(void) {
+     return [cls currentDisplay];
+ }
+ 
++Boolean CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display) {
++    // Cocotron has no accelerated display compositor.
++    (void) display;
++    return false;
++}
++
+ CGDirectDisplayID CGMainDisplayID(void) {
+     NSDisplay *display = currentDisplay();
+     if (!display)
 diff --git a/CoreGraphics/CGEvent.m b/CoreGraphics/CGEvent.m
 index a09c912c80cf3c2d2020dc7ade3def9e8c4ad586..12af7857f79a04c49f77146ae04ebd25370d60a4 100644
 --- a/CoreGraphics/CGEvent.m
@@ -3796,35 +4186,6 @@ index a09c912c80cf3c2d2020dc7ade3def9e8c4ad586..12af7857f79a04c49f77146ae04ebd25
  CGEventTimestamp CGEventGetTimestamp(CGEventRef event)
  {
  	CGEvent* e = (CGEvent*) event;
-diff --git a/CoreGraphics/CGDirectDisplay.m b/CoreGraphics/CGDirectDisplay.m
-index e213b066082c33891006891e068aac512cb463fe..cdc255ca44037b8607a83f37802888a760e8496e 100644
---- a/CoreGraphics/CGDirectDisplay.m
-+++ b/CoreGraphics/CGDirectDisplay.m
-@@ -53,6 +53,12 @@ static NSDisplay *currentDisplay(void) {
-     return [cls currentDisplay];
- }
- 
-+Boolean CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display) {
-+    // Cocotron has no accelerated display compositor.
-+    (void) display;
-+    return false;
-+}
-+
- CGDirectDisplayID CGMainDisplayID(void) {
-     NSDisplay *display = currentDisplay();
-     if (!display)
-diff --git a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
-index dd3f54791e15682a27e026268e0ac746a8414fdd..fd28b830cf74901caaa502098be3752eb995ef78 100644
---- a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
-+++ b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
-@@ -24,6 +24,7 @@ COREGRAPHICS_EXPORT CGError CGCaptureAllDisplays(void);
- COREGRAPHICS_EXPORT CGError CGReleaseAllDisplays(void);
- 
- COREGRAPHICS_EXPORT CGDirectDisplayID CGMainDisplayID(void);
-+COREGRAPHICS_EXPORT Boolean CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display);
- 
- COREGRAPHICS_EXPORT CGError
- CGGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *onlineDisplays,
 diff --git a/CoreGraphics/CMakeLists.txt b/CoreGraphics/CMakeLists.txt
 index e702dfb37df39956ea80e289901812d751a78d6f..164fc98e61af570ec2a9422b444e53444195ba23 100644
 --- a/CoreGraphics/CMakeLists.txt
@@ -3853,6 +4214,18 @@ index 973670ba9ef73b978abe508db9f142d074676757..8ece2d6d8dc5f31af74b4c19cbdbfa69
  COREGRAPHICS_EXPORT void CGContextSetShouldSmoothFonts(CGContextRef context,
                                                         bool yesOrNo);
  
+diff --git a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
+index dd3f54791e15682a27e026268e0ac746a8414fdd..fd28b830cf74901caaa502098be3752eb995ef78 100644
+--- a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
++++ b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
+@@ -24,6 +24,7 @@ COREGRAPHICS_EXPORT CGError CGCaptureAllDisplays(void);
+ COREGRAPHICS_EXPORT CGError CGReleaseAllDisplays(void);
+ 
+ COREGRAPHICS_EXPORT CGDirectDisplayID CGMainDisplayID(void);
++COREGRAPHICS_EXPORT Boolean CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID display);
+ 
+ COREGRAPHICS_EXPORT CGError
+ CGGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *onlineDisplays,
 diff --git a/CoreText/CMakeLists.txt b/CoreText/CMakeLists.txt
 index 1ec116205be6c18fb9dd1ed2d00360144f2198f1..64f62918da3fd2d1351e50cd43d9aa942a365e58 100644
 --- a/CoreText/CMakeLists.txt
@@ -5089,335 +5462,3 @@ index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87c
 +	target_include_directories(QuartzCore_arm64_firstpass PRIVATE
 +		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
 +endif ()
-diff --git a/AppKit/NSFontDescriptor.m b/AppKit/NSFontDescriptor.m
-index 02e282ee2a0fef6f2ea00a4620a0b30c2e1b15e6..9facafc5299832f418bedc55809db5f440964c80 100644
---- a/AppKit/NSFontDescriptor.m
-+++ b/AppKit/NSFontDescriptor.m
-@@ -19,6 +19,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
- 
- #import <AppKit/NSFontDescriptor.h>
- #import <AppKit/NSRaise.h>
-+#import <AppKit/NSFont.h>
-+#import <AppKit/NSFontManager.h>
-+#import <Foundation/NSArray.h>
-+#import <Foundation/NSSet.h>
- #import <Foundation/NSDictionary.h>
- #import <Foundation/NSString.h>
- #import <Foundation/NSValue.h>
-@@ -187,13 +191,26 @@ const NSFontWeight NSFontWeightRegular = 0x0000000000000000;
- }
- 
- - (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
--    NSUnimplementedMethod();
--    return nil;
-+    NSMutableArray *matches = [NSMutableArray array];
-+    for (NSString *name in [[NSFontManager sharedFontManager] availableFonts]) {
-+        NSFont *font = [NSFont fontWithName: name size: [self pointSize] > 0 ? [self pointSize] : 12];
-+        if (!font) continue;
-+        NSFontDescriptor *candidate = [font fontDescriptor];
-+        if (!candidate) continue;
-+        BOOL match = YES;
-+        for (NSString *key in (keys ?: [NSSet setWithArray: [_attributes allKeys]])) {
-+            id wanted = [_attributes objectForKey: key];
-+            id actual = [candidate objectForKey: key];
-+            if (wanted && ![wanted isEqual: actual]) { match = NO; break; }
-+        }
-+        if (match) [matches addObject: candidate];
-+    }
-+    return matches;
- }
- 
- - (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
--    NSUnimplementedMethod();
--    return nil;
-+    NSArray *matches = [self matchingFontDescriptorsWithMandatoryKeys: keys];
-+    return [matches count] ? [matches objectAtIndex: 0] : nil;
- }
- 
- @end
-diff --git a/AppKit/NSFontManager.m b/AppKit/NSFontManager.m
-index 345689e98f33cec1848bf693f965ca701b381d44..1b09bc570d1b76c4bedc619642f06a1897a36391 100644
---- a/AppKit/NSFontManager.m
-+++ b/AppKit/NSFontManager.m
-@@ -428,32 +428,44 @@ static Class _fontPanelFactory;
-     return [NSFont fontWithName: [font fontName] size: size];
- }
- 
--- (BOOL) _canConvertFont: (NSFont *) font
--             toHaveTrait: (NSFontTraitMask) addTraits
--{
--    NSFontFamily *family =
--            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
--    NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
--    NSFontTraitMask traits = [typeface traits];
--
--    if (addTraits & NSItalicFontMask) {
--        traits |= NSItalicFontMask;
--    }
--
--    if (addTraits & NSBoldFontMask) {
--        traits |= NSBoldFontMask;
-+static NSFontTypeface *typefaceByAddingTraits(NSFont *font,
-+                                            NSFontTraitMask addTraits) {
-+    NSString *name = [font fontName];
-+    NSFontFamily *family = [NSFontFamily fontFamilyWithTypefaceName: name];
-+    NSFontTypeface *typeface = [family typefaceWithName: name];
-+    if (family == nil) {
-+        // A requested family can render through the display's font fallback
-+        // without its original name appearing in the list of installed faces.
-+        family = [NSFontFamily fontFamilyWithName: name];
-     }
- 
--    if (addTraits & NSUnboldFontMask) {
-+    NSFontTraitMask traits = [typeface traits];
-+    if (addTraits & NSItalicFontMask)
-+        traits = (traits & ~NSUnitalicFontMask) | NSItalicFontMask;
-+    if (addTraits & NSBoldFontMask)
-+        traits = (traits & ~NSUnboldFontMask) | NSBoldFontMask;
-+    if (addTraits & NSUnboldFontMask)
-         traits &= ~NSBoldFontMask;
--    }
--
--    if (addTraits & NSUnitalicFontMask) {
-+    if (addTraits & NSUnitalicFontMask)
-         traits &= ~NSItalicFontMask;
-+
-+    NSFontTraitMask negativeTraits = NSUnboldFontMask | NSUnitalicFontMask;
-+    NSFontTypeface *match = [family typefaceWithTraits: traits];
-+    if (match != nil)
-+        return match;
-+
-+    // Some backends omit negative traits when describing a regular face.
-+    for (NSFontTypeface *candidate in [family typefaces]) {
-+        if (([candidate traits] & ~negativeTraits) == (traits & ~negativeTraits))
-+            return candidate;
-     }
-+    return nil;
-+}
- 
--    NSFontTypeface *newface = [family typefaceWithTraits: traits];
--    return newface != nil;
-+- (BOOL) _canConvertFont: (NSFont *) font
-+             toHaveTrait: (NSFontTraitMask) addTraits
-+{
-+    return font != nil && typefaceByAddingTraits(font, addTraits) != nil;
- }
- 
- - (NSFont *) convertFont: (NSFont *) font
-@@ -463,22 +475,7 @@ static Class _fontPanelFactory;
-         return nil;
-     }
- 
--    NSFontFamily *family =
--            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
--    NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
--    NSFontTraitMask traits = [typeface traits];
--    NSFontTypeface *newface;
--
--    if (addTraits & NSItalicFontMask)
--        traits |= NSItalicFontMask;
--    if (addTraits & NSBoldFontMask)
--        traits |= NSBoldFontMask;
--    if (addTraits & NSUnboldFontMask)
--        traits &= ~NSBoldFontMask;
--    if (addTraits & NSUnitalicFontMask)
--        traits &= ~NSItalicFontMask;
--
--    newface = [family typefaceWithTraits: traits];
-+    NSFontTypeface *newface = typefaceByAddingTraits(font, addTraits);
- 
-     if (newface != nil) {
-         return [NSFont fontWithName: [newface name] size: [font pointSize]];
-diff --git a/AppKit/NSSliderCell.m b/AppKit/NSSliderCell.m
-index 828ed99c63c5d76fa982b468f329ac2171e4f8a4..05c397ab329ebbf68393b8a60d4b0fda5f6582a5 100644
---- a/AppKit/NSSliderCell.m
-+++ b/AppKit/NSSliderCell.m
-@@ -278,8 +278,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
- }
- 
- - (NSRect) trackRect {
--    NSUnimplementedMethod();
--    return NSZeroRect;
-+    return [self _sliderRect];
- }
- 
- - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
-diff --git a/AppKit/NSOutlineView.m b/AppKit/NSOutlineView.m
-index de801524613b198796414060b3d025232f859b32..d511042642e7553dfdb63892d06b7e017bdf2ced 100644
---- a/AppKit/NSOutlineView.m
-+++ b/AppKit/NSOutlineView.m
-@@ -78,6 +78,11 @@ NSString *const NSOutlineViewDisclosureButtonKey =
- 
- @end
- 
-+@interface NSTableView (NSOutlineViewCellLayout)
-+- (BOOL) _layoutCellViewAtColumn: (NSInteger) column row: (NSInteger) row;
-+- (NSRect) _frameOfCellViewAtColumn: (NSInteger) column row: (NSInteger) row;
-+@end
-+
- @implementation NSOutlineView
- 
- static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
-@@ -797,6 +802,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
-     return result;
- }
- 
-+- (NSView *) _newCellViewForColumn: (NSTableColumn *) column row: (NSInteger) row {
-+    if ([_delegate respondsToSelector: @selector(outlineView:viewForTableColumn:item:)])
-+        return [_delegate outlineView: self viewForTableColumn: column item: [self itemAtRow: row]];
-+    return nil;
-+}
-+
-+- (NSRect) _frameOfCellViewAtColumn: (NSInteger) column row: (NSInteger) row {
-+    NSRect frame = [super _frameOfCellViewAtColumn: column row: row];
-+    if ([_tableColumns objectAtIndex: column] == _outlineTableColumn &&
-+            [self isExpandable: [self itemAtRow: row]]) {
-+        NSRect marker = [self frameOfOutlineCellAtRow: row];
-+        CGFloat inset = MAX(0, NSMaxX(marker) - NSMinX(frame));
-+        frame.origin.x += inset;
-+        frame.size.width = MAX(0, frame.size.width - inset);
-+    }
-+    return frame;
-+}
-+
- - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect {
-     // FIXME: This should be changed to just call super, then draw the markers
-     // But there are some fine differences with _adjustedFrame in NSTableView
-@@ -819,7 +842,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
-                 [[NSColor keyboardFocusIndicatorColor] setStroke];
-                 NSFrameRectWithWidth(_editingBorder, 2.0);
-             }
--        } else {
-+        } else if (![self _layoutCellViewAtColumn: drawThisColumn row: row]) {
-             NSCell *dataCell = [self preparedCellAtColumn: drawThisColumn
-                                                       row: row];
-             [dataCell drawWithFrame: [self frameOfCellAtColumn: drawThisColumn
-diff --git a/AppKit/NSTableCellView.m b/AppKit/NSTableCellView.m
-index f86c20c2a7b7bde5f78cd0c4adc4e4bc410fb2d4..e118c2f77f85fefc23966adda0a3f31901c24dda 100644
---- a/AppKit/NSTableCellView.m
-+++ b/AppKit/NSTableCellView.m
-@@ -20,6 +20,14 @@
- #import <AppKit/NSTableCellView.h>
- 
- @implementation NSTableCellView
-+@synthesize imageView = _imageView;
-+@synthesize textField = _textField;
-+@synthesize objectValue = _objectValue;
-+
-+- (void) dealloc {
-+    [_objectValue release];
-+    [super dealloc];
-+}
- 
- - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
- {
-diff --git a/AppKit/include/AppKit/NSOutlineView.h b/AppKit/include/AppKit/NSOutlineView.h
-index 7c64380206243f4b8b0369a6cccb6a5a32889146..c5621a566cc9423d56972512b6fe3bf86ad6a28a 100644
---- a/AppKit/include/AppKit/NSOutlineView.h
-+++ b/AppKit/include/AppKit/NSOutlineView.h
-@@ -130,6 +130,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
-         willDisplayOutlineCell: cell
-                 forTableColumn: (NSTableColumn *) tableColumn
-                           item: item;
-+@optional
-+- (NSView *) outlineView: (NSOutlineView *) outlineView
-+      viewForTableColumn: (NSTableColumn *) column item: (id) item;
- @end
- 
- @interface NSObject (NSOutlineView_notifications)
-diff --git a/AppKit/include/AppKit/NSTableCellView.h b/AppKit/include/AppKit/NSTableCellView.h
-index bf43c9fa9e0424400177d63f47fd31c902f97ccc..3c3f6e8f97ace46eb6e3a531b357a17fb5f0efa3 100644
---- a/AppKit/include/AppKit/NSTableCellView.h
-+++ b/AppKit/include/AppKit/NSTableCellView.h
-@@ -19,5 +19,14 @@
- 
- #import <AppKit/NSView.h>
- 
--@interface NSTableCellView : NSView
-+@class NSImageView, NSTextField;
-+
-+@interface NSTableCellView : NSView {
-+    NSImageView *_imageView;
-+    NSTextField *_textField;
-+    id _objectValue;
-+}
-+@property(assign) NSImageView *imageView;
-+@property(assign) NSTextField *textField;
-+@property(retain) id objectValue;
- @end
-diff --git a/AppKit/nib.subproj/NSNib.m b/AppKit/nib.subproj/NSNib.m
-index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8f69fc915 100644
---- a/AppKit/nib.subproj/NSNib.m
-+++ b/AppKit/nib.subproj/NSNib.m
-@@ -37,8 +37,8 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
- - initWithCoder: (NSCoder *) coder {
-     if ([coder allowsKeyedCoding]) {
-         _data = [[coder decodeObjectForKey: @"NSNibFileData"] retain];
-+        _flags._isKeyed = [coder decodeBoolForKey: @"NSNibFileIsKeyed"];
- 
--        // TODO: NSNibFileIsKeyed
-         // NSNibFileUseParentBundle
-         // NSNibFileBundleName
-         // NSNibFileImages
-@@ -60,6 +60,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
-         [sounds release];
-     }
- 
-+    _allObjects = [NSMutableArray new];
-     return self;
- }
- 
-@@ -259,6 +260,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
- 
-         [_nameTable release];
-         _nameTable = nil;
-+        [_allObjects removeAllObjects];
-     }
- 
-     return (objectData != nil);
-@@ -270,9 +272,11 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
- 
-     NSMutableArray *topLevelObjects =
-             (objects != NULL ? [[NSMutableArray alloc] init] : nil);
--    NSDictionary *nameTable = [NSDictionary
--            dictionaryWithObjectsAndKeys: owner, NSNibOwner, topLevelObjects,
--                                          NSNibTopLevelObjects, nil];
-+    NSMutableDictionary *nameTable = [NSMutableDictionary dictionary];
-+    if (owner != nil)
-+        [nameTable setObject: owner forKey: NSNibOwner];
-+    if (topLevelObjects != nil)
-+        [nameTable setObject: topLevelObjects forKey: NSNibTopLevelObjects];
-     BOOL result = [self instantiateNibWithExternalNameTable: nameTable];
- 
-     if (objects != NULL) {
-diff --git a/AppKit/nib.subproj/NSIBObjectData.m b/AppKit/nib.subproj/NSIBObjectData.m
-index 701887ba7aab639d53e49092a9e8fe6d7d945170..4236ee7d2cb3d637e8f424dd52ccde3d271bfff8 100644
---- a/AppKit/nib.subproj/NSIBObjectData.m
-+++ b/AppKit/nib.subproj/NSIBObjectData.m
-@@ -144,7 +144,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
-         }
- 
-         _fileOwner = [[keyed decodeObjectForKey: @"NSRoot"] retain];
--        if ([_fileOwner isKindOfClass: [NSCustomObject class]]) {
-+        if (owner != nil && [_fileOwner isKindOfClass: [NSCustomObject class]]) {
-             if (_fileOwner != owner) {
-                 id formerFileOwner = [_fileOwner autorelease];
-                 _fileOwner = [owner retain];
-@@ -180,7 +180,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
-             id aValue = objectValues[i];
-             id replacement = nil;
- 
--            if (aValue == owner && [aKey isKindOfClass: [NSCustomObject class]]) {
-+            if (aValue == _fileOwner && [aKey isKindOfClass: [NSCustomObject class]]) {
-                 replacement = [aKey createCustomInstance];
-             }
- 
-@@ -547,7 +547,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
- 
- - (void) buildConnectionsWithNameTable: (NSDictionary *) nameTable {
-     id owner = [nameTable objectForKey: NSNibOwner];
--    if (_fileOwner != owner) {
-+    if (owner != nil && _fileOwner != owner) {
-         [self replaceObject: _fileOwner withObject: owner];
-         id formerOwner = [_fileOwner autorelease];
-         _fileOwner = [owner retain];
