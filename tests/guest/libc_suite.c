@@ -304,7 +304,10 @@ static void test_time(void) {
     CHECK(gettimeofday(&tv, 0) == 0 && tv.tv_sec > 1600000000 && tv.tv_usec < 1000000);
 
     mach_timebase_info_data_t tb;
-    CHECK(mach_timebase_info(&tb) == 0 && tb.numer == 125 && tb.denom == 3);
+    uint64_t frequency;
+    __asm__("mrs %0, cntfrq_el0" : "=r"(frequency));
+    CHECK(mach_timebase_info(&tb) == 0 && tb.denom != 0 &&
+          frequency * tb.numer == 1000000000ULL * tb.denom);
     uint64_t m0 = mach_absolute_time();
     nanosleep(&nap, 0);
     uint64_t m1 = mach_absolute_time();
