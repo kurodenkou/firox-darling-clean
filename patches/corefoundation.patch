@@ -60,18 +60,19 @@ index 6b558125b62bbe102413406030f3ceff18058b6b..ab1831c6fcaffef00fd8e5c6d226f9c3
          __CFInitializing = 0;
          __CFInitialized = 1;
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 27864ad4471f304e582659131c54ad43a3bf79bb..fa1acfad86b195464151b1485a86888c9ca6e9dd 100644
+index 27864ad4471f304e582659131c54ad43a3bf79bb..cdb2feec5fe57eaaeb05743919c733863020c394 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -123,6 +123,7 @@ set(cf_sources
+@@ -123,6 +123,8 @@ set(cf_sources
  	NSCache.m
  	NSCalendar.m
  	NSCFType.m
 +	NSConstantLiterals.m
++	SwiftRuntimeCompatibility.c
  	NSConstantString.m
  	NSData.m
  	NSDateComponents.m
-@@ -173,6 +174,17 @@ generate_sdk_framework(CoreFoundation
+@@ -173,6 +175,17 @@ generate_sdk_framework(CoreFoundation
      HEADER "include/CoreFoundation"
  )
  
@@ -89,7 +90,7 @@ index 27864ad4471f304e582659131c54ad43a3bf79bb..fa1acfad86b195464151b1485a86888c
  add_separated_framework(CoreFoundation
  	CURRENT_VERSION
  	SOURCES
-@@ -182,15 +194,7 @@ add_separated_framework(CoreFoundation
+@@ -182,15 +195,7 @@ add_separated_framework(CoreFoundation
  		objc
  		system
  		icucore
@@ -106,7 +107,7 @@ index 27864ad4471f304e582659131c54ad43a3bf79bb..fa1acfad86b195464151b1485a86888c
  )
  
  if (TARGET_i386)
-@@ -206,6 +210,26 @@ endif (TARGET_x86_64)
+@@ -206,6 +211,26 @@ endif (TARGET_x86_64)
  
  set_source_files_properties(${cf_c_sources} PROPERTIES COMPILE_FLAGS "-x objective-c")
  
@@ -678,6 +679,101 @@ index 51254ef77f5af8c627bd4674f5d2b3f7ddd5d056..f952d8f585d5189be82c239ec8675643
          _count++;
      }
  
+diff --git a/SwiftRuntimeCompatibility.c b/SwiftRuntimeCompatibility.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..11a76493a562c973e3f585a755f8af8524e23870
+--- /dev/null
++++ b/SwiftRuntimeCompatibility.c
+@@ -0,0 +1,89 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// Swift runtime entry points that Swift releases after 5.2 added to
++// libswiftCore. Darling ships Swift 5.2's prebuilt runtime in /usr/lib/swift,
++// which links this library; when an app binds one of these to libswiftCore,
++// Darling's dyld looks for it in libswiftCore's dependencies (see
++// ImageLoaderMachOCompressed::resolveTwolevel in dyld.patch) and finds it
++// here. The names are Swift-mangled, so each gets its exact symbol name with
++// an asm label ("_" is the Mach-O prefix).
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <dispatch/dispatch.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include "CFPriv.h"
++
++#define SWIFT_EXPORT __attribute__((visibility("default")))
++
++static intptr_t osVersion[3];
++
++static void readOSVersion(void *context) {
++	CFDictionaryRef dict = _CFCopySystemVersionDictionary();
++	if (dict == NULL)
++		return;
++
++	CFStringRef version = CFDictionaryGetValue(dict, _kCFSystemVersionProductVersionKey);
++	char buffer[64];
++	if (version != NULL && CFGetTypeID(version) == CFStringGetTypeID() &&
++		CFStringGetCString(version, buffer, sizeof(buffer), kCFStringEncodingASCII)) {
++		char *p = buffer;
++		for (int i = 0; i < 3 && *p != '\0'; i++) {
++			osVersion[i] = strtol(p, &p, 10);
++			if (*p == '.')
++				p++;
++			else
++				break;
++		}
++	}
++	CFRelease(dict);
++}
++
++static bool isOSVersionAtLeast(intptr_t major, intptr_t minor, intptr_t patch) {
++	static dispatch_once_t once;
++	dispatch_once_f(&once, NULL, readOSVersion);
++
++	if (osVersion[0] != major)
++		return osVersion[0] > major;
++	if (osVersion[1] != minor)
++		return osVersion[1] > minor;
++	return osVersion[2] >= patch;
++}
++
++// Swift.(_stdlib_isOSVersionAtLeastOrVariantVersionAtLeast)(Builtin.Word,
++// Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word, Builtin.Word)
++// -> Builtin.Int1, which #available calls in code built for macOS and Mac
++// Catalyst at once (Swift 5.9 and later). The variant (Catalyst) version
++// only applies to Catalyst processes, which Darling doesn't run.
++SWIFT_EXPORT bool swift_stdlib_isOSVersionAtLeastOrVariantVersionAtLeast(
++		intptr_t major, intptr_t minor, intptr_t patch,
++		intptr_t variantMajor, intptr_t variantMinor, intptr_t variantPatch)
++	__asm__("_$ss042_stdlib_isOSVersionAtLeastOrVariantVersiondE0yBi1_Bw_BwBwBwBwBwtF");
++
++bool swift_stdlib_isOSVersionAtLeastOrVariantVersionAtLeast(
++		intptr_t major, intptr_t minor, intptr_t patch,
++		intptr_t variantMajor, intptr_t variantMinor, intptr_t variantPatch)
++{
++	(void) variantMajor;
++	(void) variantMinor;
++	(void) variantPatch;
++	return isOSVersionAtLeast(major, minor, patch);
++}
 diff --git a/include/CoreFoundation/NSInvocationInternal.h b/include/CoreFoundation/NSInvocationInternal.h
 index 0db45eb9773d9730fc6602f31b3f9717178defdf..abb297a7110bf798487bde5674f64d2f2e88f6b4 100644
 --- a/include/CoreFoundation/NSInvocationInternal.h
