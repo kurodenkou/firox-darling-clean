@@ -3,10 +3,18 @@ Upstream: https://github.com/darlinghq/darling-foundation.git @ 55a4341b470c2a56
 Apply inside src/external/foundation (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 961a33b3231871ab31b4f729f53141eccd721fc9..873e03412312f159104c1b8b44fc9e46ff199333 100644
+index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d6188870fcf0ed8 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -324,3 +324,18 @@ target_link_libraries(defaults Foundation)
+@@ -125,6 +125,7 @@ set(foundation_sources
+ 	src/NSNotification.m
+ 	src/NSNotificationQueue.m
+ 	src/NSNumberFormatter.m
++	src/NSConstantIntegerNumber.m
+ 	src/NSNumber.m
+ 	src/NSObjCRuntime.m
+ 	src/NSObjectInternal.m
+@@ -324,3 +325,18 @@ target_link_libraries(defaults Foundation)
  install(TARGETS defaults DESTINATION libexec/darling/usr/bin)
  install(FILES tools/defaults.1 DESTINATION libexec/darling/usr/share/man/man1)
  
@@ -25,6 +33,21 @@ index 961a33b3231871ab31b4f729f53141eccd721fc9..873e03412312f159104c1b8b44fc9e46
 +		icucore_arm64_firstpass cxx_arm64_firstpass cxxabi_arm64_firstpass
 +		xml2_arm64_firstpass z_arm64_firstpass)
 +endif ()
+diff --git a/include/Foundation/NSExtensionContext.h b/include/Foundation/NSExtensionContext.h
+index 266855b9bba6fa4e2c7419f3cf6055f78e7ca333..ac5823ba8062cb773457e38000fa8a20fe5b11f9 100644
+--- a/include/Foundation/NSExtensionContext.h
++++ b/include/Foundation/NSExtensionContext.h
+@@ -24,6 +24,10 @@ FOUNDATION_EXPORT NSString * const NSExtensionItemsAndErrorsKey;
+ 
+ /* Undocumented */
+ FOUNDATION_EXPORT NSString * const NSExtensionPointName;
++
++// An app extension's main: there are no extension hosts here, so it says so
++// and exits
++FOUNDATION_EXPORT int NSExtensionMain(int argc, char *argv[]);
+ /* End undocumented */
+ 
+ /* Theres more constants but they are only for iOS */
 diff --git a/include/Foundation/NSLayoutConstraint.h b/include/Foundation/NSLayoutConstraint.h
 index 4ea7d67a71033c6d1959d2f6c1d4b67e277445bc..8c5b70aee615e763289c69926899413ec053b662 100644
 --- a/include/Foundation/NSLayoutConstraint.h
@@ -72,6 +95,24 @@ index dad45a5f054571693e4ab86dd70f2221df570636..366dd0c43421640b49d419f50c80a6e4
  - (NSString *)negativeFormat;
  - (void)setNegativeFormat:(NSString *)format;
  - (NSDictionary *)textAttributesForNegativeValues;
+diff --git a/include/Foundation/NSProcessInfo.h b/include/Foundation/NSProcessInfo.h
+index b3742a82ed80565a3c1e19b96fa16a1fd46de929..8a6bf8ead9bc31089ba17af566fed9df2cbdea9f 100644
+--- a/include/Foundation/NSProcessInfo.h
++++ b/include/Foundation/NSProcessInfo.h
+@@ -50,8 +50,13 @@ NSOperatingSystemVersion;
+ - (NSOperatingSystemVersion)operatingSystemVersion;
+ - (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)version;
+ 
++// Low Power Mode (macOS 12): never on here
++@property (readonly, getter=isLowPowerModeEnabled) BOOL lowPowerModeEnabled;
++
+ @end
+ 
++FOUNDATION_EXPORT NSString * const NSProcessInfoPowerStateDidChangeNotification;
++
+ @interface NSProcessInfo (NSProcessInfoPlatform)
+ -(BOOL)isMacCatalystApp;
+ -(BOOL)isiOSAppOnMac;
 diff --git a/src/NSBetweenPredicateOperator.m b/src/NSBetweenPredicateOperator.m
 index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a3b6e602d 100644
 --- a/src/NSBetweenPredicateOperator.m
@@ -108,6 +149,111 @@ index aa2fdfbff15fff6003987c21d4d0b3df4766ebf6..d3ed8af09513b7569315ca9938217b8a
      }
  
      switch (_variant)
+diff --git a/src/NSConstantIntegerNumber.m b/src/NSConstantIntegerNumber.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..a038feb81566749512c96072ee0e4ef4533119d1
+--- /dev/null
++++ b/src/NSConstantIntegerNumber.m
+@@ -0,0 +1,99 @@
++//
++//  NSConstantIntegerNumber.m
++//  Foundation
++//
++//  Darling: the class of the constant numbers clang lays out in an app's own
++//  data for integer literals such as @42 when it targets macOS 11 and later
++//  (section __objc_intobj). NSConstantArray and NSConstantDictionary, for
++//  @[...] and @{...}, are in CoreFoundation.
++//
++//  The objects aren't allocated, retained or released: this class only reads
++//  what the compiler wrote after the isa, so the ivars must stay in this order
++//  (64-bit layout, as Transmission 4.1.4's literals show):
++//
++//      isa, const char *encoding (an @encode string: "i", "q", "Q"...),
++//      long long value
++//
++//  NSNumber's own hash, isEqual:, compare: and the CFNumber bridge work from
++//  objCType, longLongValue and doubleValue, which are implemented here.
++//
++
++#import <Foundation/NSValue.h>
++#import <Foundation/NSString.h>
++#import "NSObjectInternal.h"
++
++@interface NSConstantIntegerNumber : NSNumber {
++    const char *_encoding;
++    long long _value;
++}
++@end
++
++@implementation NSConstantIntegerNumber
++
++SINGLETON_RR()
++
++- (id) copyWithZone: (NSZone *) zone {
++    return self;
++}
++
++- (BOOL) isUnsigned {
++    switch (_encoding ? _encoding[0] : 'q') {
++        case 'C': case 'S': case 'I': case 'L': case 'Q':
++            return YES;
++        default:
++            return NO;
++    }
++}
++
++- (const char *) objCType {
++    return _encoding ? _encoding : "q";
++}
++
++- (void) getValue: (void *) buffer {
++    switch (_encoding ? _encoding[0] : 'q') {
++        case 'c': *(char *) buffer = (char) _value; break;
++        case 'C': *(unsigned char *) buffer = (unsigned char) _value; break;
++        case 's': *(short *) buffer = (short) _value; break;
++        case 'S': *(unsigned short *) buffer = (unsigned short) _value; break;
++        case 'i': *(int *) buffer = (int) _value; break;
++        case 'I': *(unsigned int *) buffer = (unsigned int) _value; break;
++        case 'l': *(long *) buffer = (long) _value; break;
++        case 'L': *(unsigned long *) buffer = (unsigned long) _value; break;
++        case 'Q': *(unsigned long long *) buffer = (unsigned long long) _value; break;
++        default: *(long long *) buffer = _value; break;
++    }
++}
++
++- (char) charValue { return (char) _value; }
++- (unsigned char) unsignedCharValue { return (unsigned char) _value; }
++- (short) shortValue { return (short) _value; }
++- (unsigned short) unsignedShortValue { return (unsigned short) _value; }
++- (int) intValue { return (int) _value; }
++- (unsigned int) unsignedIntValue { return (unsigned int) _value; }
++- (long) longValue { return (long) _value; }
++- (unsigned long) unsignedLongValue { return (unsigned long) _value; }
++- (long long) longLongValue { return _value; }
++- (unsigned long long) unsignedLongLongValue { return (unsigned long long) _value; }
++- (NSInteger) integerValue { return (NSInteger) _value; }
++- (NSUInteger) unsignedIntegerValue { return (NSUInteger) _value; }
++- (BOOL) boolValue { return _value != 0; }
++
++- (float) floatValue {
++    return [self isUnsigned] ? (float) (unsigned long long) _value : (float) _value;
++}
++
++- (double) doubleValue {
++    return [self isUnsigned] ? (double) (unsigned long long) _value : (double) _value;
++}
++
++- (NSString *) descriptionWithLocale: (id) locale {
++    return [self isUnsigned]
++        ? [NSString stringWithFormat: @"%llu", (unsigned long long) _value]
++        : [NSString stringWithFormat: @"%lld", _value];
++}
++
++- (NSString *) description {
++    return [self descriptionWithLocale: nil];
++}
++
++@end
 diff --git a/src/NSCustomPredicateOperator.m b/src/NSCustomPredicateOperator.m
 index cafce8b8b333f54dea5af622d07e8f8b39fe2334..9d5c225314305355ba067ad7bd09f87f5a22fbf5 100644
 --- a/src/NSCustomPredicateOperator.m
@@ -134,6 +280,23 @@ index 8e8104441b8c68f0f9cafd5aa84bc2c23cc80c73..7184505f27ac9617067adf2b8ca6efa9
          return _negate ^ eq;
      }
  
+diff --git a/src/NSExtensionContext.m b/src/NSExtensionContext.m
+index 45a731a779d66009e1cc65432299c361fe27c120..6cfa679e9452dff31eb972274b5d2619b5b9f577 100644
+--- a/src/NSExtensionContext.m
++++ b/src/NSExtensionContext.m
+@@ -25,6 +25,12 @@ NSString * const NSExtensionItemsAndErrorsKey = @"NSExtensionItemsAndErrorsKey";
+ 
+ /* Undocumented */
+ NSString * const NSExtensionPointName = @"NSExtensionPointName";
++
++int NSExtensionMain(int argc, char *argv[])
++{
++    NSLog(@"%s: app extensions aren't supported here", argc > 0 ? argv[0] : "NSExtensionMain");
++    return 1;
++}
+ /* End undocumented */
+ 
+ @implementation NSExtensionContext
 diff --git a/src/NSGeometry.m b/src/NSGeometry.m
 index 8975e5742b7ada3e2eb500b4f0389fe9d3c7069c..f4f99504f362ddfd4d321b36ced412e5d1fb77e6 100644
 --- a/src/NSGeometry.m
@@ -420,6 +583,33 @@ index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e5
  - (NSString *)negativeFormat
  {
      return _attributes[@"negativeFormat"];
+diff --git a/src/NSProcessInfo.m b/src/NSProcessInfo.m
+index 1c21f176da2ac2c455aeeff103108c18ceeb74d6..16103347c4998c1c94f6e7145bfbbe436117de7c 100644
+--- a/src/NSProcessInfo.m
++++ b/src/NSProcessInfo.m
+@@ -16,6 +16,8 @@
+ #import "NSConnectionInternal.h"
+ #import "NSObjectInternal.h"
+ #import <dispatch/dispatch.h>
++
++NSString * const NSProcessInfoPowerStateDidChangeNotification = @"NSProcessInfoPowerStateDidChangeNotification";
+ #import <crt_externs.h>
+ #import <sys/param.h>
+ #import <unistd.h>
+@@ -294,6 +296,13 @@ SINGLETON_RR()
+     return amt;
+ }
+ 
++// Low Power Mode is a macOS 12 power setting; there's none here, so it's
++// never on and NSProcessInfoPowerStateDidChangeNotification is never posted
++- (BOOL)isLowPowerModeEnabled
++{
++    return NO;
++}
++
+ - (NSTimeInterval)systemUptime
+ {
+     struct timeval t;
 diff --git a/src/NSRange.m b/src/NSRange.m
 index 75cd2b810f27c25e75e7ab9d832ae64cb38a659c..aa68b80c7838d1a17ff6d80479bd266c889a9399 100644
 --- a/src/NSRange.m

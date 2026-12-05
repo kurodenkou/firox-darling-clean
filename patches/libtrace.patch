@@ -31,3 +31,28 @@ index a272b00e973ae5fa7e2c4ceafb22a8e82b309a70..836c9fc780c743008a58635d0a26b1bf
  
  install(TARGETS system_trace DESTINATION libexec/darling/usr/lib/system)
  install(FILES libsystem_trace/org.puredarwin.os_log.asl DESTINATION libexec/darling/private/etc/asl)
+diff --git a/libsystem_trace/os_log.c b/libsystem_trace/os_log.c
+index 7239f3ce67349208f91f409871d326fc5b3c1803..740f4c94743960a6816e01d7058f7713f2e4dd91 100644
+--- a/libsystem_trace/os_log.c
++++ b/libsystem_trace/os_log.c
+@@ -153,3 +153,20 @@ bool os_log_is_enabled(os_log_t log) {
+ bool os_log_is_debug_enabled(os_log_t log) {
+ 	return os_log_type_enabled(log, OS_LOG_TYPE_DEBUG);
+ }
++
++// macOS 11's os_log_debug(), os_log_error() and os_log_fault() call these,
++// with the same arguments as _os_log_impl (the type already set to match)
++void
++_os_log_debug_impl(void *dso, os_log_t log, os_log_type_t type, const char *format, uint8_t *buf, uint32_t size) {
++	_os_log_impl(dso, log, type, format, buf, size);
++}
++
++void
++_os_log_error_impl(void *dso, os_log_t log, os_log_type_t type, const char *format, uint8_t *buf, uint32_t size) {
++	_os_log_impl(dso, log, type, format, buf, size);
++}
++
++void
++_os_log_fault_impl(void *dso, os_log_t log, os_log_type_t type, const char *format, uint8_t *buf, uint32_t size) {
++	_os_log_impl(dso, log, type, format, buf, size);
++}

@@ -26,6 +26,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <unistd.h>
 #include <algorithm>
 #include <memory>
+#include <copyfile.h>
 #include <errno.h>
 #include <iconv.h>
 #include <alloca.h>
@@ -133,6 +134,46 @@ OSStatus FSDeleteObject(const FSRef* fsref)
 		return noErr;
 	}
 	return fnfErr;
+}
+
+// Copy SOURCE (a file or a folder, with what's in it) into DESTDIR, named
+// DESTNAME (or as it is); TARGET, if given, refers to the copy. OPTIONS
+// (kFSFileOperationOverwrite...) aren't supported: an existing copy is an error.
+OSStatus FSCopyObjectSync(const FSRef* source, const FSRef* destDir, CFStringRef destName, FSRef* target, OptionBits options)
+{
+	std::string from, dest;
+
+	if (!source || !destDir)
+		return paramErr;
+	if (!FSRefMakePath(source, from) || !FSRefMakePath(destDir, dest))
+		return fnfErr;
+
+	if (dest.empty() || dest.back() != '/')
+		dest += '/';
+	if (destName != NULL)
+	{
+		CFIndex size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(destName), kCFStringEncodingUTF8) + 1;
+		std::unique_ptr<char[]> name(new char[size]);
+		if (!CFStringGetCString(destName, name.get(), size, kCFStringEncodingUTF8))
+			return paramErr;
+		dest += name.get();
+	}
+	else
+	{
+		std::string base = from;
+		while (base.size() > 1 && base.back() == '/')
+			base.pop_back();
+		dest += base.substr(base.rfind('/') + 1);
+	}
+
+	if (::access(dest.c_str(), F_OK) == 0)
+		return dupFNErr;
+	if (copyfile(from.c_str(), dest.c_str(), NULL, COPYFILE_ALL | COPYFILE_RECURSIVE) != 0)
+		return makeOSStatus(errno);
+
+	if (target != NULL)
+		return FSPathMakeRef((const uint8_t*) dest.c_str(), target, NULL);
+	return noErr;
 }
 
 OSStatus FSRefMakePath(const FSRef* fsref, uint8_t* path, uint32_t maxSize)

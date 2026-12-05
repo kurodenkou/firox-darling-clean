@@ -21,3 +21,9 @@
 
 const CFStringRef kQLThumbnailOptionIconModeKey = CFSTR("IconMode");
 const CFStringRef kQLThumbnailOptionScaleFactorKey = CFSTR("QLThumbnailOptionScaleFactor");
+
+// Properties of a preview a generator returns (QLPreviewRequestSetDataRepresentation)
+const CFStringRef kQLPreviewPropertyMIMETypeKey = CFSTR("MimeType");
+const CFStringRef kQLPreviewPropertyTextEncodingNameKey = CFSTR("TextEncoding");
+const CFStringRef kQLPreviewPropertyAttachmentsKey = CFSTR("Attachments");
+const CFStringRef kQLPreviewPropertyAttachmentDataKey = CFSTR("AttachmentData");

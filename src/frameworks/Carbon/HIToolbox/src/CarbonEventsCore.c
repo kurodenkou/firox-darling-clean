@@ -29,6 +29,20 @@ static void initme(void) {
     verbose = getenv("STUB_VERBOSE") != NULL;
 }
 
+// The modifier keys held down right now (Carbon's cmdKey, shiftKey...
+// bits). Darling doesn't track them here: none.
+UInt32 GetCurrentKeyModifiers(void)
+{
+    if (verbose) puts("STUB: GetCurrentKeyModifiers called");
+	return 0;
+}
+
+UInt32 GetCurrentEventKeyModifiers(void)
+{
+    if (verbose) puts("STUB: GetCurrentEventKeyModifiers called");
+	return 0;
+}
+
 OSStatus CallNextEventHandler(EventHandlerCallRef a, EventRef b)
 {
     if (verbose) puts("STUB: CallNextEventHandler called");
