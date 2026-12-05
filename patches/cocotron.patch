@@ -887,6 +887,33 @@ index 345689e98f33cec1848bf693f965ca701b381d44..1b09bc570d1b76c4bedc619642f06a18
  
      if (newface != nil) {
          return [NSFont fontWithName: [newface name] size: [font pointSize]];
+diff --git a/AppKit/NSGraphics.m b/AppKit/NSGraphics.m
+index 763f353ad2ba14dbf81779bb139edaeaedde1283..05cceccc68fd077fa1d8774ba5dfc7eef8904f2c 100644
+--- a/AppKit/NSGraphics.m
++++ b/AppKit/NSGraphics.m
+@@ -105,6 +105,22 @@ void NSRectFillListWithColors(const NSRect *rects, NSColor **colors, int count)
+     CGContextRestoreGState(context);
+ }
+ 
++void NSRectFillListWithColorsUsingOperation(const NSRect *rects,
++                                            NSColor *const *colors,
++                                            NSInteger count,
++                                            NSCompositingOperation operation)
++{
++    CGContextRef context = NSCurrentGraphicsPort();
++
++    CGContextSaveGState(context);
++    CGContextSetBlendMode(context, blendModeForCompositeOp(operation));
++    for (NSInteger i = 0; i < count; i++) {
++        [colors[i] setFill];
++        CGContextFillRect(context, rects[i]);
++    }
++    CGContextRestoreGState(context);
++}
++
+ void NSRectFillListWithGrays(const NSRect *rects, const CGFloat *grays,
+                              int count)
+ {
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
 index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e098588880 100644
 --- a/AppKit/NSImage.m
@@ -4487,6 +4514,21 @@ index c51443887ad08016c0ec625626e4bd55cbbaad89..1c322d24261606847daf54a1ec6a95cc
  - (void) setRefusesFirstResponder: (BOOL) flag;
  - (void) setFormatter: (NSFormatter *) formatter;
  - (void) setLineBreakMode: (NSLineBreakMode) value;
+diff --git a/AppKit/include/AppKit/NSGraphics.h b/AppKit/include/AppKit/NSGraphics.h
+index 302c4dba88590d85ffaf8b7fa7ac91412bb1b398..58c8efd6a3e6cdd42ccd48173a835311c6e3dbf4 100644
+--- a/AppKit/include/AppKit/NSGraphics.h
++++ b/AppKit/include/AppKit/NSGraphics.h
+@@ -98,6 +98,10 @@ APPKIT_EXPORT void NSRectClip(NSRect rect);
+ 
+ APPKIT_EXPORT void NSRectFillListWithColors(const NSRect *rects,
+                                             NSColor **colors, int count);
++APPKIT_EXPORT void
++NSRectFillListWithColorsUsingOperation(const NSRect *rects,
++                                       NSColor *const *colors, NSInteger count,
++                                       NSCompositingOperation operation);
+ APPKIT_EXPORT void NSRectFillListWithGrays(const NSRect *rects,
+                                            const CGFloat *grays, int count);
+ APPKIT_EXPORT void NSRectFillList(const NSRect *rects, int count);
 diff --git a/AppKit/include/AppKit/NSImage.h b/AppKit/include/AppKit/NSImage.h
 index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..3d1b19832a9ffe672330d3c8414326ba6287d431 100644
 --- a/AppKit/include/AppKit/NSImage.h
@@ -5374,7 +5416,7 @@ index aaeca76249aa6277cb7c6a5750e54c1d5d00b98e..e5df21619f6702972d5bba9ce4955448
 +    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
  }
 diff --git a/CoreGraphics/CGContext.m b/CoreGraphics/CGContext.m
-index db8869c8a018632592aee3abeb12b48730351283..5299586988feeb70f0e03cce67abe3872136836b 100644
+index db8869c8a018632592aee3abeb12b48730351283..1324c94466e66382fab1a29ec5da8f51d0b62f0b 100644
 --- a/CoreGraphics/CGContext.m
 +++ b/CoreGraphics/CGContext.m
 @@ -20,6 +20,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -5385,7 +5427,22 @@ index db8869c8a018632592aee3abeb12b48730351283..5299586988feeb70f0e03cce67abe387
  #import <Onyx2D/O2MutablePath.h>
  
  CGContextRef CGContextRetain(CGContextRef context) {
-@@ -360,6 +361,15 @@ void CGContextSelectFont(CGContextRef context, const char *name, CGFloat size,
+@@ -40,6 +41,14 @@ void CGContextBeginTransparencyLayer(CGContextRef context,
+     O2ContextBeginTransparencyLayer((O2ContextRef)context, (NSDictionary *) unused);
+ }
+ 
++// rect only bounds the layer: apps draw inside it, so a layer the size of
++// the context draws the same.
++void CGContextBeginTransparencyLayerWithRect(CGContextRef context, CGRect rect,
++                                             CFDictionaryRef auxInfo)
++{
++    O2ContextBeginTransparencyLayer((O2ContextRef)context, (NSDictionary *) auxInfo);
++}
++
+ void CGContextEndTransparencyLayer(CGContextRef context) {
+     O2ContextEndTransparencyLayer((O2ContextRef)context);
+ }
+@@ -360,6 +369,15 @@ void CGContextSelectFont(CGContextRef context, const char *name, CGFloat size,
      O2ContextSelectFont((O2ContextRef)context, name, size, encoding);
  }
  
@@ -5401,7 +5458,7 @@ index db8869c8a018632592aee3abeb12b48730351283..5299586988feeb70f0e03cce67abe387
  void CGContextSetShouldSmoothFonts(CGContextRef context, bool yesOrNo) {
      O2ContextSetShouldSmoothFonts((O2ContextRef)context, yesOrNo);
  }
-@@ -613,9 +623,17 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
+@@ -613,9 +631,17 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
      printf("STUB %s\n", __PRETTY_FUNCTION__);
  }
  
@@ -5476,10 +5533,20 @@ index e702dfb37df39956ea80e289901812d751a78d6f..164fc98e61af570ec2a9422b444e5344
 +	target_link_libraries(CoreGraphics_arm64_firstpass PRIVATE IOKit_arm64_firstpass)
 +endif ()
 diff --git a/CoreGraphics/include/CoreGraphics/CGContext.h b/CoreGraphics/include/CoreGraphics/CGContext.h
-index 973670ba9ef73b978abe508db9f142d074676757..8ece2d6d8dc5f31af74b4c19cbdbfa693bdf5255 100644
+index 973670ba9ef73b978abe508db9f142d074676757..32c88647b24d5459201bd466b6ec45fa2f95557d 100644
 --- a/CoreGraphics/include/CoreGraphics/CGContext.h
 +++ b/CoreGraphics/include/CoreGraphics/CGContext.h
-@@ -280,6 +280,8 @@ COREGRAPHICS_EXPORT void CGContextSetFontSize(CGContextRef context,
+@@ -114,6 +114,9 @@ COREGRAPHICS_EXPORT void CGContextSetAllowsAntialiasing(CGContextRef context,
+ // layers
+ COREGRAPHICS_EXPORT void
+ CGContextBeginTransparencyLayer(CGContextRef context, CFDictionaryRef unused);
++COREGRAPHICS_EXPORT void
++CGContextBeginTransparencyLayerWithRect(CGContextRef context, CGRect rect,
++                                        CFDictionaryRef auxInfo);
+ COREGRAPHICS_EXPORT void CGContextEndTransparencyLayer(CGContextRef context);
+ 
+ // path
+@@ -280,6 +283,8 @@ COREGRAPHICS_EXPORT void CGContextSetFontSize(CGContextRef context,
  COREGRAPHICS_EXPORT void CGContextSelectFont(CGContextRef context,
                                               const char *name, CGFloat size,
                                               CGTextEncoding encoding);
