@@ -53,6 +53,8 @@ EventHandlerUPP NewEventHandlerUPP(EventHandlerProcPtr a);
 OSStatus PostEventToQueue(EventQueueRef a, EventRef b, EventPriority c);
 
 OSStatus ReceiveNextEvent(ItemCount a, const EventTypeSpec* b, EventTimeout c, Boolean d, EventRef* e);
+UInt32 GetCurrentKeyModifiers(void);
+UInt32 GetCurrentEventKeyModifiers(void);
 
 void ReleaseEvent(EventRef a);
 OSStatus RemoveEventHandler(EventHandlerRef a);

@@ -223,7 +223,11 @@ CFURLRef CFURLCreateFromFSRef(CFAllocatorRef alloc, struct FSRef* location); // 
 OSStatus FSFindFolder(long vRefNum, OSType folderType, Boolean createFolder, struct FSRef* location);
 OSStatus FSDeleteObject(const FSRef* fsref);
 
-OSStatus FSGetCatalogInfo(const FSRefPtr ref, uint32_t infoBits, struct FSCatalogInfo* infoOut, struct HFSUniStr255* nameOut, FSSpecPtr fsspec, FSRefPtr parentDir);
+// (const FSRef*, as FileManager.cpp defines it: "const FSRefPtr" is a
+// constant pointer instead, which made the definition a C++ overload,
+// exported under a mangled name)
+OSStatus FSGetCatalogInfo(const FSRef* ref, uint32_t infoBits, struct FSCatalogInfo* infoOut, struct HFSUniStr255* nameOut, FSSpecPtr fsspec, FSRef* parentDir);
+OSStatus FSCopyObjectSync(const FSRef* source, const FSRef* destDir, CFStringRef destName, FSRef* target, OptionBits options);
 
 OSErr PBCreateDirectoryUnicodeSync(struct FSRefParam* paramBlock);
 OSErr PBCreateFileUnicodeSync(struct FSRefParam* paramBlock);

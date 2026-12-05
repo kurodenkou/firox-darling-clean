@@ -1205,6 +1205,31 @@ void setupPrefix()
 	setegid(0);
 }
 
+// Has PID exited, waiting to be reaped (a zombie), or is it dying? Its
+// /proc/PID/ns files are gone then, so it can't be joined. In a container
+// whose PID 1 doesn't reap (podman's "sleep infinity", say), a darlingserver
+// that has exited stays a zombie for good.
+static bool processHasExited(pid_t pid)
+{
+	char path[64], *line = NULL;
+	size_t len = 0;
+	char state = 0;
+	FILE *fp;
+
+	snprintf(path, sizeof(path), "/proc/%d/status", pid);
+	fp = fopen(path, "r");
+	if (fp == NULL)
+		return true;
+	while (getline(&line, &len, fp) != -1)
+	{
+		if (sscanf(line, "State: %c", &state) == 1)
+			break;
+	}
+	free(line);
+	fclose(fp);
+	return state == 'Z' || state == 'X' || state == 'x';
+}
+
 pid_t getInitProcess()
 {
 	const char pidFile[] = "/.init.pid";
@@ -1263,6 +1288,14 @@ pid_t getInitProcess()
 		return 0;
 	}
 	free(exeBuf);
+
+	// A darlingserver that has exited but wasn't reaped passes the checks
+	// above, but has no namespaces to join ("Cannot open mnt namespace file")
+	if (processHasExited(pid))
+	{
+		unlink(pidPath);
+		return 0;
+	}
 
 	// Is it owned by the current user?
 	if (g_originalUid != 0)
