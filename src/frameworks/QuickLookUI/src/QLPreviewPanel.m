@@ -25,13 +25,9 @@
 
 static QLPreviewPanel *sharedPanel = nil;
 
-@implementation QLPreviewPanel {
-    id _currentController;
-    id <QLPreviewPanelDataSource> _dataSource;
-    NSInteger _currentPreviewItemIndex;
-    id _displayState;
-    NSTextField *_label;
-}
+// (Its instance variables are in the header: the 32-bit build uses the
+// legacy Objective-C ABI, which doesn't allow them in the @implementation.)
+@implementation QLPreviewPanel
 
 @synthesize dataSource = _dataSource;
 @synthesize displayState = _displayState;

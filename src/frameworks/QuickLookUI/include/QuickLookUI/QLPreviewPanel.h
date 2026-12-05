@@ -48,7 +48,14 @@
 - (void) endPreviewPanelControl: (QLPreviewPanel *) panel;
 @end
 
-@interface QLPreviewPanel : NSPanel
+@interface QLPreviewPanel : NSPanel {
+@private
+    id _currentController;
+    id <QLPreviewPanelDataSource> _dataSource;
+    NSInteger _currentPreviewItemIndex;
+    id _displayState;
+    NSTextField *_label;
+}
 
 + (QLPreviewPanel *) sharedPreviewPanel;
 + (BOOL) sharedPreviewPanelExists;
