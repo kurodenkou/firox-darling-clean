@@ -158,10 +158,10 @@ index 30ac9df2febba7f3fe0f29f06b4e28a1a14e3df2..d5cb383f6244d98d7ead4b04c229d632
  
 diff --git a/NSConstantLiterals.m b/NSConstantLiterals.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..129460af0c22d80abfba4e4b1588bdb24a7b5230
+index 0000000000000000000000000000000000000000..4f9008bd1e43bfd1d753fbbf70bdbd717a517c3c
 --- /dev/null
 +++ b/NSConstantLiterals.m
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,153 @@
 +//
 +//  NSConstantLiterals.m
 +//  CoreFoundation
@@ -303,7 +303,9 @@ index 0000000000000000000000000000000000000000..129460af0c22d80abfba4e4b1588bdb2
 +#if __OBJC2__
 +// The empty array @[] stands for: an NSConstantArray with nothing in it.
 +// (Apps reach it through their GOT, so it must be the object itself.)
-+extern struct objc_class NSConstantArray_class __asm__("_OBJC_CLASS_$_NSConstantArray");
++// (Only its address is used: an opaque type, since <objc/runtime.h> makes
++// struct objc_class unavailable in the modern runtime.)
++extern struct __NSConstantArrayClass NSConstantArray_class __asm__("_OBJC_CLASS_$_NSConstantArray");
 +
 +CF_EXPORT struct {
 +    Class isa;
