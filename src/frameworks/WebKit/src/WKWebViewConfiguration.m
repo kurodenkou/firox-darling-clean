@@ -19,14 +19,45 @@
 
 #import <WebKit/WKWebViewConfiguration.h>
 
+#import <WebKit/WKPreferences.h>
+#import <WebKit/WKWebpagePreferences.h>
+#import <WebKit/WKUserContentController.h>
+
 @implementation WKWebViewConfiguration
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize applicationNameForUserAgent = _applicationNameForUserAgent;
+@synthesize preferences = _preferences;
+@synthesize defaultWebpagePreferences = _defaultWebpagePreferences;
+@synthesize userContentController = _userContentController;
+
+- (instancetype)init
+{
+    self = [super init];
+    if (self) {
+        _preferences = [[WKPreferences alloc] init];
+        _defaultWebpagePreferences = [[WKWebpagePreferences alloc] init];
+        _userContentController = [[WKUserContentController alloc] init];
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (id)copyWithZone:(NSZone *)zone
+{
+    WKWebViewConfiguration *copy = [[[self class] allocWithZone:zone] init];
+    copy.applicationNameForUserAgent = self.applicationNameForUserAgent;
+    copy.preferences = self.preferences;
+    copy.defaultWebpagePreferences = self.defaultWebpagePreferences;
+    copy.userContentController = self.userContentController;
+    return copy;
+}
+
+- (void)dealloc
+{
+    [_applicationNameForUserAgent release];
+    [_preferences release];
+    [_defaultWebpagePreferences release];
+    [_userContentController release];
+    [super dealloc];
 }
 
 @end

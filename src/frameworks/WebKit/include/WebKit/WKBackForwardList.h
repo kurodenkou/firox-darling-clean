@@ -17,8 +17,24 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKBackForwardList : NSObject
+#import <Foundation/Foundation.h>
+
+@class WKBackForwardListItem;
+
+@interface WKBackForwardList : NSObject {
+@private
+    NSArray *_items;
+    NSUInteger _currentIndex;
+}
+
+@property (nonatomic, readonly) WKBackForwardListItem *currentItem;
+@property (nonatomic, readonly) WKBackForwardListItem *backItem;
+@property (nonatomic, readonly) WKBackForwardListItem *forwardItem;
+@property (nonatomic, readonly, copy) NSArray<WKBackForwardListItem *> *backList;
+@property (nonatomic, readonly, copy) NSArray<WKBackForwardListItem *> *forwardList;
+
+- (WKBackForwardListItem *)itemAtIndex:(NSInteger)index;
 
 @end

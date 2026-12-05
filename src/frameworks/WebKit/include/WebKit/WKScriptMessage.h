@@ -17,8 +17,24 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKScriptMessage : NSObject
+#import <Foundation/Foundation.h>
+
+@class WKWebView;
+@class WKContentWorld;
+
+@interface WKScriptMessage : NSObject {
+@private
+    NSString *_name;
+    id _body;
+    WKContentWorld *_world;
+    NSHashTable *_webViewReference;
+}
+
+@property (nonatomic, readonly, copy) NSString *name;
+@property (nonatomic, readonly, retain) id body;
+@property (nonatomic, readonly) WKContentWorld *world;
+@property (nonatomic, readonly, weak) WKWebView *webView;
 
 @end

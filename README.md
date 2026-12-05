@@ -79,6 +79,10 @@ under [releases](https://github.com/darlinghq/darling/releases).
 
 For build instructions, visit [Darling Docs](https://docs.darlinghq.org/build-instructions.html).
 
+The graphical WebKit framework requires the WebKitGTK 4.1 runtime
+(`libwebkit2gtk-4.1.so.0`) in the Linux environment that runs Darling.
+Install `webkit2gtk4.1` on Fedora or `libwebkit2gtk-4.1-0` on Debian.
+
 ### Prefixes
 
 Darling has support for DPREFIXes, which are very similar to WINEPREFIXes. They are virtual “chroot” environments with an macOS-like filesystem structure, where you can install software safely. The default DPREFIX location is `~/.darling`, but this can be changed by exporting an identically named environment variable. A prefix is automatically created and initialized on first use.

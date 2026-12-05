@@ -17,8 +17,25 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKWebViewConfiguration : NSObject
+#import <Foundation/Foundation.h>
+
+@class WKPreferences;
+@class WKWebpagePreferences;
+@class WKUserContentController;
+
+@interface WKWebViewConfiguration : NSObject <NSCopying> {
+@private
+    WKPreferences *_preferences;
+    WKWebpagePreferences *_defaultWebpagePreferences;
+    WKUserContentController *_userContentController;
+    NSString *_applicationNameForUserAgent;
+}
+
+@property (nonatomic, copy) NSString *applicationNameForUserAgent;
+@property (nonatomic, retain) WKPreferences *preferences;
+@property (nonatomic, copy) WKWebpagePreferences *defaultWebpagePreferences;
+@property (nonatomic, retain) WKUserContentController *userContentController;
 
 @end

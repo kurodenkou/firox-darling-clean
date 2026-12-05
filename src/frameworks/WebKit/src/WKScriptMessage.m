@@ -21,12 +21,36 @@
 
 @implementation WKScriptMessage
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize name = _name;
+@synthesize body = _body;
+@synthesize world = _world;
+
+- (instancetype)_initWithName:(NSString *)name body:(id)body webView:(WKWebView *)webView
+    world:(WKContentWorld *)world
+{
+    self = [super init];
+    if (self) {
+        _name = [name copy];
+        _body = [body retain];
+        _world = [world retain];
+        _webViewReference = [[NSHashTable weakObjectsHashTable] retain];
+        [_webViewReference addObject:webView];
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (WKWebView *)webView
+{
+    return [_webViewReference anyObject];
+}
+
+- (void)dealloc
+{
+    [_name release];
+    [_body release];
+    [_world release];
+    [_webViewReference release];
+    [super dealloc];
 }
 
 @end

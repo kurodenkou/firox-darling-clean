@@ -23,7 +23,12 @@
 
 extern NSString *WebArchivePboardType;
 
-@interface WebArchive : NSObject <NSCoding, NSCopying>
+@interface WebArchive : NSObject <NSCoding, NSCopying> {
+@private
+    WebResource *_mainResource;
+    NSArray *_subresources;
+    NSArray *_subframeArchives;
+}
 
 - (instancetype) initWithMainResource: (WebResource *) mainResource
                          subresources: (NSArray *) subresources

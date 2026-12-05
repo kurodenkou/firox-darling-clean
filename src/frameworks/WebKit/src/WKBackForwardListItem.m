@@ -21,12 +21,52 @@
 
 @implementation WKBackForwardListItem
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize URL = _URL;
+@synthesize initialURL = _initialURL;
+@synthesize title = _title;
+
+- (instancetype)_initWithIdentifier:(uint32_t)identifier
+{
+    self = [super init];
+    if (self)
+        _identifier = identifier;
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (uint32_t)_historyIdentifier
+{
+    return _identifier;
+}
+
+- (void)_setURL:(NSURL *)url initialURL:(NSURL *)initialURL title:(NSString *)title
+{
+    NSURL *newURL = [url copy];
+    NSURL *newInitialURL = [initialURL copy];
+    NSString *newTitle = [title copy];
+    [_URL release];
+    [_initialURL release];
+    [_title release];
+    _URL = newURL;
+    _initialURL = newInitialURL;
+    _title = newTitle;
+}
+
+- (void)_recordVisit
+{
+    _lastVisitedTimeInterval = [NSDate timeIntervalSinceReferenceDate];
+}
+
+- (NSTimeInterval)_lastVisitedTimeInterval
+{
+    return _lastVisitedTimeInterval;
+}
+
+- (void)dealloc
+{
+    [_URL release];
+    [_initialURL release];
+    [_title release];
+    [super dealloc];
 }
 
 @end

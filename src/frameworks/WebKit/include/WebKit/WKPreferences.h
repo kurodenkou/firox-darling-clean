@@ -17,8 +17,17 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKPreferences : NSObject
+#import <Foundation/Foundation.h>
+
+@interface WKPreferences : NSObject {
+@private
+    BOOL _javaScriptEnabled;
+    CGFloat _minimumFontSize;
+}
+
+@property (nonatomic) BOOL javaScriptEnabled;
+@property (nonatomic) CGFloat minimumFontSize;
 
 @end

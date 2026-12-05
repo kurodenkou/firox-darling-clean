@@ -17,8 +17,21 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKBackForwardListItem : NSObject
+#import <Foundation/Foundation.h>
+
+@interface WKBackForwardListItem : NSObject {
+@private
+    NSURL *_URL;
+    NSURL *_initialURL;
+    NSString *_title;
+    uint32_t _identifier;
+    NSTimeInterval _lastVisitedTimeInterval;
+}
+
+@property (nonatomic, readonly, copy) NSURL *URL;
+@property (nonatomic, readonly, copy) NSURL *initialURL;
+@property (nonatomic, readonly, copy) NSString *title;
 
 @end
