@@ -539,10 +539,20 @@ index cacd8999aac621c30adf781ef223a6b5d56806e3..805f595842665b0c96e4b26b0d4d3f6e
  }
  
 diff --git a/AppKit/NSDocumentController.m b/AppKit/NSDocumentController.m
-index 70a33ff032038533b2e82d96c6ff035f2471fbfe..7f49205df8118084e9a20f3b79ef0d6ca8c8b127 100644
+index 70a33ff032038533b2e82d96c6ff035f2471fbfe..a3547ee870d3b883835bb2fe9d64c04223aeca25 100644
 --- a/AppKit/NSDocumentController.m
 +++ b/AppKit/NSDocumentController.m
-@@ -96,25 +96,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -28,6 +28,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSWindowController.h>
+ #import <objc/runtime.h>
+ 
++// LaunchServices (CoreServices); its header isn't included here.
++extern Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI);
++
+ @interface _NSUnsupportedDocument : NSObject
+ 
+ - (instancetype) initWithType: (NSString *) type error: (NSError **) error;
+@@ -96,25 +99,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  static NSDocumentController *shared = nil;
  
  + sharedDocumentController {
@@ -588,6 +598,141 @@ index 70a33ff032038533b2e82d96c6ff035f2471fbfe..7f49205df8118084e9a20f3b79ef0d6c
      return self;
  }
  
+@@ -207,17 +216,26 @@ static NSDocumentController *shared = nil;
+     return [set allObjects];
+ }
+ 
++// An exact (case-insensitive) extension match wins over a "*" wildcard,
++// whatever order the types are declared in; files without an extension only
++// match the wildcard.
+ - (NSString *) typeFromFileExtension: (NSString *) extension {
+-    extension = [extension lowercaseString];
++    NSString *wildcard = nil;
++
+     for (NSDictionary *fileType in _fileTypes)
+         for (NSString *name in
+              [fileType objectForKey: @"CFBundleTypeExtensions"]) {
+-            if ([[name lowercaseString] isEqual: extension] ||
+-                [name isEqual: @"*"])
++            if (![name isKindOfClass: [NSString class]])
++                continue;
++            if ([name isEqualToString: @"*"]) {
++                if (wildcard == nil)
++                    wildcard = [fileType objectForKey: @"CFBundleTypeName"];
++            } else if ([extension length] > 0 &&
++                       [name caseInsensitiveCompare: extension] == NSOrderedSame)
+                 return [fileType objectForKey: @"CFBundleTypeName"];
+         }
+ 
+-    return nil;
++    return wildcard;
+ }
+ 
+ - (void) setAutosavingDelay: (NSTimeInterval) value {
+@@ -292,27 +310,90 @@ static NSDocumentController *shared = nil;
+     return [[window windowController] document];
+ }
+ 
++// Whether a file of type uti conforms to a type an app declares. The UTI
++// database only records direct conformance, so the base types are handled
++// here: every item is public.item, every file public.data, every folder
++// public.folder/public.directory.
++static BOOL fileTypeConforms(NSString *uti, NSString *declared, BOOL isDirectory) {
++    if (![declared isKindOfClass: [NSString class]])
++        return NO;
++    if (uti != nil && [uti caseInsensitiveCompare: declared] == NSOrderedSame)
++        return YES;
++    if ([declared isEqualToString: @"public.item"])
++        return YES;
++    if ([declared isEqualToString: @"public.data"] ||
++        [declared isEqualToString: @"public.content"])
++        return !isDirectory;
++    if ([declared isEqualToString: @"public.folder"] ||
++        [declared isEqualToString: @"public.directory"])
++        return isDirectory;
++    return uti != nil && UTTypeConformsTo((CFStringRef) uti, (CFStringRef) declared);
++}
++
++static NSError *documentTypeError(NSInteger code, NSURL *url, NSString *description) {
++    NSMutableDictionary *info = [NSMutableDictionary dictionary];
++    if (url != nil)
++        [info setObject: url forKey: NSURLErrorKey];
++    if (description != nil)
++        [info setObject: description forKey: NSLocalizedDescriptionKey];
++    return [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: info];
++}
++
++// The document type for a file, from the app's CFBundleDocumentTypes: its
++// UTI listed in LSItemContentTypes, then its extension, then a declared
++// type it conforms to (public.data and the like), then a "*" extension.
+ - (NSString *) typeForContentsOfURL: (NSURL *) url error: (NSError **) error {
+-    if (![url isFileURL])
++    if (![url isFileURL]) {
++        if (error)
++            *error = documentTypeError(NSFileReadUnsupportedSchemeError, url, nil);
+         return nil;
++    }
+ 
+-    NSString *extension = [[url path] pathExtension];
+-    if (extension == nil)
++    NSString *path = [url path];
++    BOOL isDirectory = NO;
++    if (![[NSFileManager defaultManager] fileExistsAtPath: path
++                                             isDirectory: &isDirectory]) {
++        if (error)
++            *error = documentTypeError(NSFileReadNoSuchFileError, url, nil);
+         return nil;
++    }
+ 
+-    NSString *UTI;
++    NSString *UTI = nil;
++    if (![url getResourceValue: &UTI forKey: NSURLTypeIdentifierKey error: NULL] ||
++        ![UTI isKindOfClass: [NSString class]])
++        UTI = nil;
+ 
+-    BOOL success = [url getResourceValue: &UTI
+-                                  forKey: NSURLTypeIdentifierKey
+-                                   error: error];
+-    if (!success) {
+-        return nil;
+-    }
++    if (UTI != nil)
++        for (NSDictionary *fileType in _fileTypes)
++            for (NSString *declared in [fileType objectForKey: @"LSItemContentTypes"])
++                if ([declared isKindOfClass: [NSString class]] &&
++                    [declared caseInsensitiveCompare: UTI] == NSOrderedSame)
++                    return [fileType objectForKey: @"CFBundleTypeName"];
++
++    NSString *extension = [path pathExtension];
++    if ([extension length] > 0)
++        for (NSDictionary *fileType in _fileTypes)
++            for (NSString *name in [fileType objectForKey: @"CFBundleTypeExtensions"])
++                if ([name isKindOfClass: [NSString class]] &&
++                    [name caseInsensitiveCompare: extension] == NSOrderedSame)
++                    return [fileType objectForKey: @"CFBundleTypeName"];
+ 
+-    for(NSDictionary *fileType in _fileTypes) {
+-        if ([[fileType objectForKey: @"LSItemContentTypes"] containsObject: UTI]) {
++    for (NSDictionary *fileType in _fileTypes)
++        for (NSString *declared in [fileType objectForKey: @"LSItemContentTypes"])
++            if (fileTypeConforms(UTI, declared, isDirectory))
++                return [fileType objectForKey: @"CFBundleTypeName"];
++
++    for (NSDictionary *fileType in _fileTypes) {
++        if ([[fileType objectForKey: @"CFBundleTypeExtensions"] containsObject: @"*"] ||
++            [[fileType objectForKey: @"CFBundleTypeOSTypes"] containsObject: @"****"])
+             return [fileType objectForKey: @"CFBundleTypeName"];
+-        }
++    }
++
++    if (error) {
++        NSString *app = [[NSProcessInfo processInfo] processName];
++        *error = documentTypeError(NSFileReadUnknownError, url,
++                [NSString stringWithFormat: @"The document \u201c%@\u201d could not be opened. %@ cannot open files of this type.",
++                        [path lastPathComponent], app]);
+     }
+     return nil;
+ }
 diff --git a/AppKit/NSFont.m b/AppKit/NSFont.m
 index 2251b642cf3414d8dc168b0ad982266dba1ec957..8f1a9d0d53e4f0b6c55dfc987dbacc4479454f89 100644
 --- a/AppKit/NSFont.m
