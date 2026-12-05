@@ -11,13 +11,6 @@ set(TCL_SRC ${CMAKE_SOURCE_DIR}/src/external/tcl)
 set(TCL_FRAMEWORK_DIR "/System/Library/Frameworks/Tcl.framework/Versions/${FRAMEWORK_VERSION}")
 set(TCL_SCRIPTS_DIR "${TCL_FRAMEWORK_DIR}/Resources/Scripts")
 
-include_directories(BEFORE
-	${CMAKE_CURRENT_SOURCE_DIR}/darling
-	${TCL_SRC}/generic
-	${TCL_SRC}/unix
-	${TCL_SRC}/libtommath
-)
-
 add_definitions(
 	-DHAVE_TCL_CONFIG_H
 	-DBUILD_tcl
@@ -211,6 +204,15 @@ add_framework(Tcl
 	DEPENDENCIES
 		system
 		CoreFoundation
+)
+
+# Tcl's generic/tommath.h must precede the standalone LibTomMath header
+# so the implementations use the TclBN_* names referenced by Tcl's stubs.
+target_include_directories(Tcl BEFORE PRIVATE
+	${CMAKE_CURRENT_SOURCE_DIR}/darling
+	${TCL_SRC}/generic
+	${TCL_SRC}/unix
+	${TCL_SRC}/libtommath
 )
 
 # Tcl's script library (init.tcl and friends), which Tcl_Init needs.
