@@ -19,7 +19,14 @@
 
 #import <Foundation/Foundation.h>
 
-@interface WebResource : NSObject <NSCoding, NSCopying>
+@interface WebResource : NSObject <NSCoding, NSCopying> {
+@private
+    NSData *_data;
+    NSURL *_URL;
+    NSString *_MIMEType;
+    NSString *_textEncodingName;
+    NSString *_frameName;
+}
 
 - (instancetype) initWithData: (NSData *) data
                           URL: (NSURL *) URL
