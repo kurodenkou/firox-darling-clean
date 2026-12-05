@@ -19,14 +19,38 @@
 
 #import <WebKit/WKSnapshotConfiguration.h>
 
+#include <math.h>
+
 @implementation WKSnapshotConfiguration
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize rect = _rect;
+@synthesize snapshotWidth = _snapshotWidth;
+@synthesize afterScreenUpdates = _afterScreenUpdates;
+
+- (instancetype)init
+{
+    self = [super init];
+    if (self) {
+        // CGRectNull, including in CLI builds without CoreGraphics.
+        _rect = CGRectMake(INFINITY, INFINITY, 0, 0);
+        _afterScreenUpdates = YES;
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (id)copyWithZone:(NSZone *)zone
+{
+    WKSnapshotConfiguration *copy = [[[self class] allocWithZone:zone] init];
+    copy.rect = self.rect;
+    copy.snapshotWidth = self.snapshotWidth;
+    copy.afterScreenUpdates = self.afterScreenUpdates;
+    return copy;
+}
+
+- (void)dealloc
+{
+    [_snapshotWidth release];
+    [super dealloc];
 }
 
 @end

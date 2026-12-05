@@ -19,14 +19,27 @@
 
 #import <WebKit/WKPreferences.h>
 
+#include <math.h>
+#include <stdint.h>
+
 @implementation WKPreferences
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize javaScriptEnabled = _javaScriptEnabled;
+@synthesize minimumFontSize = _minimumFontSize;
+
+- (void)setMinimumFontSize:(CGFloat)size
+{
+    if (!isfinite(size) || size < 0 || (double)size > UINT32_MAX)
+        [NSException raise:NSInvalidArgumentException format:@"Minimum font size is outside the supported range"];
+    _minimumFontSize = size;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (instancetype)init
+{
+    self = [super init];
+    if (self)
+        _javaScriptEnabled = YES;
+    return self;
 }
 
 @end

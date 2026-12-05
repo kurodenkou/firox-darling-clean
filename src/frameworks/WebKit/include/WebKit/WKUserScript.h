@@ -17,8 +17,29 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKUserScript : NSObject
+#import <Foundation/Foundation.h>
 
+typedef NS_ENUM(NSInteger, WKUserScriptInjectionTime) {
+    WKUserScriptInjectionTimeAtDocumentStart,
+    WKUserScriptInjectionTimeAtDocumentEnd,
+};
+
+@class WKContentWorld;
+
+@interface WKUserScript : NSObject {
+@private
+    NSString *_source;
+    WKContentWorld *_contentWorld;
+    WKUserScriptInjectionTime _injectionTime;
+    BOOL _forMainFrameOnly;
+}
+- (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)injectionTime
+    forMainFrameOnly:(BOOL)forMainFrameOnly;
+- (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)injectionTime
+    forMainFrameOnly:(BOOL)forMainFrameOnly inContentWorld:(WKContentWorld *)contentWorld;
+@property (nonatomic, readonly, copy) NSString *source;
+@property (nonatomic, readonly) WKUserScriptInjectionTime injectionTime;
+@property (nonatomic, readonly, getter=isForMainFrameOnly) BOOL forMainFrameOnly;
 @end

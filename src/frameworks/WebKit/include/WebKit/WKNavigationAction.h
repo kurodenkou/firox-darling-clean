@@ -17,8 +17,30 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKNavigationAction : NSObject
+#import <Foundation/Foundation.h>
+#import <AppKit/NSEvent.h>
 
+typedef NS_ENUM(NSInteger, WKNavigationType) {
+    WKNavigationTypeLinkActivated,
+    WKNavigationTypeFormSubmitted,
+    WKNavigationTypeBackForward,
+    WKNavigationTypeReload,
+    WKNavigationTypeFormResubmitted,
+    WKNavigationTypeOther = -1,
+};
+
+@interface WKNavigationAction : NSObject {
+@private
+    NSURLRequest *_request;
+    WKNavigationType _navigationType;
+    NSEventModifierFlags _modifierFlags;
+    NSInteger _buttonNumber;
+}
+
+@property (nonatomic, readonly, copy) NSURLRequest *request;
+@property (nonatomic, readonly) WKNavigationType navigationType;
+@property (nonatomic, readonly) NSEventModifierFlags modifierFlags;
+@property (nonatomic, readonly) NSInteger buttonNumber;
 @end

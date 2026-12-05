@@ -22,21 +22,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-@interface WebView : NSObject
-@end
-
-@implementation WebView
-
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
-
-@end
-
 @interface WebPreferences : NSObject
 @end
 
@@ -52,9 +37,9 @@
 
 @end
 
+NSString *const WKErrorDomain = @"WKErrorDomain";
+
 NSString *WebKitErrorDomain = @"WebKitErrorDomain";
-NSString *WebViewProgressEstimateChangedNotification = @"WebViewProgressEstimateChangedNotification";
-NSString *WebViewProgressStartedNotification = @"WebViewProgressStartedNotification";
 
 static int verbose = 0;
 

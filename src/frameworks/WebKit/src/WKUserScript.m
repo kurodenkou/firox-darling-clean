@@ -19,14 +19,52 @@
 
 #import <WebKit/WKUserScript.h>
 
+#import <WebKit/WKContentWorld.h>
+#include <string.h>
+
 @implementation WKUserScript
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize source = _source;
+@synthesize injectionTime = _injectionTime;
+@synthesize forMainFrameOnly = _forMainFrameOnly;
+
+- (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)injectionTime
+    forMainFrameOnly:(BOOL)forMainFrameOnly
+{
+    return [self initWithSource:source injectionTime:injectionTime forMainFrameOnly:forMainFrameOnly
+        inContentWorld:[WKContentWorld pageWorld]];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)injectionTime
+    forMainFrameOnly:(BOOL)forMainFrameOnly inContentWorld:(WKContentWorld *)contentWorld
+{
+    NSData *bytes = [source dataUsingEncoding:NSUTF8StringEncoding];
+    if (!bytes || (bytes.length && memchr(bytes.bytes, 0, bytes.length))
+        || (injectionTime != WKUserScriptInjectionTimeAtDocumentStart
+            && injectionTime != WKUserScriptInjectionTimeAtDocumentEnd)) {
+        [self release];
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _source = [source copy];
+        _contentWorld = [contentWorld retain];
+        _injectionTime = injectionTime;
+        _forMainFrameOnly = forMainFrameOnly;
+    }
+    return self;
+}
+
+- (WKContentWorld *)_contentWorld
+{
+    return _contentWorld;
+}
+
+- (void)dealloc
+{
+    [_source release];
+    [_contentWorld release];
+    [super dealloc];
 }
 
 @end

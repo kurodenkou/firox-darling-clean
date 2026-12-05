@@ -155,6 +155,8 @@
 #import <WebKit/WKRemoteObjectEncoder.h>
 #import <WebKit/WKRemoteObjectDecoder.h>
 #import <WebKit/WKScriptMessage.h>
+#import <WebKit/WKScriptMessageHandler.h>
+#import <WebKit/WKScriptMessageHandlerWithReply.h>
 #import <WebKit/WKSecurityOrigin.h>
 #import <WebKit/WKSharingServicePickerDelegate.h>
 #import <WebKit/WKSnapshotConfiguration.h>
@@ -166,6 +168,10 @@
 #import <WebKit/WKTypeRefWrapper.h>
 #import <WebKit/WKURLSchemeTaskImpl.h>
 #import <WebKit/WKUserContentController.h>
+#import <WebKit/WKContentWorld.h>
+#import <WebKit/WKError.h>
+#import <WebKit/WKFindConfiguration.h>
+#import <WebKit/WKFindResult.h>
 #import <WebKit/WKUserScript.h>
 #import <WebKit/WKViewData.h>
 #import <WebKit/WKView.h>
@@ -187,9 +193,14 @@
 #import <WebKit/WKWebsiteDataStore.h>
 #import <WebKit/WKWebView.h>
 #import <WebKit/WKWebViewConfiguration.h>
+#import <WebKit/WKWebpagePreferences.h>
 #import <WebKit/WKWindowFeatures.h>
 #import <WebKit/WebArchive.h>
 #import <WebKit/WebResource.h>
+#import <WebKit/WebBackForwardList.h>
+#import <WebKit/WebHistoryItem.h>
+#import <WebKit/WebFrame.h>
+#import <WebKit/WebFrameLoadDelegate.h>
 #import <WebKit/WebView.h>
 
 extern NSString *WebKitErrorDomain;

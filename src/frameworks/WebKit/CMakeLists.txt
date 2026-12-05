@@ -14,6 +14,7 @@ generate_sdk_framework(WebKit
 
 set(WebKit_sources
         src/WebKit.m
+        src/WebKitFileURL.m
         src/_WKActivatedElementInfo.m
         src/_WKApplicationManifest.m
         src/_WKAttachmentDisplayOptions.m
@@ -50,6 +51,8 @@ set(WebKit_sources
         src/WebResource.m
         src/WebDownload.m
         src/WebHistory.m
+        src/WebHistoryItem.m
+        src/WebBackForwardList.m
         src/WebScriptObject.m
         src/WKCustomProtocolLoader.m
         src/WKCustomProtocol.m
@@ -136,6 +139,9 @@ set(WebKit_sources
         src/WKTypeRefWrapper.m
         src/WKURLSchemeTaskImpl.m
         src/WKUserContentController.m
+        src/WKContentWorld.m
+        src/WKFindConfiguration.m
+        src/WKFindResult.m
         src/WKUserScript.m
         src/WKViewData.m
         src/WKView.m
@@ -157,8 +163,15 @@ set(WebKit_sources
         src/WKWebsiteDataStore.m
         src/WKWebView.m
         src/WKWebViewConfiguration.m
+        src/WKWebpagePreferences.m
         src/WKWindowFeatures.m
 )
+
+if (COMPONENT_gui)
+    list(APPEND WebKit_sources src/WebKitGTKProxy.c)
+    set(WebKit_gui_dependencies AppKit)
+    add_compile_definitions(DARLING_WEBKIT_APPKIT)
+endif()
 
 add_framework(WebKit
     FAT
@@ -172,10 +185,26 @@ add_framework(WebKit
         objc
         Foundation
         CFNetwork
+        ${WebKit_gui_dependencies}
 )
+
+if (COMPONENT_gui)
+    add_dependencies(WebKit darling-webkit-gtk)
+endif()
 
 if (BUILD_TARGET_ARM64)
     set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/WebKit.framework/Versions/${FRAMEWORK_VERSION}/WebKit")
     add_darling_arm64_library(WebKit_arm64_firstpass ${WebKit_sources})
-    target_link_options(WebKit_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+    target_link_options(WebKit_arm64_firstpass PRIVATE -Wl,-no_implicit_dylibs)
+    target_link_libraries(WebKit_arm64_firstpass PRIVATE
+        system_arm64
+        objc_arm64_firstpass
+        CoreFoundation_arm64_firstpass
+        Foundation_arm64_firstpass
+        CFNetwork_arm64_firstpass
+    )
+    if (COMPONENT_gui)
+        target_link_libraries(WebKit_arm64_firstpass PRIVATE AppKit_arm64_firstpass)
+        add_dependencies(WebKit_arm64_firstpass darling-webkit-gtk)
+    endif ()
 endif ()

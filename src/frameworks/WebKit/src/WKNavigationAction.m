@@ -21,12 +21,28 @@
 
 @implementation WKNavigationAction
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize request = _request;
+@synthesize navigationType = _navigationType;
+@synthesize modifierFlags = _modifierFlags;
+@synthesize buttonNumber = _buttonNumber;
+
+- (instancetype)_initWithRequest:(NSURLRequest *)request type:(WKNavigationType)type
+    modifiers:(NSEventModifierFlags)modifiers buttonNumber:(NSInteger)buttonNumber
+{
+    self = [super init];
+    if (self) {
+        _request = [request copy];
+        _navigationType = type;
+        _modifierFlags = modifiers;
+        _buttonNumber = buttonNumber;
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)dealloc
+{
+    [_request release];
+    [super dealloc];
 }
 
 @end

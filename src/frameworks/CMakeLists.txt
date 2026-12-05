@@ -139,17 +139,9 @@ if (COMPONENT_gui_stubs)
 	add_subdirectory(Vision)
 endif()
 
-# Xcode also needs WebKit, even on the CLI! it may be a weak dependency (i didn't check that),
-# but what we do is we build our stub if the `webkit` component isn't enabled.
-#
-# TODO: actually build WebKit. since we *only* have the stub right now, we compile it when either
-#       component is enabled.
-
-#if (COMPONENT_dev_gui_common AND NOT COMPONENT_webkit)
+# Xcode also needs the WebKit symbols in CLI builds.
 if (COMPONENT_dev_gui_common OR COMPONENT_webkit)
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "cli_dev_gui_common")
-
-	# stub
 	add_subdirectory(WebKit)
 endif()
 

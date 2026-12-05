@@ -17,8 +17,20 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKSnapshotConfiguration : NSObject
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CGGeometry.h>
+
+@interface WKSnapshotConfiguration : NSObject <NSCopying> {
+@private
+    CGRect _rect;
+    NSNumber *_snapshotWidth;
+    BOOL _afterScreenUpdates;
+}
+
+@property (nonatomic) CGRect rect;
+@property (nonatomic, copy) NSNumber *snapshotWidth;
+@property (nonatomic) BOOL afterScreenUpdates;
 
 @end

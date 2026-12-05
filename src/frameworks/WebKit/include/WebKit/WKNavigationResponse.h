@@ -17,8 +17,19 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKNavigationResponse : NSObject
+#import <Foundation/Foundation.h>
+
+@interface WKNavigationResponse : NSObject {
+@private
+    NSURLResponse *_response;
+    BOOL _forMainFrame;
+    BOOL _canShowMIMEType;
+}
+
+@property (nonatomic, readonly, copy) NSURLResponse *response;
+@property (nonatomic, readonly, getter=isForMainFrame) BOOL forMainFrame;
+@property (nonatomic, readonly) BOOL canShowMIMEType;
 
 @end

@@ -17,8 +17,30 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#pragma once
 
-@interface WKUserContentController : NSObject
+#import <Foundation/Foundation.h>
+#import <WebKit/WKScriptMessageHandler.h>
+#import <WebKit/WKScriptMessageHandlerWithReply.h>
 
+@class WKUserScript;
+@class WKContentWorld;
+@interface WKUserContentController : NSObject {
+@private
+    NSMutableArray *_userScripts;
+    NSMutableDictionary *_messageHandlers;
+}
+
+@property (nonatomic, readonly, copy) NSArray<WKUserScript *> *userScripts;
+- (void)addUserScript:(WKUserScript *)userScript;
+- (void)removeAllUserScripts;
+- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler name:(NSString *)name;
+- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler
+    contentWorld:(WKContentWorld *)world name:(NSString *)name;
+- (void)addScriptMessageHandlerWithReply:(id<WKScriptMessageHandlerWithReply>)scriptMessageHandler
+    contentWorld:(WKContentWorld *)world name:(NSString *)name;
+- (void)removeScriptMessageHandlerForName:(NSString *)name;
+- (void)removeScriptMessageHandlerForName:(NSString *)name contentWorld:(WKContentWorld *)world;
+- (void)removeAllScriptMessageHandlersFromContentWorld:(WKContentWorld *)world;
+- (void)removeAllScriptMessageHandlers;
 @end

@@ -21,12 +21,25 @@
 
 @implementation WKNavigationResponse
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize response = _response;
+@synthesize forMainFrame = _forMainFrame;
+@synthesize canShowMIMEType = _canShowMIMEType;
+
+- (instancetype)_initWithResponse:(NSURLResponse *)response mainFrame:(BOOL)mainFrame canShowMIMEType:(BOOL)canShow
+{
+    self = [super init];
+    if (self) {
+        _response = [response copy];
+        _forMainFrame = mainFrame;
+        _canShowMIMEType = canShow;
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)dealloc
+{
+    [_response release];
+    [super dealloc];
 }
 
 @end

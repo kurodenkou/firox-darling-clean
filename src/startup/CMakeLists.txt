@@ -32,3 +32,16 @@ add_custom_command(OUTPUT rtsig.h DEPENDS rtsig COMMAND ${CMAKE_CURRENT_BINARY_D
 add_custom_target(rtsig_h DEPENDS rtsig.h)
 
 add_subdirectory(mldr)
+
+
+if (COMPONENT_gui)
+    add_executable(darling-webkit-gtk
+        ../frameworks/WebKit/src/WebKitGTK.c
+        ../frameworks/WebKit/src/WebKitGTKHost.c
+    )
+    target_link_libraries(darling-webkit-gtk PRIVATE dl)
+    install(TARGETS darling-webkit-gtk
+        DESTINATION libexec/darling/usr/libexec/darling
+        COMPONENT gui
+    )
+endif ()
