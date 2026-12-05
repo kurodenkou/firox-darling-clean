@@ -1,4 +1,13 @@
-This is a completely dummy implementation.
+Darling has no disk arbitration daemon, and reports no disks.
 
-One could implement some of this functionality by wrapping polkit, udisks, etc.
+Sessions are real: they can be scheduled on a run loop or dispatch queue, and
+keep the callbacks registered with them until DAUnregisterCallback (or
+DAUnregisterApprovalCallback) removes them. No disk ever appears, changes or
+disappears, so those callbacks aren't called.
 
+DADiskMount, DADiskUnmount, DADiskRename and DADiskEject complete, on the
+session's run loop or queue, with a kDAReturnUnsupported dissenter. Claims
+and disk options are kept per disk object. As on macOS, nothing is delivered
+to a session that isn't scheduled.
+
+One could implement more of this by wrapping udisks.

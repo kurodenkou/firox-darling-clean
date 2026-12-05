@@ -4,7 +4,8 @@
 struct _DADissenter
 {
   CFRuntimeBase _parent;
-  const CFArrayCallBacks *_callBacks;
+  DAReturn status;
+  CFStringRef string;
 };
 
 static CFTypeID _kDADissenterTypeID = 0;
@@ -37,18 +38,21 @@ DADissenterInitialize (void)
 static void
 DADissenterFinalize (CFTypeRef cf)
 {
+	struct _DADissenter *dissenter = (struct _DADissenter *) cf;
+	if (dissenter->string != NULL)
+		CFRelease(dissenter->string);
 }
 
 static Boolean
 DADissenterEqual (CFTypeRef cf1, CFTypeRef cf2)
 {
-	return 0;
+	return cf1 == cf2;
 }
 
 static CFHashCode
 DADissenterHash (CFTypeRef cf)
 {
-	return 0;
+	return (CFHashCode) cf;
 }
 
 static DADissenterRef
@@ -64,21 +68,25 @@ CFTypeID DADissenterGetTypeID(void)
 
 DADissenterRef DADissenterCreate(CFAllocatorRef allocator, DAReturn status, CFStringRef string)
 {
-	DADissenterRef new;
+	struct _DADissenter *new;
 	
-	new = (DADissenterRef) _CFRuntimeCreateInstance (allocator,
+	new = (struct _DADissenter *) _CFRuntimeCreateInstance (allocator,
 												_kDADissenterTypeID,
 												DADISSENTER_SIZE, 0);
+	if (new == NULL)
+		return NULL;
+	new->status = status;
+	new->string = string ? CFStringCreateCopy(allocator, string) : NULL;
 	
-	return new;
+	return (DADissenterRef) new;
 }
 
 DAReturn DADissenterGetStatus(DADissenterRef dissenter)
 {
-	return 0;
+	return ((struct _DADissenter *) dissenter)->status;
 }
 
 CFStringRef DADissenterGetStatusString(DADissenterRef dissenter)
 {
-	return CFSTR("dummy");
+	return ((struct _DADissenter *) dissenter)->string;
 }
