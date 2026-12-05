@@ -334,7 +334,7 @@ index 97b708cac57354176abbea39a04648318ab45c40..a2ff858440cafbbbf76782edf0862448
  
          [[view window] flushWindow];
 diff --git a/AppKit/NSColor.subproj/NSColor.m b/AppKit/NSColor.subproj/NSColor.m
-index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..5e07b859e4c3c2117d7b7d7fc3e4f15ad72dd80d 100644
+index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..88f203b306c8e59df13772c760f86737008a2796 100644
 --- a/AppKit/NSColor.subproj/NSColor.m
 +++ b/AppKit/NSColor.subproj/NSColor.m
 @@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -357,7 +357,86 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..5e07b859e4c3c2117d7b7d7fc3e4f15a
  - (void) encodeWithCoder: (NSCoder *) coder {
  
      if ([coder allowsKeyedCoding]) {
-@@ -904,9 +910,61 @@ static void releasePatternInfo(void *info) {
+@@ -470,6 +476,78 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
+                                colorName: @"unemphasizedSelectedTextBackgroundColor"];
+ }
+ 
+++ (NSColor *) secondaryLabelColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"secondaryLabelColor"];
++}
++
+++ (NSColor *) tertiaryLabelColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"tertiaryLabelColor"];
++}
++
+++ (NSColor *) quaternaryLabelColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"quaternaryLabelColor"];
++}
++
+++ (NSColor *) placeholderTextColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"placeholderTextColor"];
++}
++
+++ (NSColor *) separatorColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"separatorColor"];
++}
++
+++ (NSColor *) systemRedColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemRedColor"];
++}
++
+++ (NSColor *) systemOrangeColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemOrangeColor"];
++}
++
+++ (NSColor *) systemYellowColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemYellowColor"];
++}
++
+++ (NSColor *) systemGreenColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemGreenColor"];
++}
++
+++ (NSColor *) systemMintColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemMintColor"];
++}
++
+++ (NSColor *) systemTealColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemTealColor"];
++}
++
+++ (NSColor *) systemCyanColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemCyanColor"];
++}
++
+++ (NSColor *) systemBlueColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemBlueColor"];
++}
++
+++ (NSColor *) systemIndigoColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemIndigoColor"];
++}
++
+++ (NSColor *) systemPurpleColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemPurpleColor"];
++}
++
+++ (NSColor *) systemPinkColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemPinkColor"];
++}
++
+++ (NSColor *) systemBrownColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemBrownColor"];
++}
++
+++ (NSColor *) systemGrayColor {
++    return [NSColor colorWithCatalogName: @"System" colorName: @"systemGrayColor"];
++}
++
+ + (NSColor *) linkColor {
+     return [NSColor colorWithCatalogName: @"System" colorName: @"linkColor"];
+ }
+@@ -904,9 +982,61 @@ static void releasePatternInfo(void *info) {
      return nil;
  }
  
@@ -421,6 +500,35 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..5e07b859e4c3c2117d7b7d7fc3e4f15a
  }
  
  - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace
+diff --git a/AppKit/NSColorList.m b/AppKit/NSColorList.m
+index 1b7406ffaee732719ce17dfeee27b9c05850fb51..df32ae45b851bb8b2dfb55c382690512ed217952 100644
+--- a/AppKit/NSColorList.m
++++ b/AppKit/NSColorList.m
+@@ -263,6 +263,24 @@ static NSMutableDictionary *_namedColorLists = nil;
+                        forKey: @"windowFrameColor"];
+     [systemColorList setColor: [NSColor labelColor] forKey: @"labelColor"];
+     [systemColorList setColor: [NSColor linkColor] forKey: @"linkColor"];
++    [systemColorList setColor: [NSColor secondaryLabelColor] forKey: @"secondaryLabelColor"];
++    [systemColorList setColor: [NSColor tertiaryLabelColor] forKey: @"tertiaryLabelColor"];
++    [systemColorList setColor: [NSColor quaternaryLabelColor] forKey: @"quaternaryLabelColor"];
++    [systemColorList setColor: [NSColor placeholderTextColor] forKey: @"placeholderTextColor"];
++    [systemColorList setColor: [NSColor separatorColor] forKey: @"separatorColor"];
++    [systemColorList setColor: [NSColor systemRedColor] forKey: @"systemRedColor"];
++    [systemColorList setColor: [NSColor systemOrangeColor] forKey: @"systemOrangeColor"];
++    [systemColorList setColor: [NSColor systemYellowColor] forKey: @"systemYellowColor"];
++    [systemColorList setColor: [NSColor systemGreenColor] forKey: @"systemGreenColor"];
++    [systemColorList setColor: [NSColor systemMintColor] forKey: @"systemMintColor"];
++    [systemColorList setColor: [NSColor systemTealColor] forKey: @"systemTealColor"];
++    [systemColorList setColor: [NSColor systemCyanColor] forKey: @"systemCyanColor"];
++    [systemColorList setColor: [NSColor systemBlueColor] forKey: @"systemBlueColor"];
++    [systemColorList setColor: [NSColor systemIndigoColor] forKey: @"systemIndigoColor"];
++    [systemColorList setColor: [NSColor systemPurpleColor] forKey: @"systemPurpleColor"];
++    [systemColorList setColor: [NSColor systemPinkColor] forKey: @"systemPinkColor"];
++    [systemColorList setColor: [NSColor systemBrownColor] forKey: @"systemBrownColor"];
++    [systemColorList setColor: [NSColor systemGrayColor] forKey: @"systemGrayColor"];
+     [systemColorList setColor: [NSColor unemphasizedSelectedTextColor]
+                        forKey: @"unemphasizedSelectedTextColor"];
+     [systemColorList setColor: [NSColor selectedContentBackgroundColor]
 diff --git a/AppKit/NSColorSpace.m b/AppKit/NSColorSpace.m
 index 6e5dace769678f742008216815e2ec4f64ed5468..7ca6688c1f19753232c8634c881f75d2c3d3c356 100644
 --- a/AppKit/NSColorSpace.m
@@ -914,6 +1022,21 @@ index 763f353ad2ba14dbf81779bb139edaeaedde1283..05cceccc68fd077fa1d8774ba5dfc7ee
  void NSRectFillListWithGrays(const NSRect *rects, const CGFloat *grays,
                               int count)
  {
+diff --git a/AppKit/NSGraphicsContext.m b/AppKit/NSGraphicsContext.m
+index 50961015d71b34482da11835dc1f5c653fd10cd5..e78200553255f7a4a3ea1d23b74ef949abe3d8a1 100644
+--- a/AppKit/NSGraphicsContext.m
++++ b/AppKit/NSGraphicsContext.m
+@@ -207,6 +207,10 @@ NSMutableArray *NSCurrentFocusStack() {
+     return _graphicsPort;
+ }
+ 
++- (CGContextRef) CGContext {
++    return _graphicsPort;
++}
++
+ - (NSMutableArray *) focusStack {
+     return _focusStack;
+ }
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
 index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e098588880 100644
 --- a/AppKit/NSImage.m
@@ -1817,10 +1940,10 @@ index bab4a40e13866cc49e9cddb524091f93f62bf7b5..cc9c5d1538db0b736073df81f9a6638f
      NSRect frame;
  
 diff --git a/AppKit/NSScroller.m b/AppKit/NSScroller.m
-index 6c361fa313379b467ff04e46246c08c7aa1617e6..44e4cc93a9dc68e224a068410aea3e70de524e9e 100644
+index 6c361fa313379b467ff04e46246c08c7aa1617e6..0097b7ff5921eba7c8288bfaff69a9a13dc218d6 100644
 --- a/AppKit/NSScroller.m
 +++ b/AppKit/NSScroller.m
-@@ -30,12 +30,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -30,12 +30,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  
  @implementation NSScroller
  
@@ -1833,10 +1956,28 @@ index 6c361fa313379b467ff04e46246c08c7aa1617e6..44e4cc93a9dc68e224a068410aea3e70
  + (NSScrollerStyle) preferredScrollerStyle {
 -    NSUnimplementedMethod();
 +    return NSScrollerStyleLegacy;
++}
++
++// Scrollers are always drawn in the legacy style, so overlay scrollers take
++// the same width. Small and mini scrollers are 11 points where regular ones
++// are 15, as on macOS.
+++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize
++                          scrollerStyle: (NSScrollerStyle) scrollerStyle
++{
++    CGFloat width = [self scrollerWidth];
++
++    if (controlSize == NSSmallControlSize || controlSize == NSMiniControlSize)
++        width = floor(width * 11 / 15);
++    return width;
++}
++
+++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize {
++    return [self scrollerWidthForControlSize: controlSize
++                               scrollerStyle: NSScrollerStyleLegacy];
  }
  /* OS X has a global default "AppleScrollBarVariant" with the values: Single,
   DoubleMin, DoubleMax, and DoubleBoth This controls the default position of the
-@@ -94,8 +96,8 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
+@@ -94,8 +114,8 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
      return NO;
  }
  
@@ -1847,6 +1988,23 @@ index 6c361fa313379b467ff04e46246c08c7aa1617e6..44e4cc93a9dc68e224a068410aea3e70
      [self checkSpaceForParts];
  }
  
+@@ -136,6 +156,16 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
+     return _knobProportion;
+ }
+ 
++- (void) setKnobProportion: (CGFloat) zeroToOneKnob {
++    if (zeroToOneKnob > 1)
++        zeroToOneKnob = 1;
++    if (zeroToOneKnob < 0)
++        zeroToOneKnob = 0;
++
++    _knobProportion = zeroToOneKnob;
++    [self setNeedsDisplay: YES];
++}
++
+ - (NSScrollArrowPosition) arrowsPosition {
+     return _arrowsPosition;
+ }
 diff --git a/AppKit/NSSearchField.m b/AppKit/NSSearchField.m
 index ca0410bc4324353e4bc9ff4a68f3d7ba1db5ee58..7c8689e4618a4d824624144f269d1e2b28d9dc82 100644
 --- a/AppKit/NSSearchField.m
@@ -3749,7 +3907,7 @@ index bdc97bdf4aca9375d7d0289ee4c1eada4e395904..3b6f2d0005aa78840798cba509bedcd2
          _cursor = XcursorLibraryLoadCursor(display, "left_ptr");
      return self;
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
-index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..5dbebe3c0301a63229a69a11437ecd0bd2e35ea2 100644
+index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..c549c95f6341247603f91facd23bf382d0a49d42 100644
 --- a/AppKit/X11.backend/X11Display.m
 +++ b/AppKit/X11.backend/X11Display.m
 @@ -57,11 +57,26 @@
@@ -3943,7 +4101,47 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..5dbebe3c0301a63229a69a11437ecd0b
      if (byteLength)
          *byteLength = sizeof(struct MyLayout);
  
-@@ -835,10 +873,12 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -675,6 +713,39 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+                                     blue: 0.60f
+                                     alpha: 1.0f];
+ 
++    // Semantic and system colors, as macOS draws them in the light
++    // appearance.
++    static const struct {
++        NSString *name;
++        int red, green, blue;
++        CGFloat alpha;
++    } sRGBColors[] = {
++        { @"secondaryLabelColor", 0, 0, 0, 0.498f },
++        { @"tertiaryLabelColor", 0, 0, 0, 0.259f },
++        { @"quaternaryLabelColor", 0, 0, 0, 0.098f },
++        { @"placeholderTextColor", 0, 0, 0, 0.247f },
++        { @"separatorColor", 0, 0, 0, 0.098f },
++        { @"systemRedColor", 255, 59, 48, 1f },
++        { @"systemOrangeColor", 255, 149, 0, 1f },
++        { @"systemYellowColor", 255, 204, 0, 1f },
++        { @"systemGreenColor", 40, 205, 65, 1f },
++        { @"systemMintColor", 0, 199, 190, 1f },
++        { @"systemTealColor", 89, 173, 196, 1f },
++        { @"systemCyanColor", 85, 190, 240, 1f },
++        { @"systemBlueColor", 0, 122, 255, 1f },
++        { @"systemIndigoColor", 88, 86, 214, 1f },
++        { @"systemPurpleColor", 175, 82, 222, 1f },
++        { @"systemPinkColor", 255, 45, 85, 1f },
++        { @"systemBrownColor", 162, 132, 94, 1f },
++        { @"systemGrayColor", 142, 142, 147, 1f },
++    };
++    for (size_t i = 0; i < sizeof(sRGBColors) / sizeof(sRGBColors[0]); i++)
++        if ([colorName isEqual: sRGBColors[i].name])
++            return [NSColor colorWithSRGBRed: sRGBColors[i].red / 255.0
++                                       green: sRGBColors[i].green / 255.0
++                                        blue: sRGBColors[i].blue / 255.0
++                                       alpha: sRGBColors[i].alpha];
++
+     NSLog(@"missing color for %@", colorName);
+     return [NSColor redColor];
+ }
+@@ -835,10 +906,12 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
              FcStrFree(pattern);
  
              NSFontTraitMask traits = 0;
@@ -3960,7 +4158,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..5dbebe3c0301a63229a69a11437ecd0b
  
              switch (slant) {
              case FC_SLANT_OBLIQUE:
-@@ -1023,20 +1063,22 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1023,20 +1096,22 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
  
          NSEventModifierFlags modifierFlags = [self modifierFlagsForState: ev->xkey.state];
          char buf[20] = {0};
@@ -3990,7 +4188,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..5dbebe3c0301a63229a69a11437ecd0b
  
          id str = [[NSString alloc] initWithCString: buf
                                            encoding: NSUTF8StringEncoding];
-@@ -1113,7 +1155,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1113,7 +1188,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: 0.0];
@@ -3999,7 +4197,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..5dbebe3c0301a63229a69a11437ecd0b
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1151,7 +1193,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1151,7 +1226,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
                          clickCount: clickCount
                              deltaX: 0.0
                              deltaY: deltaY];
@@ -4008,7 +4206,7 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..5dbebe3c0301a63229a69a11437ecd0b
          [self postEvent: event atStart: NO];
          break;
  
-@@ -1195,7 +1237,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+@@ -1195,7 +1270,7 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
  
              if (ev->xmotion.state & Button1Mask) {
                  type = NSLeftMouseDragged;
@@ -4451,7 +4649,7 @@ index b54f796a64c3cce58ad1a042e6da73e8a048c605..e9501364122e4d9996241b508bcf3b19
  - (void) setRefusesFirstResponder: (BOOL) flag;
  - (void) setHighlighted: (BOOL) flag;
 diff --git a/AppKit/include/AppKit/NSColor.h b/AppKit/include/AppKit/NSColor.h
-index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..50283c3a291fb4fb04384daa0a013558f4fb7516 100644
+index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..60023363b2a6e418a0b8e9ebb572add20edd88e9 100644
 --- a/AppKit/include/AppKit/NSColor.h
 +++ b/AppKit/include/AppKit/NSColor.h
 @@ -23,11 +23,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -4474,16 +4672,35 @@ index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..50283c3a291fb4fb04384daa0a013558
  @class NSPasteboard;
  
  @interface NSColor : NSObject <NSCopying, NSCoding> {
-@@ -36,6 +44,8 @@ typedef NSString *NSColorSpaceName;
+@@ -36,7 +44,27 @@ typedef NSString *NSColorSpaceName;
      NSImage *_pattern;
  }
  
 ++ (NSControlTint) currentControlTint;
 +
  @property(class, strong, readonly) NSColor *labelColor;
++@property(class, strong, readonly) NSColor *secondaryLabelColor;
++@property(class, strong, readonly) NSColor *tertiaryLabelColor;
++@property(class, strong, readonly) NSColor *quaternaryLabelColor;
++@property(class, strong, readonly) NSColor *placeholderTextColor;
++@property(class, strong, readonly) NSColor *separatorColor;
++@property(class, strong, readonly) NSColor *systemRedColor;
++@property(class, strong, readonly) NSColor *systemOrangeColor;
++@property(class, strong, readonly) NSColor *systemYellowColor;
++@property(class, strong, readonly) NSColor *systemGreenColor;
++@property(class, strong, readonly) NSColor *systemMintColor;
++@property(class, strong, readonly) NSColor *systemTealColor;
++@property(class, strong, readonly) NSColor *systemCyanColor;
++@property(class, strong, readonly) NSColor *systemBlueColor;
++@property(class, strong, readonly) NSColor *systemIndigoColor;
++@property(class, strong, readonly) NSColor *systemPurpleColor;
++@property(class, strong, readonly) NSColor *systemPinkColor;
++@property(class, strong, readonly) NSColor *systemBrownColor;
++@property(class, strong, readonly) NSColor *systemGrayColor;
  
  @property(class, strong, readonly) NSColor *textColor;
-@@ -120,6 +130,10 @@ typedef NSString *NSColorSpaceName;
+ @property(class, strong, readonly) NSColor *selectedTextColor;
+@@ -120,6 +148,10 @@ typedef NSString *NSColorSpaceName;
  @property(copy, readonly) NSColorName colorNameComponent;
  
  @property(readonly) CGColorRef CGColor;
@@ -4494,7 +4711,7 @@ index b5ae3a65ed75228bb5bfd3df8a4703710fe32185..50283c3a291fb4fb04384daa0a013558
  
  @property(class) BOOL ignoresAlpha;
  @property(copy, readonly) NSColorSpaceName colorSpaceName;
-@@ -268,6 +282,7 @@ typedef NSString *NSColorSpaceName;
+@@ -268,6 +300,7 @@ typedef NSString *NSColorSpaceName;
  
  - (NSColor *) colorWithAlphaComponent: (CGFloat) alpha;
  
@@ -4529,6 +4746,18 @@ index 302c4dba88590d85ffaf8b7fa7ac91412bb1b398..58c8efd6a3e6cdd42ccd48173a835311
  APPKIT_EXPORT void NSRectFillListWithGrays(const NSRect *rects,
                                             const CGFloat *grays, int count);
  APPKIT_EXPORT void NSRectFillList(const NSRect *rects, int count);
+diff --git a/AppKit/include/AppKit/NSGraphicsContext.h b/AppKit/include/AppKit/NSGraphicsContext.h
+index ffab9c6b565c172a814f252e4a2b8263c4ba4115..6361632c7e274a0753f1bd59299b2a7d6d7cddbf 100644
+--- a/AppKit/include/AppKit/NSGraphicsContext.h
++++ b/AppKit/include/AppKit/NSGraphicsContext.h
+@@ -72,6 +72,7 @@ typedef enum {
+ + (BOOL) currentContextDrawingToScreen;
+ 
+ - (CGContextRef) graphicsPort;
++@property(readonly) CGContextRef CGContext;
+ - (NSMutableArray *) focusStack;
+ 
+ - (BOOL) isDrawingToScreen;
 diff --git a/AppKit/include/AppKit/NSImage.h b/AppKit/include/AppKit/NSImage.h
 index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..3d1b19832a9ffe672330d3c8414326ba6287d431 100644
 --- a/AppKit/include/AppKit/NSImage.h
@@ -4791,7 +5020,7 @@ index 56dce211b86d4966b60e830b1f85122785d26f45..e918144150d0620dabbe5267b486f618
  - (void) reflectScrolledClipView: (NSClipView *) clipView;
  
 diff --git a/AppKit/include/AppKit/NSScroller.h b/AppKit/include/AppKit/NSScroller.h
-index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..098f3c4b39cc16bb52ed2e93d146cb7c56ee28f9 100644
+index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..8c36c5438761e08ca01ba244cbaa6f89af00872f 100644
 --- a/AppKit/include/AppKit/NSScroller.h
 +++ b/AppKit/include/AppKit/NSScroller.h
 @@ -52,6 +52,12 @@ typedef NS_ENUM(NSInteger, NSScrollerStyle) {
@@ -4807,7 +5036,7 @@ index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..098f3c4b39cc16bb52ed2e93d146cb7c
  typedef NSUInteger NSUsableScrollerParts;
  
  @interface NSScroller : NSControl {
-@@ -72,8 +78,11 @@ typedef NSUInteger NSUsableScrollerParts;
+@@ -72,11 +78,18 @@ typedef NSUInteger NSUsableScrollerParts;
      BOOL _isHighlighted;
  
      NSScrollerStyle _scrollerStyle;
@@ -4817,8 +5046,15 @@ index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..098f3c4b39cc16bb52ed2e93d146cb7c
 +@property(nonatomic) NSScrollerKnobStyle knobStyle;
 +
  + (CGFloat) scrollerWidth;
+++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize
++                          scrollerStyle: (NSScrollerStyle) scrollerStyle;
+++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize;
  
  - (CGFloat) knobProportion;
++- (void) setKnobProportion: (CGFloat) zeroToOneKnob;
+ - (NSScrollArrowPosition) arrowsPosition;
+ - (NSControlSize) controlSize;
+ - (NSScrollerStyle) scrollerStyle;
 diff --git a/AppKit/include/AppKit/NSSegmentedCell.h b/AppKit/include/AppKit/NSSegmentedCell.h
 index dbd7f1c06e6f5c61629fb37bcfd8ef68e211d220..fa9cc86c620ed75dddfe1237c160d0e9349e1426 100644
 --- a/AppKit/include/AppKit/NSSegmentedCell.h
