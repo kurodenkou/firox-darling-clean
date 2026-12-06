@@ -150,6 +150,19 @@ index 0000000000000000000000000000000000000000..828b837a9ced3171a93e037d541e3cd3
 +    __asm__ volatile("svc #0x80" : "=r"(result) : "r"(trap) : "cc", "memory");
 +    return result;
 +}
+diff --git a/src/ImageLoader.h b/src/ImageLoader.h
+index 60dd9a887a79567f7f35d15bbf4a4f1b8690436f..0f099cb84960ad50a2ad0b275958f4c3553f60bd 100644
+--- a/src/ImageLoader.h
++++ b/src/ImageLoader.h
+@@ -193,4 +193,8 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
+ //
+ //
+ class ImageLoader {
++#ifdef DARLING
++	friend class ImageLoaderMachOCompressed;
++#endif
++
+ public:
 diff --git a/src/ImageLoaderMachO.cpp b/src/ImageLoaderMachO.cpp
 index 9242278a2285b15dc929e325d7d33f72ce9359e5..b44310f692538ad536cbf99582847ba1edaa0e2d 100644
 --- a/src/ImageLoaderMachO.cpp
