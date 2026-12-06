@@ -3,10 +3,18 @@ Upstream: https://github.com/darlinghq/darling-cocotron.git @ c8d38d16a9f613d300
 Apply inside src/external/cocotron (tools/firox-patches apply does it for every patch).
 
 diff --git a/AppKit/CMakeLists.txt b/AppKit/CMakeLists.txt
-index 393a1eb3621cda85af82e0e2fb41c5de669d5202..590e5646f9ac376bb98cae5c08f30f09a93005af 100644
+index 393a1eb3621cda85af82e0e2fb41c5de669d5202..5738b43bb1e02cf023c5a3fbcfdd0893d96b92c8 100644
 --- a/AppKit/CMakeLists.txt
 +++ b/AppKit/CMakeLists.txt
-@@ -594,15 +594,18 @@ function(add_backend name)
+@@ -147,6 +147,7 @@ set(AppKit_sources
+ 	nib.subproj/NSNibControlConnector.m
+ 	nib.subproj/NSNibOutletConnector.m
+ 	nib.subproj/NSNib.m
++	nib.subproj/NSNibArchive.m
+ 	nib.subproj/NSWindowTemplate.m
+ 	nib.subproj/NSMenuTemplate.m
+ 	nib.subproj/NSIBObjectData.m
+@@ -594,15 +595,18 @@ function(add_backend name)
  	endif (BACKEND_RESOURCES)
  endfunction(add_backend)
  
@@ -33,7 +41,7 @@ index 393a1eb3621cda85af82e0e2fb41c5de669d5202..590e5646f9ac376bb98cae5c08f30f09
  	INFO_PLIST
  		X11.backend/Info.plist
  	DEPENDENCIES
-@@ -622,3 +625,20 @@ add_backend(X11
+@@ -622,3 +626,20 @@ add_backend(X11
  		fontconfig
  		xkbfile
  )
@@ -118,13 +126,49 @@ index 39d1b10454fd91343f876accf2a13781c5259c38..64b9e63affac7d0c6104dd4ad2c769e6
 +
 +@end
 diff --git a/AppKit/NSAppearance.m b/AppKit/NSAppearance.m
-index acb1985858d02a9a9e680a7831c284c0a52711ec..7c2cd794dda297a22e306d7f2fbab8a14fe2dcec 100644
+index acb1985858d02a9a9e680a7831c284c0a52711ec..289b6271843170e05393efc3c645782246617860 100644
 --- a/AppKit/NSAppearance.m
 +++ b/AppKit/NSAppearance.m
-@@ -42,17 +42,41 @@ NSString *const NSAppearanceNameControlStrip =
+@@ -18,6 +18,9 @@
+ */
  
+ #import <AppKit/NSAppearance.h>
++#import <Foundation/NSDictionary.h>
++#import <Foundation/NSThread.h>
++#import <dispatch/dispatch.h>
+ 
+ NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
+ NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
+@@ -40,19 +43,67 @@ NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark =
+ NSString *const NSAppearanceNameControlStrip =
+         @"NSAppearanceNameControlStrip"; // Undocumented
+ 
++static NSString *const NSCurrentAppearanceKey = @"NSCurrentAppearance";
++
  @implementation NSAppearance
  
+++ (NSAppearance *) currentAppearance {
++    NSAppearance *appearance = [[[NSThread currentThread] threadDictionary]
++            objectForKey: NSCurrentAppearanceKey];
++    if (appearance)
++        return appearance;
++
++    static NSAppearance *defaultAppearance;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        defaultAppearance = [[NSAppearance appearanceNamed: NSAppearanceNameAqua] retain];
++    });
++    return defaultAppearance;
++}
++
+++ (void) setCurrentAppearance: (NSAppearance *) appearance {
++    NSMutableDictionary *dictionary = [[NSThread currentThread] threadDictionary];
++    if (appearance)
++        [dictionary setObject: appearance forKey: NSCurrentAppearanceKey];
++    else
++        [dictionary removeObjectForKey: NSCurrentAppearanceKey];
++}
++
 +@synthesize name = _name;
 +
  + (NSAppearance *) appearanceNamed: (NSAppearanceName) name {
@@ -501,31 +545,60 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..88f203b306c8e59df13772c760f86737
  
  - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace
 diff --git a/AppKit/NSColorList.m b/AppKit/NSColorList.m
-index 1b7406ffaee732719ce17dfeee27b9c05850fb51..df32ae45b851bb8b2dfb55c382690512ed217952 100644
+index 1b7406ffaee732719ce17dfeee27b9c05850fb51..b75a4be3adfbbe01664694289e0d46442409685d 100644
 --- a/AppKit/NSColorList.m
 +++ b/AppKit/NSColorList.m
-@@ -263,6 +263,24 @@ static NSMutableDictionary *_namedColorLists = nil;
+@@ -261,8 +261,52 @@ static NSMutableDictionary *_namedColorLists = nil;
+                        forKey: @"windowBackgroundColor"];
+     [systemColorList setColor: [NSColor windowFrameColor]
                         forKey: @"windowFrameColor"];
-     [systemColorList setColor: [NSColor labelColor] forKey: @"labelColor"];
+-    [systemColorList setColor: [NSColor labelColor] forKey: @"labelColor"];
++    [systemColorList setColor: [NSColor textColor] forKey: @"labelColor"];
      [systemColorList setColor: [NSColor linkColor] forKey: @"linkColor"];
-+    [systemColorList setColor: [NSColor secondaryLabelColor] forKey: @"secondaryLabelColor"];
-+    [systemColorList setColor: [NSColor tertiaryLabelColor] forKey: @"tertiaryLabelColor"];
-+    [systemColorList setColor: [NSColor quaternaryLabelColor] forKey: @"quaternaryLabelColor"];
-+    [systemColorList setColor: [NSColor placeholderTextColor] forKey: @"placeholderTextColor"];
-+    [systemColorList setColor: [NSColor separatorColor] forKey: @"separatorColor"];
-+    [systemColorList setColor: [NSColor systemRedColor] forKey: @"systemRedColor"];
-+    [systemColorList setColor: [NSColor systemOrangeColor] forKey: @"systemOrangeColor"];
-+    [systemColorList setColor: [NSColor systemYellowColor] forKey: @"systemYellowColor"];
-+    [systemColorList setColor: [NSColor systemGreenColor] forKey: @"systemGreenColor"];
-+    [systemColorList setColor: [NSColor systemMintColor] forKey: @"systemMintColor"];
-+    [systemColorList setColor: [NSColor systemTealColor] forKey: @"systemTealColor"];
-+    [systemColorList setColor: [NSColor systemCyanColor] forKey: @"systemCyanColor"];
-+    [systemColorList setColor: [NSColor systemBlueColor] forKey: @"systemBlueColor"];
-+    [systemColorList setColor: [NSColor systemIndigoColor] forKey: @"systemIndigoColor"];
-+    [systemColorList setColor: [NSColor systemPurpleColor] forKey: @"systemPurpleColor"];
-+    [systemColorList setColor: [NSColor systemPinkColor] forKey: @"systemPinkColor"];
-+    [systemColorList setColor: [NSColor systemBrownColor] forKey: @"systemBrownColor"];
-+    [systemColorList setColor: [NSColor systemGrayColor] forKey: @"systemGrayColor"];
++    [systemColorList setColor: [NSColor darkGrayColor] forKey: @"secondaryLabelColor"];
++    [systemColorList setColor: [NSColor grayColor] forKey: @"tertiaryLabelColor"];
++    [systemColorList setColor: [NSColor lightGrayColor] forKey: @"quaternaryLabelColor"];
++    [systemColorList setColor: [NSColor grayColor] forKey: @"placeholderTextColor"];
++    [systemColorList setColor: [NSColor gridColor] forKey: @"separatorColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 255/255.0 green: 59/255.0
++                                                   blue: 48/255.0 alpha: 1]
++                       forKey: @"systemRedColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 255/255.0 green: 149/255.0
++                                                   blue: 0/255.0 alpha: 1]
++                       forKey: @"systemOrangeColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 255/255.0 green: 204/255.0
++                                                   blue: 0/255.0 alpha: 1]
++                       forKey: @"systemYellowColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 52/255.0 green: 199/255.0
++                                                   blue: 89/255.0 alpha: 1]
++                       forKey: @"systemGreenColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 0/255.0 green: 199/255.0
++                                                   blue: 190/255.0 alpha: 1]
++                       forKey: @"systemMintColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 48/255.0 green: 176/255.0
++                                                   blue: 199/255.0 alpha: 1]
++                       forKey: @"systemTealColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 50/255.0 green: 173/255.0
++                                                   blue: 230/255.0 alpha: 1]
++                       forKey: @"systemCyanColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 0/255.0 green: 122/255.0
++                                                   blue: 255/255.0 alpha: 1]
++                       forKey: @"systemBlueColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 88/255.0 green: 86/255.0
++                                                   blue: 214/255.0 alpha: 1]
++                       forKey: @"systemIndigoColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 175/255.0 green: 82/255.0
++                                                   blue: 222/255.0 alpha: 1]
++                       forKey: @"systemPurpleColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 255/255.0 green: 45/255.0
++                                                   blue: 85/255.0 alpha: 1]
++                       forKey: @"systemPinkColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 162/255.0 green: 132/255.0
++                                                   blue: 94/255.0 alpha: 1]
++                       forKey: @"systemBrownColor"];
++    [systemColorList setColor: [NSColor colorWithSRGBRed: 142/255.0 green: 142/255.0
++                                                   blue: 147/255.0 alpha: 1]
++                       forKey: @"systemGrayColor"];
      [systemColorList setColor: [NSColor unemphasizedSelectedTextColor]
                         forKey: @"unemphasizedSelectedTextColor"];
      [systemColorList setColor: [NSColor selectedContentBackgroundColor]
@@ -1038,10 +1111,18 @@ index 50961015d71b34482da11835dc1f5c653fd10cd5..e78200553255f7a4a3ea1d23b74ef949
      return _focusStack;
  }
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
-index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e098588880 100644
+index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f851967f013c3 100644
 --- a/AppKit/NSImage.m
 +++ b/AppKit/NSImage.m
-@@ -280,8 +280,58 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSCustomImageRep.h>
+ #import <AppKit/NSEPSImageRep.h>
+ #import <AppKit/NSGraphicsContextFunctions.h>
++#import <AppKit/NSGraphicsContext.h>
+ #import <AppKit/NSImage.h>
+ #import <AppKit/NSImageRep.h>
+ #import <AppKit/NSPDFImageRep.h>
+@@ -280,8 +281,166 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  }
  @end
  
@@ -1082,6 +1163,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e0
  
 +@synthesize capInsets = _capInsets;
 +@synthesize resizingMode = _resizingMode;
++@synthesize accessibilityDescription = _accessibilityDescription;
 +
 ++ (NSImage *) imageWithSize: (NSSize) size
 +                   flipped: (BOOL) flipped
@@ -1097,9 +1179,244 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..40a4509fbbaec7bd65655795b40703e0
 +    return image;
 +}
 +
++typedef NS_ENUM(NSInteger, NSSystemSymbol) {
++    NSSystemSymbolDocumentAdd = 1, NSSystemSymbolFolder, NSSystemSymbolGlobe,
++    NSSystemSymbolProhibited, NSSystemSymbolInfo, NSSystemSymbolPause,
++    NSSystemSymbolRefresh, NSSystemSymbolSearch, NSSystemSymbolArrowUp,
++    NSSystemSymbolArrowDown, NSSystemSymbolLock
++};
++
++static void SymbolLine(CGContextRef context, CGFloat x, CGFloat y,
++                       CGFloat endX, CGFloat endY) {
++    CGContextMoveToPoint(context, x, y);
++    CGContextAddLineToPoint(context, endX, endY);
++}
++
+++ (NSImage *) imageWithSystemSymbolName: (NSString *) name
++               accessibilityDescription: (NSString *) description {
++    NSDictionary *symbols = @{
++        @"doc.badge.plus": @(NSSystemSymbolDocumentAdd), @"folder": @(NSSystemSymbolFolder),
++        @"globe": @(NSSystemSymbolGlobe), @"nosign": @(NSSystemSymbolProhibited),
++        @"info.circle": @(NSSystemSymbolInfo), @"pause": @(NSSystemSymbolPause),
++        @"pause.circle.fill": @(NSSystemSymbolPause), @"arrow.clockwise": @(NSSystemSymbolRefresh),
++        @"arrow.clockwise.circle.fill": @(NSSystemSymbolRefresh),
++        @"magnifyingglass": @(NSSystemSymbolSearch), @"arrow.up": @(NSSystemSymbolArrowUp),
++        @"arrow.down": @(NSSystemSymbolArrowDown), @"lock.fill": @(NSSystemSymbolLock)
++    };
++    NSSystemSymbol symbol = name ? [[symbols objectForKey: name] integerValue] : 0;
++    if (!symbol)
++        return nil;
++
++    BOOL circled = [name hasSuffix: @".circle.fill"];
++    NSImage *image = [self imageWithSize: NSMakeSize(18, 18) flipped: NO
++                      drawingHandler: ^BOOL(NSRect rect) {
++        CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
++        CGContextSaveGState(context);
++        CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
++        CGContextScaleCTM(context, rect.size.width / 18, rect.size.height / 18);
++        CGContextSetRGBStrokeColor(context, 0, 0, 0, 1);
++        CGContextSetRGBFillColor(context, 0, 0, 0, 1);
++        CGContextSetLineWidth(context, 1.35);
++        CGContextSetLineCap(context, kCGLineCapRound);
++        CGContextSetLineJoin(context, kCGLineJoinRound);
++
++        if (circled || symbol == NSSystemSymbolGlobe || symbol == NSSystemSymbolProhibited ||
++            symbol == NSSystemSymbolInfo)
++            CGContextStrokeEllipseInRect(context, CGRectMake(2, 2, 14, 14));
++
++        switch (symbol) {
++            case NSSystemSymbolDocumentAdd:
++                CGContextStrokeRect(context, CGRectMake(3, 3, 9, 13));
++                SymbolLine(context, 10, 6, 17, 6);
++                SymbolLine(context, 13.5, 2.5, 13.5, 9.5);
++                break;
++            case NSSystemSymbolFolder:
++                CGContextMoveToPoint(context, 2, 4);
++                CGContextAddLineToPoint(context, 2, 14);
++                CGContextAddLineToPoint(context, 7, 14);
++                CGContextAddLineToPoint(context, 9, 12);
++                CGContextAddLineToPoint(context, 16, 12);
++                CGContextAddLineToPoint(context, 16, 4);
++                CGContextClosePath(context);
++                break;
++            case NSSystemSymbolGlobe:
++                CGContextStrokeEllipseInRect(context, CGRectMake(6, 2, 6, 14));
++                SymbolLine(context, 2, 9, 16, 9);
++                break;
++            case NSSystemSymbolProhibited:
++                SymbolLine(context, 4, 4, 14, 14);
++                break;
++            case NSSystemSymbolInfo:
++                CGContextFillEllipseInRect(context, CGRectMake(8, 11, 2, 2));
++                SymbolLine(context, 9, 5, 9, 9);
++                break;
++            case NSSystemSymbolPause:
++                SymbolLine(context, 7, 6, 7, 12);
++                SymbolLine(context, 11, 6, 11, 12);
++                break;
++            case NSSystemSymbolRefresh:
++                CGContextAddArc(context, 9, 9, circled ? 4 : 5.5, 0.65, 5.8, 0);
++                SymbolLine(context, 14, 14, 14, 11);
++                SymbolLine(context, 14, 11, 11, 11);
++                break;
++            case NSSystemSymbolSearch:
++                CGContextStrokeEllipseInRect(context, CGRectMake(3, 6, 9, 9));
++                SymbolLine(context, 11, 7, 16, 2);
++                break;
++            case NSSystemSymbolArrowUp:
++            case NSSystemSymbolArrowDown: {
++                CGFloat tip = symbol == NSSystemSymbolArrowUp ? 15 : 3;
++                CGFloat shoulder = symbol == NSSystemSymbolArrowUp ? 10 : 8;
++                SymbolLine(context, 9, 18 - tip, 9, tip);
++                SymbolLine(context, 4, shoulder, 9, tip);
++                SymbolLine(context, 9, tip, 14, shoulder);
++                break;
++            }
++            case NSSystemSymbolLock:
++                CGContextStrokeEllipseInRect(context, CGRectMake(6, 8, 6, 7));
++                CGContextFillRect(context, CGRectMake(4, 3, 10, 7));
++                break;
++        }
++        CGContextStrokePath(context);
++        CGContextRestoreGState(context);
++        return YES;
++    }];
++    [image setTemplate: YES];
++    [image setAccessibilityDescription: description];
++    return image;
++}
++
  + (NSArray *) imageFileTypes {
      return [self imageUnfilteredFileTypes];
  }
+@@ -366,6 +525,11 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+         }
+     }
+ 
++    if (!image && ([name isEqualToString: @"arrow.up"] || [name isEqualToString: @"arrow.down"])) {
++        image = [self imageWithSystemSymbolName: name accessibilityDescription: nil];
++        [image setName: name];
++    }
++
+     // Cocoa AppKit always returns the same shared cached image
+     return image;
+ }
+@@ -543,6 +707,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+ 
+ - (void) dealloc {
+     [_name release];
++    [_accessibilityDescription release];
+     [_backgroundColor release];
+     [_representations release];
+     [super dealloc];
+@@ -552,6 +717,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+     NSImage *result = NSCopyObject(self, 0, zone);
+ 
+     result->_name = [_name copy];
++    result->_accessibilityDescription = [_accessibilityDescription copy];
+     result->_backgroundColor = [_backgroundColor copy];
+     result->_representations = [_representations mutableCopy];
+ 
+diff --git a/AppKit/NSLayoutConstraint.m b/AppKit/NSLayoutConstraint.m
+index aa79e67594f9501bb9cb2d1eba5bad1418f29b50..5117a21d4c09e7df4b1321a25b5a83a4c414847f 100644
+--- a/AppKit/NSLayoutConstraint.m
++++ b/AppKit/NSLayoutConstraint.m
+@@ -18,6 +18,95 @@
+ */
+ 
+ #import <AppKit/NSLayoutConstraint.h>
++#import <AppKit/NSView.h>
++#import <Foundation/NSScanner.h>
+ 
+ const CGFloat NSViewNoInstrinsicMetric = 0xbff0000000000000;
+ const CGFloat NSViewNoIntrinsicMetric = 0xbff0000000000000;
++
++static BOOL ScanLayoutMetric(NSScanner *scanner, NSDictionary *metrics, double *value) {
++    if ([scanner scanDouble: value])
++        return YES;
++    NSString *name = nil;
++    if (![scanner scanCharactersFromSet: [NSCharacterSet alphanumericCharacterSet]
++                              intoString: &name])
++        return NO;
++    NSNumber *number = [metrics objectForKey: name];
++    if (![number isKindOfClass: [NSNumber class]])
++        return NO;
++    *value = [number doubleValue];
++    return YES;
++}
++
++@implementation NSLayoutConstraint (NSVisualFormat)
++
+++ (NSArray *) constraintsWithVisualFormat: (NSString *) format options: (NSUInteger) options
++                                  metrics: (NSDictionary *) metrics views: (NSDictionary *) views {
++    NSScanner *scanner = [NSScanner scannerWithString: format];
++    BOOL vertical = [scanner scanString: @"V:" intoString: NULL];
++    if (!vertical)
++        [scanner scanString: @"H:" intoString: NULL];
++    NSLayoutAttribute start = vertical ? NSLayoutAttributeTop : NSLayoutAttributeLeading;
++    NSLayoutAttribute end = vertical ? NSLayoutAttributeBottom : NSLayoutAttributeTrailing;
++    NSLayoutAttribute size = vertical ? NSLayoutAttributeHeight : NSLayoutAttributeWidth;
++
++    NSMutableArray *constraints = [NSMutableArray array];
++    BOOL atStartEdge = [scanner scanString: @"|" intoString: NULL];
++    NSView *previous = nil;
++    while (![scanner isAtEnd]) {
++        double spacing = 0;
++        if ([scanner scanString: @"-" intoString: NULL]) {
++            spacing = 8;
++            if (ScanLayoutMetric(scanner, metrics, &spacing) &&
++                ![scanner scanString: @"-" intoString: NULL])
++                goto invalid;
++        }
++
++        if ([scanner scanString: @"|" intoString: NULL]) {
++            if (!previous || ![previous superview] || ![scanner isAtEnd])
++                goto invalid;
++            [constraints addObject: [self constraintWithItem: previous attribute: end
++                    relatedBy: 0 toItem: [previous superview] attribute: end multiplier: 1
++                    constant: -spacing]];
++            return constraints;
++        }
++
++        NSString *name = nil;
++        if (![scanner scanString: @"[" intoString: NULL] ||
++            ![scanner scanUpToCharactersFromSet: [NSCharacterSet characterSetWithCharactersInString: @"(]"]
++                                     intoString: &name])
++            goto invalid;
++        NSView *view = [views objectForKey: [name stringByTrimmingCharactersInSet:
++                [NSCharacterSet whitespaceAndNewlineCharacterSet]]];
++        if (![view isKindOfClass: [NSView class]])
++            goto invalid;
++
++        if (previous || atStartEdge) {
++            NSView *other = previous ?: [view superview];
++            if (!other)
++                goto invalid;
++            [constraints addObject: [self constraintWithItem: view attribute: start relatedBy: 0
++                    toItem: other attribute: previous ? end : start multiplier: 1 constant: spacing]];
++        }
++        if ([scanner scanString: @"(" intoString: NULL]) {
++            double dimension;
++            if (!ScanLayoutMetric(scanner, metrics, &dimension) ||
++                ![scanner scanString: @")" intoString: NULL])
++                goto invalid;
++            [constraints addObject: [self constraintWithItem: view attribute: size relatedBy: 0
++                    toItem: nil attribute: NSLayoutAttributeNotAnAttribute multiplier: 1 constant: dimension]];
++        }
++        if (![scanner scanString: @"]" intoString: NULL])
++            goto invalid;
++        previous = view;
++        atStartEdge = NO;
++    }
++    if (previous)
++        return constraints;
++
++invalid:
++    [NSException raise: NSInvalidArgumentException format: @"Unsupported layout format: %@", format];
++    return nil;
++}
++
++@end
 diff --git a/AppKit/NSLayoutGuide.m b/AppKit/NSLayoutGuide.m
 index 4260037e106eb2d5e11037f72f29e0b294f157e1..1954a28e79528bf3c60125ac1f46bce6b4964c3d 100644
 --- a/AppKit/NSLayoutGuide.m
@@ -1717,7 +2034,7 @@ index 083962756b66fa3b59292becb3086e9be911710d..b542bd96da8fac7aabc52bb416d78229
      [self update];
  }
 diff --git a/AppKit/NSOutlineView.m b/AppKit/NSOutlineView.m
-index de801524613b198796414060b3d025232f859b32..d511042642e7553dfdb63892d06b7e017bdf2ced 100644
+index de801524613b198796414060b3d025232f859b32..bcaa70f5247f07bd2f7fdf3d10c37aaee9b9d8fe 100644
 --- a/AppKit/NSOutlineView.m
 +++ b/AppKit/NSOutlineView.m
 @@ -78,6 +78,11 @@ NSString *const NSOutlineViewDisclosureButtonKey =
@@ -1732,7 +2049,16 @@ index de801524613b198796414060b3d025232f859b32..d511042642e7553dfdb63892d06b7e01
  @implementation NSOutlineView
  
  static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
-@@ -797,6 +802,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+@@ -498,8 +503,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+     SEL requiredSelectors[] = {@selector(outlineView:child:ofItem:),
+                                @selector(outlineView:isItemExpandable:),
+                                @selector(outlineView:numberOfChildrenOfItem:),
+-                               @selector(outlineView:
+-                                       objectValueForTableColumn:byItem:),
+                                NULL};
+     NSInteger i;
+ 
+@@ -797,6 +800,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
      return result;
  }
  
@@ -1757,7 +2083,7 @@ index de801524613b198796414060b3d025232f859b32..d511042642e7553dfdb63892d06b7e01
  - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect {
      // FIXME: This should be changed to just call super, then draw the markers
      // But there are some fine differences with _adjustedFrame in NSTableView
-@@ -819,7 +842,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+@@ -819,7 +840,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
                  [[NSColor keyboardFocusIndicatorColor] setStroke];
                  NSFrameRectWithWidth(_editingBorder, 2.0);
              }
@@ -2006,10 +2332,10 @@ index 6c361fa313379b467ff04e46246c08c7aa1617e6..0097b7ff5921eba7c8288bfaff69a9a1
      return _arrowsPosition;
  }
 diff --git a/AppKit/NSSearchField.m b/AppKit/NSSearchField.m
-index ca0410bc4324353e4bc9ff4a68f3d7ba1db5ee58..7c8689e4618a4d824624144f269d1e2b28d9dc82 100644
+index ca0410bc4324353e4bc9ff4a68f3d7ba1db5ee58..77350821fe7fa05da402d14a613137e32741b391 100644
 --- a/AppKit/NSSearchField.m
 +++ b/AppKit/NSSearchField.m
-@@ -22,6 +22,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -22,10 +22,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  
  @implementation NSSearchField
  
@@ -2020,6 +2346,50 @@ index ca0410bc4324353e4bc9ff4a68f3d7ba1db5ee58..7c8689e4618a4d824624144f269d1e2b
  - (NSSearchFieldCell *) _searchCell {
      return [self cell];
  }
+ 
++- (NSMenu *) searchMenuTemplate {
++    return [[self _searchCell] searchMenuTemplate];
++}
++
++- (void) setSearchMenuTemplate: (NSMenu *) menu {
++    [[self _searchCell] setSearchMenuTemplate: menu];
++}
++
+ - (NSArray *) recentSearches {
+     return [[self _searchCell] recentSearches];
+ }
+diff --git a/AppKit/NSSearchFieldCell.m b/AppKit/NSSearchFieldCell.m
+index 74268ede4f438fc136986a20a6833583565f863f..49d9861d9ef3018a1e1bda0f4e0f87619247eb26 100644
+--- a/AppKit/NSSearchFieldCell.m
++++ b/AppKit/NSSearchFieldCell.m
+@@ -37,6 +37,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+                     [NSImage
+                             imageNamed: @"NSStopProgressFreestandingTemplate"]];
+     [_cancelButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
++    if ([coder allowsKeyedCoding]) {
++        NSButtonCell *searchButton = [coder decodeObjectForKey: @"NSSearchButtonCell"];
++        NSButtonCell *cancelButton = [coder decodeObjectForKey: @"NSCancelButtonCell"];
++        if (searchButton)
++            [self setSearchButtonCell: searchButton];
++        if (cancelButton)
++            [self setCancelButtonCell: cancelButton];
++        [self setSearchMenuTemplate: [coder decodeObjectForKey: @"NSSearchMenuTemplate"]];
++        if ([coder containsValueForKey: @"NSMaximumRecents"])
++            _maximumRecents = [coder decodeIntForKey: @"NSMaximumRecents"];
++    }
+     return self;
+ }
+ 
+@@ -56,6 +67,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ - (void) dealloc {
+     [_searchButtonCell release];
+     [_cancelButtonCell release];
++    [_recentSearches release];
++    [_autosaveName release];
++    [_searchMenuTemplate release];
+     [super dealloc];
+ }
+ 
 diff --git a/AppKit/NSSegmentedControl/NSSegmentedControl.m b/AppKit/NSSegmentedControl/NSSegmentedControl.m
 index 9533d1eb637d8647d8c69d1c49eec78137bc05b3..ecbc6d2e902df564c7fe0a09a9d845bc469571a9 100644
 --- a/AppKit/NSSegmentedControl/NSSegmentedControl.m
@@ -2318,10 +2688,10 @@ index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca3130
  
  @end
 diff --git a/AppKit/NSTableView.m b/AppKit/NSTableView.m
-index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e3bb59d88 100644
+index 48f16b3d087734dba20eaa38749de639a74d1e62..e430d0f3d5177534ba16cc5ab87234fce081fee6 100644
 --- a/AppKit/NSTableView.m
 +++ b/AppKit/NSTableView.m
-@@ -55,8 +55,15 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
+@@ -55,8 +55,30 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
  
  @end
  
@@ -2332,12 +2702,27 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
 +
  @implementation NSTableView
  
++@synthesize style = _style;
++@synthesize usesAutomaticRowHeights = _usesAutomaticRowHeights;
++@synthesize floatsGroupRows = _floatsGroupRows;
++
++- (void) setStyle: (NSTableViewStyle) style {
++    if (_style == style)
++        return;
++    _style = style;
++    if (style == NSTableViewStyleSourceList)
++        [self setSelectionHighlightStyle: NSTableViewSelectionHighlightStyleSourceList];
++    else if (_selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList)
++        [self setSelectionHighlightStyle: NSTableViewSelectionHighlightStyleRegular];
++    [self setNeedsDisplay: YES];
++}
++
 +@synthesize allowsTypeSelect = _allowsTypeSelect;
 +
  - (id) _replacementKeyPathForBinding: (id) binding {
      if ([binding isEqual: @"selectionIndexes"])
          return @"selectedRowIndexes";
-@@ -101,6 +108,7 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
+@@ -101,6 +123,7 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
  
  - initWithCoder: (NSCoder *) coder {
      [super initWithCoder: coder];
@@ -2345,7 +2730,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
  
      if ([coder allowsKeyedCoding]) {
          NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
-@@ -113,6 +121,8 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
+@@ -113,6 +136,8 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
                  initWithArray: [keyed decodeObjectForKey: @"NSTableColumns"]];
          [_tableColumns makeObjectsPerformSelector: @selector(setTableView:)
                                         withObject: self];
@@ -2354,7 +2739,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
          _backgroundColor =
                  [[keyed decodeObjectForKey: @"NSBackgroundColor"] retain];
          _gridColor = [[keyed decodeObjectForKey: @"NSGridColor"] retain];
-@@ -149,6 +159,7 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
+@@ -149,6 +174,7 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
  
  - initWithFrame: (NSRect) frame {
      [super initWithFrame: frame];
@@ -2362,7 +2747,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
      _rowHeightsCount = 0;
      _rowHeights = NULL;
      _standardRowHeight = NSTableViewDefaultRowHeight;
-@@ -191,6 +202,8 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
+@@ -191,6 +217,8 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
  }
  
  - (void) dealloc {
@@ -2371,7 +2756,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
      NSZoneFree(NULL, _rowHeights);
      [_headerView release];
      [_cornerView release];
-@@ -1131,6 +1144,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1131,6 +1159,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
  }
  
  - (void) noteNumberOfRowsChanged {
@@ -2382,7 +2767,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
      NSSize size = [self frame].size;
      NSSize headerSize = [_headerView frame].size;
  
-@@ -1185,6 +1202,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1185,6 +1217,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
          [self _setSelectedRowIndexes: selection];
  }
  
@@ -2400,7 +2785,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
  - (void) reloadData {
      [self noteNumberOfRowsChanged];
      [self setNeedsDisplay: YES];
-@@ -1291,6 +1319,77 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1291,6 +1334,77 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      return dataCell;
  }
  
@@ -2478,7 +2863,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
  - (void) drawRow: (NSInteger) row clipRect: (NSRect) clipRect {
      // draw only visible columns.
      NSRange visibleColumns = [self columnsInRect: clipRect];
-@@ -1313,7 +1412,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1313,7 +1427,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                  [[NSColor keyboardFocusIndicatorColor] setStroke];
                  NSFrameRectWithWidth(_editingBorder, 2.0);
              }
@@ -2487,7 +2872,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..11e48dc812aef800ff48617436b4970e
              NSCell *dataCell = [self preparedCellAtColumn: drawThisColumn
                                                        row: row];
              NSRect cellRect = [self
-@@ -1601,6 +1700,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1601,6 +1715,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      NSRange visibleRows;
      NSInteger drawThisRow, numberOfRows = [self numberOfRows];
  
@@ -2599,10 +2984,20 @@ index d4cc2655196bbab3fbd4873bc85e53f5fbdffd62..c0d2067465f9a469c779373026fd2e6b
      // Validate glyphs;
  
 diff --git a/AppKit/NSTextView.subproj/NSTextStorage_concrete.m b/AppKit/NSTextView.subproj/NSTextStorage_concrete.m
-index 3634011b432e848e447ff5de929e2512cab8f15b..8bfccb73fea8d273f7fb74dfa9a21213d261888a 100644
+index 3634011b432e848e447ff5de929e2512cab8f15b..26fb17cb06b56fb91de2436fa16f17dcf324915e 100644
 --- a/AppKit/NSTextView.subproj/NSTextStorage_concrete.m
 +++ b/AppKit/NSTextView.subproj/NSTextStorage_concrete.m
-@@ -50,6 +50,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -29,7 +29,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
+ 
+         _delegate = [keyed decodeObjectForKey: @"NSDelegate"];
+-        _string = [[keyed decodeObjectForKey: @"NSString"] retain];
++        NSString *decodedString = [keyed decodeObjectForKey: @"NSString"];
++        _string = [(decodedString ?: @"") mutableCopy];
+         _rangeToAttributes = NSCreateRangeToCopiedObjectEntries(0);
+         NSRangeEntryInsert(_rangeToAttributes, NSMakeRange(0, [_string length]),
+                            [NSDictionary dictionary]);
+@@ -50,6 +51,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      return self;
  }
  
@@ -2836,7 +3231,7 @@ index c1e8fa77add2b0ee7a78db5c8a7561ecf21c3bb0..ce8ae35ab31c479713d259634ce9ecfa
          // Fix up the item viewWe
          NSView *view = [_toolbarItem view];
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f69a1be087 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9b41a645c 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
 @@ -38,7 +38,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -2906,7 +3301,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  
      // Do this first?
      [self _unbindAllBindings];
-@@ -458,16 +479,30 @@ typedef struct __VFlags {
+@@ -458,16 +479,33 @@ typedef struct __VFlags {
  
      [_layerContext invalidate];
      [_layerContext release];
@@ -2917,6 +3312,9 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
      [_identifier release];
 +    [_layoutGuides makeObjectsPerformSelector: @selector(setOwningView:) withObject: nil];
 +    [_layoutGuides release];
++    for (NSLayoutConstraint *constraint in _layoutConstraints)
++        [constraint _setOwningView: nil];
++    [_layoutConstraints release];
  
      [super dealloc];
  }
@@ -2937,7 +3335,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
      for (NSView *check in self->_subviews)
          invalidateTransform(check);
  }
-@@ -536,6 +571,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
+@@ -536,6 +574,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
      return result;
  }
  
@@ -2987,7 +3385,24 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  - (NSRect) calculateVisibleRect {
      if ([self isHiddenOrHasHiddenAncestor])
          return NSZeroRect;
-@@ -975,6 +1053,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -617,6 +698,16 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+     return 0.;
+ }
+ 
++- (NSSize) fittingSize {
++    // Use the archived geometry and visible subviews for frame-based layouts.
++    NSRect extent = [self bounds];
++    for (NSView *view in [self subviews]) {
++        if (![view isHidden])
++            extent = NSUnionRect(extent, [view frame]);
++    }
++    return extent.size;
++}
++
+ - (NSRect) bounds {
+     return _bounds;
+ }
+@@ -975,6 +1066,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              CGSizeApplyAffineTransform(size, toWindow), fromWindow);
  }
  
@@ -3023,7 +3438,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
      NSView *fromView =
              (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-@@ -1028,18 +1135,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1028,18 +1148,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return NSMakeRect(minx, miny, maxx - minx, maxy - miny);
  }
  
@@ -3050,7 +3465,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
      } else {
          // Get the bounds->frame transform
          CGAffineTransform transform = concatViewTransform(
-@@ -1048,27 +1158,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1048,27 +1171,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          // frame size
          transform = CGAffineTransformInvert(transform);
  
@@ -3072,23 +3487,23 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  
 -    NSRect layerFrame = _frame;
 +    invalidateTransform(self);
- 
--    if (_superview != nil)
--        layerFrame = [_superview convertRect: layerFrame toView: nil];
++
 +    if (self->_postsNotificationOnFrameChange && self->_settingFrame == 0)
 +        [[NSNotificationCenter defaultCenter]
 +                postNotificationName: NSViewFrameDidChangeNotification
 +                              object: self];
 +}
  
--    [_layerContext setFrame: layerFrame];
+-    if (_superview != nil)
+-        layerFrame = [_superview convertRect: layerFrame toView: nil];
 +- (void) setFrame: (NSRect) frame {
 +    NSRect oldFrame = _frame;
  
--    invalidateTransform(self);
+-    [_layerContext setFrame: layerFrame];
 +    if (NSEqualRects(oldFrame, frame))
 +        return;
-+
+ 
+-    invalidateTransform(self);
 +    _settingFrame++;
 +    @try {
 +        if (!NSEqualPoints(oldFrame.origin, frame.origin))
@@ -3105,7 +3520,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          [[NSNotificationCenter defaultCenter]
                  postNotificationName: NSViewFrameDidChangeNotification
                                object: self];
-@@ -1078,14 +1204,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1078,14 +1217,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      NSRect frame = _frame;
  
      frame.size = size;
@@ -3123,7 +3538,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  }
  
  - (void) setFrameRotation: (CGFloat) angle {
-@@ -1151,7 +1277,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1151,7 +1290,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          _window = window;
  
          if (_layerContext) {
@@ -3134,7 +3549,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          }
  
          [_subviews makeObjectsPerformSelector: _cmd withObject: window];
-@@ -1511,8 +1639,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1511,8 +1652,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSTextInputContext *) inputContext {
@@ -3146,7 +3561,191 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  }
  
  - (void) registerForDraggedTypes: (NSArray *) types {
-@@ -1818,11 +1947,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1542,7 +1684,175 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+     [self removeFromSuperviewWithoutNeedingDisplay];
+ }
+ 
++- (NSLayoutXAxisAnchor *) leftAnchor {
++    return [[[NSLayoutXAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeLeft] autorelease];
++}
++
++- (NSLayoutXAxisAnchor *) rightAnchor {
++    return [[[NSLayoutXAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeRight] autorelease];
++}
++
++- (NSLayoutXAxisAnchor *) leadingAnchor {
++    return [[[NSLayoutXAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeLeading] autorelease];
++}
++
++- (NSLayoutXAxisAnchor *) trailingAnchor {
++    return [[[NSLayoutXAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeTrailing] autorelease];
++}
++
++- (NSLayoutYAxisAnchor *) topAnchor {
++    return [[[NSLayoutYAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeTop] autorelease];
++}
++
++- (NSLayoutYAxisAnchor *) bottomAnchor {
++    return [[[NSLayoutYAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeBottom] autorelease];
++}
++
++- (NSLayoutXAxisAnchor *) centerXAnchor {
++    return [[[NSLayoutXAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeCenterX] autorelease];
++}
++
++- (NSLayoutYAxisAnchor *) centerYAnchor {
++    return [[[NSLayoutYAxisAnchor alloc]
++            _initWithItem: self attribute: NSLayoutAttributeCenterY] autorelease];
++}
++
++- (NSLayoutDimension *) widthAnchor {
++    return [[[NSLayoutDimension alloc]
++            _initWithItem: self attribute: NSLayoutAttributeWidth] autorelease];
++}
++
++- (NSLayoutDimension *) heightAnchor {
++    return [[[NSLayoutDimension alloc]
++            _initWithItem: self attribute: NSLayoutAttributeHeight] autorelease];
++}
++
++static CGFloat LayoutAttributeValue(NSRect rect, NSLayoutAttribute attribute,
++                                    BOOL flipped) {
++    switch (attribute) {
++        case NSLayoutAttributeLeft:
++        case NSLayoutAttributeLeading: return NSMinX(rect);
++        case NSLayoutAttributeRight:
++        case NSLayoutAttributeTrailing: return NSMaxX(rect);
++        case NSLayoutAttributeTop: return flipped ? NSMinY(rect) : -NSMaxY(rect);
++        case NSLayoutAttributeBottom: return flipped ? NSMaxY(rect) : -NSMinY(rect);
++        case NSLayoutAttributeWidth: return NSWidth(rect);
++        case NSLayoutAttributeHeight: return NSHeight(rect);
++        case NSLayoutAttributeCenterX: return NSMidX(rect);
++        case NSLayoutAttributeCenterY: return flipped ? NSMidY(rect) : -NSMidY(rect);
++        default: return 0;
++    }
++}
++
++- (void) _applyFrameConstraints {
++    if (![_layoutConstraints count])
++        return;
++    BOOL flipped = [self isFlipped];
++    for (NSView *view in _subviews) {
++        NSRect frame = [view frame];
++        CGFloat left = NAN, right = NAN, top = NAN, bottom = NAN;
++        CGFloat centerX = NAN, centerY = NAN;
++        for (NSLayoutConstraint *constraint in _layoutConstraints) {
++            if ([constraint firstItem] != view)
++                continue;
++            NSView *other = [constraint secondItem];
++            if (other && other != self && [other superview] != self)
++                continue;
++            NSRect rect = other == self ? [self bounds] : (other ? [other frame] : NSZeroRect);
++            CGFloat value = [constraint constant] + [constraint multiplier] *
++                    LayoutAttributeValue(rect, [constraint secondAttribute], flipped);
++            NSLayoutAttribute attribute = [constraint firstAttribute];
++            NSInteger relation = [constraint relation];
++            if (relation != 0) {
++                if (attribute == NSLayoutAttributeWidth)
++                    frame.size.width = relation > 0 ? MAX(frame.size.width, value) : MIN(frame.size.width, value);
++                else if (attribute == NSLayoutAttributeHeight)
++                    frame.size.height = relation > 0 ? MAX(frame.size.height, value) : MIN(frame.size.height, value);
++                continue;
++            }
++            switch (attribute) {
++                case NSLayoutAttributeLeft:
++                case NSLayoutAttributeLeading: left = value; break;
++                case NSLayoutAttributeRight:
++                case NSLayoutAttributeTrailing: right = value; break;
++                case NSLayoutAttributeTop: top = value; break;
++                case NSLayoutAttributeBottom: bottom = value; break;
++                case NSLayoutAttributeWidth: frame.size.width = MAX(0, value); break;
++                case NSLayoutAttributeHeight: frame.size.height = MAX(0, value); break;
++                case NSLayoutAttributeCenterX: centerX = value; break;
++                case NSLayoutAttributeCenterY: centerY = flipped ? value : -value; break;
++                default: break;
++            }
++        }
++        if (isfinite(left) && isfinite(right))
++            frame.size.width = MAX(0, right - left);
++        if (isfinite(top) && isfinite(bottom))
++            frame.size.height = MAX(0, bottom - top);
++        if (isfinite(left))
++            frame.origin.x = left;
++        else if (isfinite(right))
++            frame.origin.x = right - frame.size.width;
++        else if (isfinite(centerX))
++            frame.origin.x = centerX - frame.size.width / 2;
++        if (flipped && isfinite(top))
++            frame.origin.y = top;
++        else if (flipped && isfinite(bottom))
++            frame.origin.y = bottom - frame.size.height;
++        else if (isfinite(bottom))
++            frame.origin.y = -bottom;
++        else if (isfinite(top))
++            frame.origin.y = -top - frame.size.height;
++        else if (isfinite(centerY))
++            frame.origin.y = centerY - frame.size.height / 2;
++        if (!NSEqualRects(frame, [view frame]))
++            [view setFrame: frame];
++    }
++}
++
++- (NSArray *) constraints {
++    return _layoutConstraints ? [[_layoutConstraints copy] autorelease] : @[];
++}
++
++- (void) addConstraint: (NSLayoutConstraint *) constraint {
++    [self addConstraints: @[constraint]];
++}
++
++- (void) addConstraints: (NSArray *) constraints {
++    if (!_layoutConstraints)
++        _layoutConstraints = [NSMutableArray new];
++    for (NSLayoutConstraint *constraint in constraints) {
++        if (![_layoutConstraints containsObject: constraint]) {
++            [_layoutConstraints addObject: constraint];
++            [constraint _setOwningView: self];
++        }
++    }
++    [self _applyFrameConstraints];
++}
++
++- (void) removeConstraint: (NSLayoutConstraint *) constraint {
++    if ([_layoutConstraints containsObject: constraint]) {
++        [constraint _setOwningView: nil];
++        [_layoutConstraints removeObjectIdenticalTo: constraint];
++    }
++}
++
++- (void) removeConstraints: (NSArray *) constraints {
++    for (NSLayoutConstraint *constraint in constraints)
++        [self removeConstraint: constraint];
++}
++
+ - (void) _removeViewWithoutDisplay: (NSView *) view {
++    for (NSLayoutConstraint *constraint in [self constraints]) {
++        if ([constraint firstItem] == view || [constraint secondItem] == view)
++            [self removeConstraint: constraint];
++    }
+     [_subviews removeObjectIdenticalTo: view];
+ }
+ 
+@@ -1584,6 +1894,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+ 
+     for (i = 0; i < count; i++)
+         [[_subviews objectAtIndex: i] resizeWithOldSuperviewSize: oldSize];
++    [self _applyFrameConstraints];
+ }
+ 
+ - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
+@@ -1818,11 +2129,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (void) _createLayerContextIfNeeded {
@@ -3162,7 +3761,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          }
      }
  }
-@@ -1848,6 +1978,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1848,6 +2160,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
              [_layer release];
              _layer = nil;
@@ -3171,7 +3770,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          }
  
          [_subviews makeObjectsPerformSelector: _cmd];
-@@ -1901,6 +2033,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1901,6 +2215,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              [self _removeLayerFromSuperlayer];
              [_layer release];
              _layer = nil;
@@ -3180,7 +3779,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          } else {
              [[_superview layer] replaceSublayer: _layer with: value];
              [_layer release];
-@@ -2114,9 +2248,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2114,9 +2430,10 @@ static NSView *viewBeingPrinted = nil;
             (_window != nil && ![self isHiddenOrHasHiddenAncestor]);
  }
  
@@ -3193,7 +3792,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  }
  
  - (void) viewWillDraw {
-@@ -2124,7 +2259,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2124,7 +2441,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -3202,7 +3801,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  }
  
  - (void) _lockFocusInContext: (NSGraphicsContext *) context {
-@@ -2134,17 +2269,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2134,17 +2451,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -3234,7 +3833,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          } else {
              context = windowContext;
          }
-@@ -2161,7 +2299,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2161,7 +2481,7 @@ static NSView *viewBeingPrinted = nil;
  
      if (context == windowContext) {
          CGContextSetCTM(graphicsPort, [self transformToWindow]);
@@ -3243,7 +3842,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
      } else {
          CGAffineTransform transform = CGAffineTransformIdentity;
          if (viewBeingPrinted != nil) {
-@@ -2202,7 +2340,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2522,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -3252,7 +3851,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2398,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2580,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -3260,7 +3859,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2449,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2631,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -3271,7 +3870,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2421,7 +2564,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2421,7 +2746,7 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect {
      NSRect visibleRect = [self visibleRect];
  
@@ -3280,7 +3879,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  
      if (NSIsEmptyRect(rect))
          return;
-@@ -2440,24 +2583,30 @@ static NSView *viewBeingPrinted = nil;
+@@ -2440,24 +2765,30 @@ static NSView *viewBeingPrinted = nil;
  
          CGContextClipToRect(graphicsPort, rect);
  
@@ -3328,7 +3927,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
          }
  
          [self unlockFocus];
-@@ -2468,7 +2617,8 @@ static NSView *viewBeingPrinted = nil;
+@@ -2468,7 +2799,8 @@ static NSView *viewBeingPrinted = nil;
          while ((child = [viewEnumerator nextObject])) {
              NSRect check = [self convertRect: rect toView: child];
  
@@ -3338,7 +3937,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..30e067c2f35dd099c2e1380f314805f6
  
              if (!NSIsEmptyRect(check))
                  [child displayRectIgnoringOpacity: check];
-@@ -2486,8 +2636,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +2818,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -3398,7 +3997,7 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..ff8c976bf141daf00c8c8d4a9279dcec
      return _title;
  }
 diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
-index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbdaf843976 100644
+index d545120a4bcb18cf1bd72343564745f1d4563088..f4832e45b529d9b7b81b664e8d6d022a054209a8 100644
 --- a/AppKit/NSWindow.m
 +++ b/AppKit/NSWindow.m
 @@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -3483,7 +4082,18 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
      [_sharedFieldEditor release];
      [_draggedTypes release];
      [_trackingAreas release];
-@@ -1160,7 +1205,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -431,7 +476,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+     else
+         title = [self title];
+ 
+-    if (_isDocumentEdited)
++    if (![self isMiniaturized] && _titleVisibility == NSWindowTitleHidden)
++        title = @"";
++    else if (_isDocumentEdited)
+         title = [@"* " stringByAppendingString: title];
+ 
+     [_platformWindow setTitle: title];
+@@ -1160,7 +1207,9 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSRect backgroundBounds = [self _backgroundView].bounds;
      NSPoint toolbarOrigin;
      toolbarOrigin.x = backgroundBounds.origin.x;
@@ -3494,7 +4104,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
      [toolbarView setFrameOrigin: toolbarOrigin];
  
      [[self contentView] setAutoresizingMask: NSViewNotSizable];
-@@ -1169,6 +1216,170 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1169,6 +1218,197 @@ static BOOL _allowsAutomaticWindowTabbing;
      [[self contentView] setAutoresizingMask: mask];
  }
  
@@ -3662,10 +4272,46 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
 +    [background setNeedsDisplay: YES];
 +}
 +
++- (NSWindowToolbarStyle) toolbarStyle {
++    return _toolbarStyle;
++}
++
++- (void) setToolbarStyle: (NSWindowToolbarStyle) style {
++    if (_toolbarStyle == style)
++        return;
++    BOOL wasCompact = _toolbarStyle == NSWindowToolbarStyleUnifiedCompact;
++    _toolbarStyle = style;
++    if (style == NSWindowToolbarStyleUnifiedCompact)
++        [_toolbar setSizeMode: NSToolbarSizeModeSmall];
++    else if (wasCompact)
++        [_toolbar setSizeMode: NSToolbarSizeModeDefault];
++    [[self _backgroundView] setNeedsDisplay: YES];
++}
++
++- (NSWindowTitleVisibility) titleVisibility {
++    return _titleVisibility;
++}
++
++- (void) setTitleVisibility: (NSWindowTitleVisibility) visibility {
++    if (_titleVisibility == visibility)
++        return;
++    _titleVisibility = visibility;
++    [self _updatePlatformWindowTitle];
++}
++
  - (void) setToolbar: (NSToolbar *) toolbar {
      if (toolbar == _toolbar) {
          return;
-@@ -1421,6 +1632,14 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1187,6 +1427,8 @@ static BOOL _allowsAutomaticWindowTabbing;
+ 
+     if (_toolbar != nil) {
+         [_toolbar _setWindow: self];
++        if (_toolbarStyle == NSWindowToolbarStyleUnifiedCompact)
++            [_toolbar setSizeMode: NSToolbarSizeModeSmall];
+         [[self _backgroundView] addSubview: [_toolbar _view]];
+         [[self _backgroundView] setNeedsDisplay: YES];
+     }
+@@ -1421,6 +1663,14 @@ static BOOL _allowsAutomaticWindowTabbing;
      return _defaultButtonCell;
  }
  
@@ -3680,7 +4326,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
  - (NSWindow *) attachedSheet {
      return [_sheetContext sheet];
  }
-@@ -1464,12 +1683,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1464,12 +1714,13 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSColorSpace *) colorSpace {
@@ -3697,7 +4343,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
  }
  
  - (BOOL) isOnActiveSpace {
-@@ -1495,6 +1715,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1495,6 +1746,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return NSEqualRects(_frame, zoomedFrame);
  }
  
@@ -3708,7 +4354,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
  - (BOOL) isVisible {
      return _isVisible;
  }
-@@ -1543,6 +1767,16 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1543,6 +1798,16 @@ static BOOL _allowsAutomaticWindowTabbing;
      return 0;
  }
  
@@ -3725,7 +4371,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
  - (NSPoint) convertBaseToScreen: (NSPoint) point {
      NSRect frame = [self frame];
  
-@@ -2256,6 +2490,20 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2256,6 +2521,20 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSUnimplementedMethod();
  }
  
@@ -3746,7 +4392,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
  - (void) sendEvent: (NSEvent *) event {
      // Some events can cause our window to be destroyed
      // So make sure self lives at least through this current run loop...
-@@ -2307,28 +2555,34 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2307,28 +2586,34 @@ static BOOL _allowsAutomaticWindowTabbing;
              }
          }
  
@@ -3794,7 +4440,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
  
      case NSMouseMoved: {
          NSView *hit = [_backgroundView hitTest: [event locationInWindow]];
-@@ -2342,13 +2596,11 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2342,13 +2627,11 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  
      case NSLeftMouseDragged:
@@ -3810,7 +4456,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..b7513f475d2fd3516e0b8d7302d1cbbd
          break;
  
      case NSMouseEntered:
-@@ -3459,7 +3711,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3459,7 +3742,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
@@ -4565,7 +5211,7 @@ index 282312de517fa6965bfc2011a67f11044973000a..a595ad9cf13ed0fe0dbda49db3f7840f
  APPKIT_EXPORT NSString *const NSAccessibilityGrowAreaAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityMainAttribute;
 diff --git a/AppKit/include/AppKit/NSAppearance.h b/AppKit/include/AppKit/NSAppearance.h
-index f88e56ca84c977ac421ceb256319c85df275503d..39f694506ee602a6e8da0408e6cff01876c78c84 100644
+index f88e56ca84c977ac421ceb256319c85df275503d..78beb4ef3ccba871c00e31b7c6c3ba207a6e1223 100644
 --- a/AppKit/include/AppKit/NSAppearance.h
 +++ b/AppKit/include/AppKit/NSAppearance.h
 @@ -20,6 +20,7 @@
@@ -4576,7 +5222,7 @@ index f88e56ca84c977ac421ceb256319c85df275503d..39f694506ee602a6e8da0408e6cff018
  
  typedef NSString* NSAppearanceName;
  
-@@ -37,7 +38,12 @@ APPKIT_EXPORT NSString
+@@ -37,8 +38,15 @@ APPKIT_EXPORT NSString
  
  APPKIT_EXPORT NSString *const NSAppearanceNameControlStrip; // Undocumented
  
@@ -4584,13 +5230,16 @@ index f88e56ca84c977ac421ceb256319c85df275503d..39f694506ee602a6e8da0408e6cff018
 +@interface NSAppearance : NSObject <NSSecureCoding> {
 +    NSAppearanceName _name;
 +}
-+
+ 
 +@property(nonatomic, readonly, copy) NSAppearanceName name;
 +- (NSAppearanceName) bestMatchFromAppearancesWithNames: (NSArray<NSAppearanceName> *) names;
- 
++
+++ (NSAppearance *) currentAppearance;
+++ (void) setCurrentAppearance: (NSAppearance *) appearance;
  + (NSAppearance *) appearanceNamed: (NSAppearanceName) name;
  
-@@ -47,5 +53,6 @@ APPKIT_EXPORT NSString *const NSAppearanceNameControlStrip; // Undocumented
+ @end
+@@ -47,5 +55,6 @@ APPKIT_EXPORT NSString *const NSAppearanceNameControlStrip; // Undocumented
  
  @required
  @property (strong) NSAppearance *appearance;
@@ -4759,10 +5408,18 @@ index ffab9c6b565c172a814f252e4a2b8263c4ba4115..6361632c7e274a0753f1bd59299b2a7d
  
  - (BOOL) isDrawingToScreen;
 diff --git a/AppKit/include/AppKit/NSImage.h b/AppKit/include/AppKit/NSImage.h
-index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..3d1b19832a9ffe672330d3c8414326ba6287d431 100644
+index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..5664411433c5c5c76227c20f8d8e99a455e4c142 100644
 --- a/AppKit/include/AppKit/NSImage.h
 +++ b/AppKit/include/AppKit/NSImage.h
-@@ -46,8 +46,13 @@ typedef enum {
+@@ -31,6 +31,7 @@ typedef enum {
+ 
+ @interface NSImage : NSObject <NSCopying, NSCoding> {
+     NSString *_name;
++    NSString *_accessibilityDescription;
+     NSSize _size;
+     NSColor *_backgroundColor;
+     NSMutableArray *_representations;
+@@ -46,8 +47,13 @@ typedef enum {
      BOOL _isDataRetained;
      BOOL _cacheIsValid;
      NSImageCacheMode _cacheMode;
@@ -4776,8 +5433,13 @@ index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..3d1b19832a9ffe672330d3c8414326ba
  + (NSArray *) imageFileTypes;
  + (NSArray *) imageUnfilteredFileTypes;
  + (NSArray *) imagePasteboardTypes;
-@@ -58,6 +63,9 @@ typedef enum {
+@@ -56,8 +62,14 @@ typedef enum {
+ + (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard;
+ 
  + imageNamed: (NSString *) name;
+++ (NSImage *) imageWithSystemSymbolName: (NSString *) name
++               accessibilityDescription: (NSString *) description;
++@property(copy) NSString *accessibilityDescription;
  
  - initWithSize: (NSSize) size;
 ++ (NSImage *) imageWithSize: (NSSize) size
@@ -4787,7 +5449,7 @@ index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..3d1b19832a9ffe672330d3c8414326ba
  - initWithContentsOfFile: (NSString *) path;
  - initWithContentsOfURL: (NSURL *) url;
 diff --git a/AppKit/include/AppKit/NSLayoutConstraint.h b/AppKit/include/AppKit/NSLayoutConstraint.h
-index c92583eb1108edc9c13d276e3dabfc5a3017f50b..f29bfad3cc7697ce733421bb06cc7bbcb295e3c0 100644
+index c92583eb1108edc9c13d276e3dabfc5a3017f50b..3d5ee517909d0ff2abbe3a3b2051159b13286cf0 100644
 --- a/AppKit/include/AppKit/NSLayoutConstraint.h
 +++ b/AppKit/include/AppKit/NSLayoutConstraint.h
 @@ -23,6 +23,23 @@
@@ -4814,6 +5476,19 @@ index c92583eb1108edc9c13d276e3dabfc5a3017f50b..f29bfad3cc7697ce733421bb06cc7bbc
  typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
  	NSLayoutConstraintOrientationHorizontal = 0,
  	NSLayoutConstraintOrientationVertical = 1,
+@@ -30,3 +47,12 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
+ 
+ APPKIT_EXPORT const CGFloat NSViewNoInstrinsicMetric;
+ APPKIT_EXPORT const CGFloat NSViewNoIntrinsicMetric;
++
++#import <Foundation/NSLayoutConstraint.h>
++
++@class NSArray, NSDictionary;
++
++@interface NSLayoutConstraint (NSVisualFormat)
+++ (NSArray *) constraintsWithVisualFormat: (NSString *) format options: (NSUInteger) options
++                                  metrics: (NSDictionary *) metrics views: (NSDictionary *) views;
++@end
 diff --git a/AppKit/include/AppKit/NSLayoutGuide.h b/AppKit/include/AppKit/NSLayoutGuide.h
 index 3526a1bbec54b32169b0fa560d278d8296aab11b..6380bd0d281dd10442489e0abeb12768a013da19 100644
 --- a/AppKit/include/AppKit/NSLayoutGuide.h
@@ -5055,6 +5730,23 @@ index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..8c36c5438761e08ca01ba244cbaa6f89
  - (NSScrollArrowPosition) arrowsPosition;
  - (NSControlSize) controlSize;
  - (NSScrollerStyle) scrollerStyle;
+diff --git a/AppKit/include/AppKit/NSSearchField.h b/AppKit/include/AppKit/NSSearchField.h
+index 2450e86d9a7d6651a9e14027afb8a3d6b40f04d7..a3b84b52ce1089a2b1ea03d3a5d1979274edcf2a 100644
+--- a/AppKit/include/AppKit/NSSearchField.h
++++ b/AppKit/include/AppKit/NSSearchField.h
+@@ -19,8 +19,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <AppKit/NSTextField.h>
+ 
++@class NSMenu;
++
+ @interface NSSearchField : NSTextField
+ 
++@property(copy) NSMenu *searchMenuTemplate;
++
+ - (NSArray *) recentSearches;
+ - (NSString *) recentsAutosaveName;
+ 
 diff --git a/AppKit/include/AppKit/NSSegmentedCell.h b/AppKit/include/AppKit/NSSegmentedCell.h
 index dbd7f1c06e6f5c61629fb37bcfd8ef68e211d220..fa9cc86c620ed75dddfe1237c160d0e9349e1426 100644
 --- a/AppKit/include/AppKit/NSSegmentedCell.h
@@ -5168,10 +5860,25 @@ index 08a13a2dd63ac4164de1520590859594e14c9dd8..c733c4b8a37916d7d4aa504da03d4ecd
  - (id) dataCell;
  - (NSString *) headerToolTip;
 diff --git a/AppKit/include/AppKit/NSTableView.h b/AppKit/include/AppKit/NSTableView.h
-index a1d1b69eca535650b080234f824332ba0236a048..fc7bb376e4245d8f92a928feb77cbff4df4001e0 100644
+index a1d1b69eca535650b080234f824332ba0236a048..ab909d7a4ee24bd840072bb9a2a48f417870556c 100644
 --- a/AppKit/include/AppKit/NSTableView.h
 +++ b/AppKit/include/AppKit/NSTableView.h
-@@ -98,6 +98,7 @@ typedef enum {
+@@ -70,6 +70,14 @@ enum {
+ };
+ typedef NSInteger NSTableViewSelectionHighlightStyle;
+ 
++typedef NS_ENUM(NSInteger, NSTableViewStyle) {
++    NSTableViewStyleAutomatic,
++    NSTableViewStyleFullWidth,
++    NSTableViewStyleInset,
++    NSTableViewStyleSourceList,
++    NSTableViewStylePlain
++};
++
+ typedef enum {
+     NSTableViewDropOn,
+     NSTableViewDropAbove
+@@ -98,6 +106,7 @@ typedef enum {
      BOOL _allowsMultipleSelection;
      BOOL _allowsEmptySelection;
      BOOL _allowsColumnSelection;
@@ -5179,21 +5886,28 @@ index a1d1b69eca535650b080234f824332ba0236a048..fc7bb376e4245d8f92a928feb77cbff4
      NSSize _intercellSpacing;
  
      BOOL _alternatingRowBackground;
-@@ -115,8 +116,13 @@ typedef enum {
+@@ -115,8 +124,20 @@ typedef enum {
      NSArray *_sortDescriptors;
  
      NSInteger _draggingRow;
 +    NSDictionary *_archivedReusableViews;
 +    NSMutableDictionary *_visibleCellViews;
++    NSTableViewStyle _style;
++    BOOL _usesAutomaticRowHeights;
++    BOOL _floatsGroupRows;
  }
  
++@property(nonatomic) NSTableViewStyle style;
++@property(nonatomic) BOOL usesAutomaticRowHeights;
++@property(nonatomic) BOOL floatsGroupRows;
++
 +- (NSView *) makeViewWithIdentifier: (NSUserInterfaceItemIdentifier) identifier
 +                              owner: (id) owner;
 +
  - (SEL) doubleAction;
  
  - (id) dataSource;
-@@ -138,6 +144,7 @@ typedef enum {
+@@ -138,6 +159,7 @@ typedef enum {
  - (BOOL) allowsMultipleSelection;
  - (BOOL) allowsEmptySelection;
  - (BOOL) allowsColumnSelection;
@@ -5201,7 +5915,7 @@ index a1d1b69eca535650b080234f824332ba0236a048..fc7bb376e4245d8f92a928feb77cbff4
  - (BOOL) autosaveTableColumns;
  
  - (BOOL) usesAlternatingRowBackgroundColors;
-@@ -222,6 +229,7 @@ typedef enum {
+@@ -222,6 +244,7 @@ typedef enum {
  - (void) noteNumberOfRowsChanged;
  - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet;
  - (void) reloadData;
@@ -5303,18 +6017,21 @@ index ca8038f505368636556911d5cda056eae06dc07c..4142b5299055bef0c639648921945fa6
  
  @end
 diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
-index edb456272c4baf4148106aadd5dc949fb037ce1b..3f42ddd5e9c3e98ed8d784ffde3d2e710f28e845 100644
+index edb456272c4baf4148106aadd5dc949fb037ce1b..ec8c7c9003e857b8cc1cb3506270f6cea20a429c 100644
 --- a/AppKit/include/AppKit/NSView.h
 +++ b/AppKit/include/AppKit/NSView.h
-@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -28,8 +28,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <ApplicationServices/ApplicationServices.h>
+ #import <AppKit/NSUserInterfaceItemIdentification.h>
  #import <AppKit/NSLayoutConstraint.h>
++#import <Foundation/NSLayoutAnchor.h>
  #import <AppKit/NSAppearance.h>
  
 +@class NSLayoutGuide;
  @class NSWindow, NSMenu, NSMenuItem, NSCursor, NSClipView, NSPasteboard,
          NSTextInputContext, NSImage, NSBitmapImageRep, NSScrollView,
          NSTrackingArea, NSShadow, NSScreen, CALayer, CIFilter, CALayerContext;
-@@ -122,6 +123,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -122,6 +124,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
      NSFocusRingType _focusRingType;
  
      BOOL _wantsLayer;
@@ -5322,7 +6039,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..3f42ddd5e9c3e98ed8d784ffde3d2e71
      CALayer *_layer;
      NSArray *_contentFilters;
      CIFilter *_compositingFilter;
-@@ -131,16 +133,29 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -131,16 +134,30 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
      NSDictionary *_animations;
  
      CALayerContext *_layerContext;
@@ -5340,6 +6057,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..3f42ddd5e9c3e98ed8d784ffde3d2e71
      NSAppearance *_appearance;
 +    BOOL _doesNotClipToBounds; // clipsToBounds is the default (NO here)
 +    NSMutableArray *_layoutGuides;
++    NSMutableArray *_layoutConstraints;
 +    unsigned _settingFrame; // inside setFrame: (one notification for it)
  }
  
@@ -5352,7 +6070,30 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..3f42ddd5e9c3e98ed8d784ffde3d2e71
  @property(class, readonly) BOOL requiresConstraintBasedLayout;
  @property BOOL translatesAutoresizingMaskIntoConstraints;
  
-@@ -338,6 +353,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -154,6 +171,22 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+ - (CGFloat) frameRotation;
+ - (CGFloat) frameCenterRotation;
+ - (NSRect) bounds;
++- (NSSize) fittingSize;
++@property(readonly) NSLayoutXAxisAnchor *leftAnchor;
++@property(readonly) NSLayoutXAxisAnchor *rightAnchor;
++@property(readonly) NSLayoutXAxisAnchor *leadingAnchor;
++@property(readonly) NSLayoutXAxisAnchor *trailingAnchor;
++@property(readonly) NSLayoutYAxisAnchor *topAnchor;
++@property(readonly) NSLayoutYAxisAnchor *bottomAnchor;
++@property(readonly) NSLayoutXAxisAnchor *centerXAnchor;
++@property(readonly) NSLayoutYAxisAnchor *centerYAnchor;
++@property(readonly) NSLayoutDimension *widthAnchor;
++@property(readonly) NSLayoutDimension *heightAnchor;
++@property(readonly, copy) NSArray *constraints;
++- (void) addConstraint: (NSLayoutConstraint *) constraint;
++- (void) addConstraints: (NSArray *) constraints;
++- (void) removeConstraint: (NSLayoutConstraint *) constraint;
++- (void) removeConstraints: (NSArray *) constraints;
+ - (CGFloat) boundsRotation;
+ - (BOOL) isRotatedFromBase;
+ - (BOOL) isRotatedOrScaledFromBase;
+@@ -338,6 +371,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
  - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy;
  - (void) setLayerContentsRedrawPolicy:
          (NSViewLayerContentsRedrawPolicy) newPolicy;
@@ -5381,7 +6122,7 @@ index 7d0024691013e7b38aec3f48277444e5b2d7d1eb..2d20d5d601fd02f6281b8fdccb147b48
  - representedObject;
  
 diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
-index a83c4d75cf68018a59635f03a1e6b28c82d591c5..d1b4565b63a343430a726c8727e63c2323415f6e 100644
+index a83c4d75cf68018a59635f03a1e6b28c82d591c5..0dd27b6c6ad6d20f6b8810cd5a17dac1ae0ed1a4 100644
 --- a/AppKit/include/AppKit/NSWindow.h
 +++ b/AppKit/include/AppKit/NSWindow.h
 @@ -28,11 +28,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -5409,7 +6150,27 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..d1b4565b63a343430a726c8727e63c23
  APPKIT_EXPORT const NSNotificationName NSWindowDidChangeOcclusionStateNotification;
  APPKIT_EXPORT const NSNotificationName NSWindowDidChangeScreenNotification;
  APPKIT_EXPORT const NSNotificationName NSWindowDidEndSheetNotification;
-@@ -171,6 +176,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -147,6 +152,19 @@ APPKIT_EXPORT const NSNotificationName NSWindowWillEnterFullScreenNotification;
+ APPKIT_EXPORT const NSNotificationName NSWindowWillExitFullScreenNotification;
+ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+ 
++typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
++    NSWindowToolbarStyleAutomatic,
++    NSWindowToolbarStyleExpanded,
++    NSWindowToolbarStylePreference,
++    NSWindowToolbarStyleUnified,
++    NSWindowToolbarStyleUnifiedCompact
++};
++
++typedef NS_ENUM(NSInteger, NSWindowTitleVisibility) {
++    NSWindowTitleVisible,
++    NSWindowTitleHidden
++};
++
+ @interface NSWindow : NSResponder <NSUserInterfaceItemIdentification, NSAccessibility> {
+     NSRect _frame;
+     NSWindowStyleMask _styleMask;
+@@ -171,6 +189,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSView *_menuView;
      NSView *_contentView;
      NSColor *_backgroundColor;
@@ -5417,7 +6178,16 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..d1b4565b63a343430a726c8727e63c23
  
      id<NSWindowDelegate> _delegate;
      NSResponder *_firstResponder;
-@@ -247,8 +253,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -239,6 +258,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+     NSWindowController *_windowController;
+     NSMutableArray *_drawers;
+     NSToolbar *_toolbar;
++    NSWindowToolbarStyle _toolbarStyle;
++    NSWindowTitleVisibility _titleVisibility;
+     NSWindowAnimationContext *_animationContext;
+ 
+     NSRect _savedFrame;
+@@ -247,8 +268,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSUserInterfaceItemIdentifier _identifier;
  
      BOOL _isAccessible;
@@ -5446,7 +6216,17 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..d1b4565b63a343430a726c8727e63c23
  @property(class) BOOL allowsAutomaticWindowTabbing;
  
  + (NSWindowDepth) defaultDepthLimit;
-@@ -425,6 +451,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -347,6 +388,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+ - (NSSize) resizeIncrements;
+ - (NSSize) contentResizeIncrements;
+ - (BOOL) preservesContentDuringLiveResize;
++@property(nonatomic) NSWindowToolbarStyle toolbarStyle;
++@property(nonatomic) NSWindowTitleVisibility titleVisibility;
++
+ - (NSToolbar *) toolbar;
+ - (NSView *) initialFirstResponder;
+ 
+@@ -425,6 +469,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSButton *) standardWindowButton: (NSWindowButton) value;
  - (NSButtonCell *) defaultButtonCell;
  - (NSWindow *) attachedSheet;
@@ -5454,7 +6234,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..d1b4565b63a343430a726c8727e63c23
  
  - (id) windowController;
  - (NSArray *) drawers;
-@@ -446,6 +473,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -446,6 +491,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (BOOL) isDocumentEdited;
  - (BOOL) isZoomed;
  - (BOOL) isVisible;
@@ -5462,7 +6242,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..d1b4565b63a343430a726c8727e63c23
  - (BOOL) isKeyWindow;
  - (BOOL) isMainWindow;
  - (BOOL) isMiniaturized;
-@@ -458,6 +486,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -458,6 +504,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point;
  - (NSPoint) convertScreenToBase: (NSPoint) point;
@@ -5524,10 +6304,18 @@ index 701887ba7aab639d53e49092a9e8fe6d7d945170..4236ee7d2cb3d637e8f424dd52ccde3d
          id formerOwner = [_fileOwner autorelease];
          _fileOwner = [owner retain];
 diff --git a/AppKit/nib.subproj/NSNib.m b/AppKit/nib.subproj/NSNib.m
-index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8f69fc915 100644
+index 01dc29ad293559e323569d559609c71f43e6a7ba..98e09cb1b45c73be77a43faadae9aa3805f666ac 100644
 --- a/AppKit/nib.subproj/NSNib.m
 +++ b/AppKit/nib.subproj/NSNib.m
-@@ -37,8 +37,8 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import "NSCustomObject.h"
+ #import "NSIBObjectData.h"
+ #import "NSNibHelpConnector.h"
++#import "NSNibArchive.h"
+ #import <AppKit/NSApplication.h>
+ #import <AppKit/NSMenu.h>
+ #import <AppKit/NSNib.h>
+@@ -37,8 +38,8 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
  - initWithCoder: (NSCoder *) coder {
      if ([coder allowsKeyedCoding]) {
          _data = [[coder decodeObjectForKey: @"NSNibFileData"] retain];
@@ -5537,7 +6325,7 @@ index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8
          // NSNibFileUseParentBundle
          // NSNibFileBundleName
          // NSNibFileImages
-@@ -60,6 +60,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+@@ -60,6 +61,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
          [sounds release];
      }
  
@@ -5545,7 +6333,66 @@ index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8
      return self;
  }
  
-@@ -259,6 +260,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+@@ -76,23 +78,23 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+         return nil;
+     }
+     if (isDirectory) {
+-        objects = [[path stringByAppendingPathComponent: @"keyedobjects"]
+-                stringByAppendingPathExtension: @"nib"];
+-
+-        if ([[NSFileManager defaultManager] fileExistsAtPath: objects])
+-            _flags._isKeyed = TRUE;
+-        else
+-            objects = [[path stringByAppendingPathComponent: @"objects"]
+-                    stringByAppendingPathExtension: @"nib"];
++        NSFileManager *manager = [NSFileManager defaultManager];
++        objects = [path stringByAppendingPathComponent: @"keyedobjects.nib"];
++        if (![manager fileExistsAtPath: objects]) {
++            NSString *newest = nil;
++            for (NSString *candidate in [manager contentsOfDirectoryAtPath: path error: NULL]) {
++                if ([candidate hasPrefix: @"keyedobjects-"] &&
++                    [[candidate pathExtension] isEqualToString: @"nib"] &&
++                    (!newest || [candidate compare: newest options: NSNumericSearch] == NSOrderedDescending))
++                    newest = candidate;
++            }
++            objects = newest ? [path stringByAppendingPathComponent: newest] : nil;
++        }
++        _flags._isKeyed = objects != nil;
++        if (!objects)
++            objects = [path stringByAppendingPathComponent: @"objects.nib"];
+     } else {
+-        // FIXME: Should we try to infer keyed-ness form the file itself in this
+-        // case?
+-        _flags._isKeyed = TRUE;
+-    }
+-
+-    if (!objects && !isDirectory) {
+-        objects = path; // assume new-style compiled xib
+-        _flags._isKeyed = TRUE;
++        _flags._isKeyed = YES;
+     }
+ 
+     if ((_data = [[NSData alloc] initWithContentsOfFile: objects]) == nil) {
+@@ -100,6 +102,18 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+         return nil;
+     }
+ 
++    if (NSIsNibArchive(_data)) {
++        NSData *keyedData = NSKeyedDataFromNibArchive(_data);
++        if (!keyedData) {
++            NSLog(@"Could not decode NIBArchive at %@", objects);
++            [self release];
++            return nil;
++        }
++        [_data release];
++        _data = [keyedData retain];
++        _flags._isKeyed = YES;
++    }
++
+     _allObjects = [NSMutableArray new];
+ 
+     return self;
+@@ -259,6 +273,7 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
  
          [_nameTable release];
          _nameTable = nil;
@@ -5553,7 +6400,7 @@ index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8
      }
  
      return (objectData != nil);
-@@ -270,9 +272,11 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
+@@ -270,9 +285,11 @@ NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
  
      NSMutableArray *topLevelObjects =
              (objects != NULL ? [[NSMutableArray alloc] init] : nil);
@@ -5568,6 +6415,258 @@ index 01dc29ad293559e323569d559609c71f43e6a7ba..094a957ef0f3887d74f1842206f3e0d8
      BOOL result = [self instantiateNibWithExternalNameTable: nameTable];
  
      if (objects != NULL) {
+diff --git a/AppKit/nib.subproj/NSNibArchive.h b/AppKit/nib.subproj/NSNibArchive.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..18c13520a212f70dc25601eb852987fe6d9d1a20
+--- /dev/null
++++ b/AppKit/nib.subproj/NSNibArchive.h
+@@ -0,0 +1,4 @@
++#import <Foundation/NSData.h>
++
++BOOL NSIsNibArchive(NSData *data);
++NSData *NSKeyedDataFromNibArchive(NSData *data);
+diff --git a/AppKit/nib.subproj/NSNibArchive.m b/AppKit/nib.subproj/NSNibArchive.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..00c145e6a36d5cef777c892b6fb00d32bfe6e279
+--- /dev/null
++++ b/AppKit/nib.subproj/NSNibArchive.m
+@@ -0,0 +1,236 @@
++#import "NSNibArchive.h"
++#import <CoreFoundation/CoreFoundation.h>
++
++extern CFTypeRef _CFKeyedArchiverUIDCreate(CFAllocatorRef allocator, uint32_t value);
++#import <Foundation/Foundation.h>
++
++#include <stdint.h>
++#include <string.h>
++
++typedef struct {
++    const uint8_t *cursor;
++    const uint8_t *end;
++    BOOL valid;
++} NibTable;
++
++static const uint8_t *ReadBytes(NibTable *table, uint32_t length) {
++    if (!table->valid || length > table->end - table->cursor) {
++        table->valid = NO;
++        return NULL;
++    }
++    const uint8_t *bytes = table->cursor;
++    table->cursor += length;
++    return bytes;
++}
++
++static uint64_t ReadInteger(NibTable *table, unsigned size) {
++    const uint8_t *bytes = ReadBytes(table, size);
++    uint64_t value = 0;
++    if (bytes) {
++        for (unsigned i = 0; i < size; ++i)
++            value |= (uint64_t)bytes[i] << (i * 8);
++    }
++    return value;
++}
++
++static uint32_t ReadIndex(NibTable *table) {
++    uint32_t value = 0;
++    for (unsigned shift = 0; shift <= 28; shift += 7) {
++        unsigned byte = ReadInteger(table, 1);
++        if (!table->valid || (shift == 28 && (byte & 0x70)))
++            break;
++        value |= (uint32_t)(byte & 0x7f) << shift;
++        if (byte & 0x80)
++            return value;
++    }
++    table->valid = NO;
++    return 0;
++}
++
++static id ObjectReference(uint32_t index) {
++    return [(id)_CFKeyedArchiverUIDCreate(NULL, index) autorelease];
++}
++
++static id ReadValue(NibTable *table, uint32_t objectCount) {
++    switch (ReadInteger(table, 1)) {
++        case 0: return @((int8_t)ReadInteger(table, 1));
++        case 1: return @((int16_t)ReadInteger(table, 2));
++        case 2: return @((int32_t)ReadInteger(table, 4));
++        case 3: return @((int64_t)ReadInteger(table, 8));
++        case 4: return @YES;
++        case 5: return @NO;
++        case 6: {
++            uint32_t bits = ReadInteger(table, 4);
++            float value;
++            memcpy(&value, &bits, sizeof(value));
++            return @(value);
++        }
++        case 7: {
++            uint64_t bits = ReadInteger(table, 8);
++            double value;
++            memcpy(&value, &bits, sizeof(value));
++            return @(value);
++        }
++        case 8: {
++            uint32_t size = ReadIndex(table);
++            const uint8_t *bytes = ReadBytes(table, size);
++            return bytes ? [NSData dataWithBytes: bytes length: size] : nil;
++        }
++        case 9: return ObjectReference(0);
++        case 10: {
++            uint32_t index = ReadInteger(table, 4);
++            return index < objectCount ? ObjectReference(index + 1) : nil;
++        }
++        default: return nil;
++    }
++}
++
++static NSString *ReadString(NibTable *table, BOOL className) {
++    uint32_t size = ReadIndex(table);
++    if (className) {
++        uint32_t extras = ReadIndex(table);
++        if (extras > UINT32_MAX / 4 || !ReadBytes(table, extras * 4))
++            return nil;
++    }
++    const uint8_t *bytes = ReadBytes(table, size);
++    if (!bytes || (className && (size == 0 || bytes[size - 1] != 0)))
++        return nil;
++    return [[[NSString alloc] initWithBytes: bytes
++                                     length: className ? size - 1 : size
++                                   encoding: NSUTF8StringEncoding] autorelease];
++}
++
++BOOL NSIsNibArchive(NSData *data) {
++    return [data length] >= 10 && memcmp([data bytes], "NIBArchive", 10) == 0;
++}
++
++NSData *NSKeyedDataFromNibArchive(NSData *data) {
++    if (!NSIsNibArchive(data) || [data length] < 50)
++        return nil;
++
++    const uint8_t *bytes = [data bytes];
++    NibTable header = {bytes + 10, bytes + 50, YES};
++    uint32_t version = ReadInteger(&header, 4);
++    ReadInteger(&header, 4); // Encoder version
++    if (version != 1)
++        return nil;
++
++    enum { Objects, Keys, Values, Classes, TableCount };
++    uint32_t counts[TableCount], offsets[TableCount];
++    NibTable tables[TableCount];
++    for (unsigned i = 0; i < TableCount; ++i) {
++        counts[i] = ReadInteger(&header, 4);
++        offsets[i] = ReadInteger(&header, 4);
++    }
++    const unsigned minimumRecordSize[] = {3, 1, 2, 3};
++    for (unsigned i = 0; i < TableCount; ++i) {
++        NSUInteger end = i + 1 < TableCount ? offsets[i + 1] : [data length];
++        if (offsets[i] < 50 || offsets[i] > end || end > [data length] ||
++            counts[i] > (end - offsets[i]) / minimumRecordSize[i])
++            return nil;
++        tables[i] = (NibTable){bytes + offsets[i], bytes + end, YES};
++    }
++    if (!counts[Objects] || counts[Objects] >= UINT32_MAX - counts[Classes])
++        return nil;
++
++    NSMutableArray *keys = [NSMutableArray arrayWithCapacity: counts[Keys]];
++    for (uint32_t i = 0; i < counts[Keys]; ++i) {
++        NSString *key = ReadString(&tables[Keys], NO);
++        if (!key)
++            return nil;
++        [keys addObject: key];
++    }
++    NSMutableArray *classes = [NSMutableArray arrayWithCapacity: counts[Classes]];
++    for (uint32_t i = 0; i < counts[Classes]; ++i) {
++        NSString *name = ReadString(&tables[Classes], YES);
++        if (!name)
++            return nil;
++        [classes addObject: name];
++    }
++    NSMutableArray *values = [NSMutableArray arrayWithCapacity: counts[Values]];
++    NSMutableData *valueKeys = [NSMutableData dataWithLength: (NSUInteger)counts[Values] * sizeof(uint32_t)];
++    uint32_t *keyIndexes = [valueKeys mutableBytes];
++    for (uint32_t i = 0; i < counts[Values]; ++i) {
++        uint32_t key = ReadIndex(&tables[Values]);
++        id value = ReadValue(&tables[Values], counts[Objects]);
++        if (!tables[Values].valid || key >= counts[Keys] || !value)
++            return nil;
++        keyIndexes[i] = key;
++        [values addObject: value];
++    }
++
++    // Keep the archive's object indexes stable so forward references and cycles
++    // are resolved by the existing keyed unarchiver.
++    NSMutableArray *objects = [NSMutableArray arrayWithObject: @"$null"];
++    NSDictionary *top = nil;
++    for (uint32_t i = 0; i < counts[Objects]; ++i) {
++        uint32_t classIndex = ReadIndex(&tables[Objects]);
++        uint32_t first = ReadIndex(&tables[Objects]);
++        uint32_t count = ReadIndex(&tables[Objects]);
++        if (!tables[Objects].valid || classIndex >= counts[Classes] ||
++            first > counts[Values] || count > counts[Values] - first)
++            return nil;
++        NSString *name = [classes objectAtIndex: classIndex];
++        NSMutableDictionary *fields = [NSMutableDictionary dictionaryWithCapacity: count];
++        NSMutableArray *items = nil;
++        for (uint32_t j = first; j < first + count; ++j) {
++            NSString *key = [keys objectAtIndex: keyIndexes[j]];
++            id value = [values objectAtIndex: j];
++            if ([key isEqualToString: @"UINibEncoderEmptyKey"]) {
++                if (!items)
++                    items = [NSMutableArray array];
++                [items addObject: value];
++            } else {
++                [fields setObject: value forKey: key];
++            }
++        }
++        id object = fields;
++        if (i == 0) {
++            top = [[fields copy] autorelease];
++        } else if ([name isEqualToString: @"NSString"] ||
++                   [name isEqualToString: @"NSMutableString"]) {
++            NSData *stringBytes = [fields objectForKey: @"NS.bytes"];
++            if (![stringBytes isKindOfClass: [NSData class]])
++                return nil;
++            object = [[[NSString alloc] initWithData: stringBytes
++                                           encoding: NSUTF8StringEncoding] autorelease];
++        } else if ([name isEqualToString: @"NSNumber"] && count == 1) {
++            object = [values objectAtIndex: first];
++            if (![object isKindOfClass: [NSNumber class]])
++                return nil;
++        } else if ([name isEqualToString: @"NSData"] && count == 1) {
++            object = [fields objectForKey: @"NS.bytes"];
++            if (![object isKindOfClass: [NSData class]])
++                return nil;
++        } else if ([fields objectForKey: @"NSInlinedValue"]) {
++            if ([name isEqualToString: @"NSDictionary"] ||
++                [name isEqualToString: @"NSMutableDictionary"]) {
++                if ([items count] % 2)
++                    return nil;
++                NSMutableArray *dictionaryKeys = [NSMutableArray array];
++                NSMutableArray *dictionaryValues = [NSMutableArray array];
++                for (NSUInteger j = 0; j < [items count]; j += 2) {
++                    [dictionaryKeys addObject: [items objectAtIndex: j]];
++                    [dictionaryValues addObject: [items objectAtIndex: j + 1]];
++                }
++                [fields setObject: dictionaryKeys forKey: @"NS.keys"];
++                [fields setObject: dictionaryValues forKey: @"NS.objects"];
++            } else {
++                [fields setObject: items ?: @[] forKey: @"NS.objects"];
++            }
++        }
++        if (!object)
++            return nil;
++        [fields setObject: ObjectReference(counts[Objects] + 1 + classIndex)
++                   forKey: @"$class"];
++        [objects addObject: object];
++    }
++    for (NSString *name in classes) {
++        [objects addObject: @{@"$classname": name, @"$classes": @[name, @"NSObject"]}];
++    }
++
++    NSDictionary *archive = @{@"$archiver": @"NSKeyedArchiver", @"$version": @100000,
++                              @"$top": top, @"$objects": objects};
++    return [(NSData *)CFPropertyListCreateData(NULL, (CFPropertyListRef)archive,
++                 kCFPropertyListBinaryFormat_v1_0, 0, NULL) autorelease];
++}
 diff --git a/AppKit/private-include/AppKit/NSTextInput_Internal.h b/AppKit/private-include/AppKit/NSTextInput_Internal.h
 index c4839cae6a7ad2f1613a9769367cb1eec3150513..2f451b8deed01ab55ff2235ee23448f6c287cf33 100644
 --- a/AppKit/private-include/AppKit/NSTextInput_Internal.h
@@ -5818,7 +6917,7 @@ index 1ec116205be6c18fb9dd1ed2d00360144f2198f1..64f62918da3fd2d1351e50cd43d9aa94
 +    target_link_options(CoreText_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/CoreText/CTFont.m b/CoreText/CTFont.m
-index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..847c4f381cb66a9a2c8b752d9310149876dd03a4 100644
+index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473b22bb85c 100644
 --- a/CoreText/CTFont.m
 +++ b/CoreText/CTFont.m
 @@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -5974,7 +7073,19 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..847c4f381cb66a9a2c8b752d93101498
  }
  
  CFDictionaryRef CTFontCopyTraits(CTFontRef font)
-@@ -287,17 +381,40 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
+@@ -209,8 +303,9 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
+ 
+ CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    O2FontRef graphicsFont = (O2FontRef)[concreteFont(font) graphicsFont];
++    NSCharacterSet *characters = graphicsFont ? O2FontGetCoveredCharacterSet(graphicsFont) : nil;
++    return (CFCharacterSetRef)[characters copy];
+ }
+ 
+ CFStringEncoding CTFontGetStringEncoding(CTFontRef font)
+@@ -287,17 +382,40 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
                                         const CGGlyph *glyphs, CGRect *boundingRects,
                                         CFIndex count)
  {
@@ -6019,7 +7130,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..847c4f381cb66a9a2c8b752d93101498
  
      for (int i = 0; i < count; i++) {
          sum += advances[i].width;
-@@ -347,15 +464,37 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
+@@ -347,15 +465,37 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
  bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
                                    CGGlyph *glyphs, CFIndex count)
  {
@@ -6061,7 +7172,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..847c4f381cb66a9a2c8b752d93101498
  }
  
  CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *positions,
-@@ -367,8 +506,9 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
+@@ -367,8 +507,9 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
  
  CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef _Nullable *attributes)
  {
@@ -6501,10 +7612,51 @@ index f4b389e1eeecab6d34ee594819ec129ed43a467a..6c1524262706bfeb3dfa328f18c53369
 +	target_link_options(Onyx2D_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/Onyx2D/O2Context_builtin.m b/Onyx2D/O2Context_builtin.m
-index 0d6a3262466d6c7c5c202822adda18c858805fef..8622b02a0d05d96e77ba301d8894349da3d43691 100644
+index 0d6a3262466d6c7c5c202822adda18c858805fef..3666cb9ec843c9f3fffd9fa0bed8f5a960ad6add 100644
 --- a/Onyx2D/O2Context_builtin.m
 +++ b/Onyx2D/O2Context_builtin.m
-@@ -1013,6 +1013,19 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
+@@ -23,6 +23,7 @@
+ #import <Onyx2D/O2ClipPhase.h>
+ #import <Onyx2D/O2ClipState.h>
+ #import <Onyx2D/O2Color.h>
++#import <Onyx2D/O2ColorSpace.h>
+ #import <Onyx2D/O2Context_builtin.h>
+ #import <Onyx2D/O2Exceptions.h>
+ #import <Onyx2D/O2GraphicsState.h>
+@@ -146,6 +147,32 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
+                   bitmapInfo: O2ImageGetBitmapInfo(_surface)];
+ }
+ 
++- (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
++                                          unused: (NSDictionary *) unused {
++    if (!(size.width > 0 && size.height > 0) ||
++        size.width > INT_MAX || size.height > INT_MAX)
++        return nil;
++    size_t width = ceil(size.width);
++    size_t height = ceil(size.height);
++    if (width > SIZE_MAX / 4 / height)
++        return nil;
++
++    O2ColorSpaceRef colorSpace = O2ColorSpaceCreateDeviceRGB();
++    O2Surface *surface = [[[self surfaceClass] alloc] initWithBytes: NULL
++                             width: width height: height bitsPerComponent: 8
++                       bytesPerRow: 0 colorSpace: colorSpace
++                        bitmapInfo: kO2ImageAlphaPremultipliedFirst | kO2BitmapByteOrder32Little];
++    O2ColorSpaceRelease(colorSpace);
++    if (!surface)
++        return nil;
++
++    O2ContextRef context = [[[self class] alloc] initWithSurface: surface flipped: NO];
++    [surface release];
++    if (context)
++        O2ContextClearRect(context, O2RectMake(0, 0, width, height));
++    return context;
++}
++
+ - (O2Size) size {
+     return O2SizeMake(O2ImageGetWidth(_surface), O2ImageGetHeight(_surface));
+ }
+@@ -1013,6 +1040,19 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
      int totalActiveVerticalEdgesFullCoverage = 0;
  
      for (scany = self->_vpy; scany < ylimit; scany++) {
@@ -6622,13 +7774,14 @@ index 7b01bec27dd25fbb7f961a710ff43ef1e41703e6..a7264134ed570d98e5b202f9d1b8e2a5
  
  #endif
 diff --git a/Onyx2D/O2Font_freetype.m b/Onyx2D/O2Font_freetype.m
-index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..67f3d3d7ad77586a4e123586ae6ebd9b33ecc3c6 100644
+index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..a3f2ba168255b9c9033606527f07e4067d26bd6e 100644
 --- a/Onyx2D/O2Font_freetype.m
 +++ b/Onyx2D/O2Font_freetype.m
-@@ -1,9 +1,53 @@
+@@ -1,9 +1,54 @@
  #import <Onyx2D/O2Font_freetype.h>
  #ifdef FREETYPE_PRESENT
  #import <Onyx2D/O2Encoding.h>
++#import <CoreFoundation/CFCharacterSet.h>
 +#include FT_TRUETYPE_TABLES_H
  
  @implementation O2Font_freetype
@@ -6679,7 +7832,7 @@ index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..67f3d3d7ad77586a4e123586ae6ebd9b
  #ifdef DARLING
  
  O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
-@@ -64,9 +108,14 @@ FcConfig *O2FontSharedFontConfig() {
+@@ -64,9 +109,14 @@ FcConfig *O2FontSharedFontConfig() {
      return fontConfig;
  }
  
@@ -6695,7 +7848,7 @@ index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..67f3d3d7ad77586a4e123586ae6ebd9b
      FcPattern *pat = FcNameParse((unsigned char *) [pattern UTF8String]);
      FcConfigSubstitute(config, pat, FcMatchPattern);
      FcDefaultSubstitute(pat);
-@@ -84,6 +133,8 @@ FcConfig *O2FontSharedFontConfig() {
+@@ -84,6 +134,8 @@ FcConfig *O2FontSharedFontConfig() {
      NSString *res = nil;
      if (filename != NULL) {
          res = [NSString stringWithUTF8String: (char *) filename];
@@ -6704,7 +7857,7 @@ index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..67f3d3d7ad77586a4e123586ae6ebd9b
      }
  
      FcPatternDestroy(match);
-@@ -115,9 +166,10 @@ FcConfig *O2FontSharedFontConfig() {
+@@ -115,9 +167,10 @@ FcConfig *O2FontSharedFontConfig() {
  - (instancetype) initWithFontName: (NSString *) name {
      self = [super initWithFontName: name];
  
@@ -6717,7 +7870,7 @@ index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..67f3d3d7ad77586a4e123586ae6ebd9b
      }
      if (filename == nil) {
          NSLog(@"No font found for name %@", name);
-@@ -127,7 +179,7 @@ FcConfig *O2FontSharedFontConfig() {
+@@ -127,7 +180,7 @@ FcConfig *O2FontSharedFontConfig() {
  
      FT_Face face;
      FT_Error error = FT_New_Face(O2FontSharedFreeTypeLibrary(),
@@ -6726,6 +7879,46 @@ index e21cd7d52b931ffdfa1c2ff6bcd1c8cf2c15e776..67f3d3d7ad77586a4e123586ae6ebd9b
  
      if (error != 0) {
          NSLog(@"FT_New_Face() = %d", error);
+@@ -199,6 +252,39 @@ FcConfig *O2FontSharedFontConfig() {
+     [super dealloc];
+ }
+ 
++- (NSCharacterSet *) coveredCharacterSet {
++    @synchronized (self) {
++        if (_coveredCharSet)
++            return _coveredCharSet;
++
++        CFMutableCharacterSetRef characters = CFCharacterSetCreateMutable(NULL);
++        FT_UInt glyph = 0;
++        if (_ftEncoding == FT_ENCODING_UNICODE) {
++            FT_ULong first = FT_Get_First_Char(_face, &glyph);
++            while (glyph && first <= 0x10ffff) {
++                FT_ULong last = first;
++                FT_ULong next = FT_Get_Next_Char(_face, last, &glyph);
++                while (glyph && next == last + 1 && next <= 0x10ffff) {
++                    last = next;
++                    next = FT_Get_Next_Char(_face, last, &glyph);
++                }
++                CFCharacterSetAddCharactersInRange(characters, CFRangeMake(first, last - first + 1));
++                first = next;
++            }
++        } else if (_ftEncoding == FT_ENCODING_APPLE_ROMAN) {
++            unichar unicode[256];
++            O2EncodingGetMacRomanUnicode(unicode);
++            for (unsigned code = 0; code < 256; ++code) {
++                if (FT_Get_Char_Index(_face, code))
++                    CFCharacterSetAddCharactersInRange(characters, CFRangeMake(unicode[code], 1));
++            }
++        }
++        _coveredCharSet = (NSCharacterSet *)CFCharacterSetCreateCopy(NULL, characters);
++        CFRelease(characters);
++        return _coveredCharSet;
++    }
++}
++
+ - (FT_Face) face {
+     return _face;
+ }
 diff --git a/Onyx2D/O2ImageSource_PNG.m b/Onyx2D/O2ImageSource_PNG.m
 index 3f0316139ebf6f18a6deef16199945393e03ff5c..d7b5277215957abbd7c9418d5ef19b17a79e0bb3 100644
 --- a/Onyx2D/O2ImageSource_PNG.m
@@ -6765,6 +7958,21 @@ index 3f0316139ebf6f18a6deef16199945393e03ff5c..d7b5277215957abbd7c9418d5ef19b17
  
  enum {
     F_none=0, F_sub=1, F_up=2, F_avg=3, F_paeth=4,
+diff --git a/Onyx2D/O2Layer.m b/Onyx2D/O2Layer.m
+index a9cbdc7c6c353e3adeace0065bb375d7ba204289..cabde18eeb3bf0b75fb059442b4e03ad4120915c 100644
+--- a/Onyx2D/O2Layer.m
++++ b/Onyx2D/O2Layer.m
+@@ -36,6 +36,10 @@ O2LayerRef O2LayerCreateWithContext(O2ContextRef context, O2Size size,
+     if (self) {
+         self->_context = [context createCompatibleContextWithSize: size
+                                                            unused: unused];
++        if (!self->_context) {
++            [self release];
++            return nil;
++        }
+         self->_size = size;
+         self->_unused = [unused copy];
+         self->_surface = [context surface];
 diff --git a/Onyx2D/O2Surface.m b/Onyx2D/O2Surface.m
 index e96a03a3ec30c2ed6cb007533846a9d820cbd711..74f6bc9b5acbbe0cc39a2bb1ecadaafea5f4ab7c 100644
 --- a/Onyx2D/O2Surface.m
@@ -6832,10 +8040,10 @@ index fa9e315c8ffa484697d65964aadddd754218e8a1..6b8ebc4ff5c33f79704ff2294fb872f1
      // so we're just using LIBTIFF to do the image decoding for an image
 diff --git a/Onyx2D/arm64-fonts.S b/Onyx2D/arm64-fonts.S
 new file mode 100644
-index 0000000000000000000000000000000000000000..f54db991141bb5d080689452298656b20b8d51dc
+index 0000000000000000000000000000000000000000..6d33862e1e98ddcf80b9dece9d4f470fbfd87253
 --- /dev/null
 +++ b/Onyx2D/arm64-fonts.S
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,51 @@
 +// Host font entry points used by Onyx2D and AppKit.
 +.text
 +.macro FONT_BRIDGE symbol, operation
@@ -6879,6 +8087,8 @@ index 0000000000000000000000000000000000000000..f54db991141bb5d080689452298656b2
 +FONT_BRIDGE FcFontSetDestroy, 29
 +FONT_BRIDGE FcNameUnparse, 30
 +FONT_BRIDGE FcStrFree, 31
++FONT_BRIDGE FT_Get_First_Char, 32
++FONT_BRIDGE FT_Get_Next_Char, 33
 +
 +.globl _darling_arm64_tiff_decode
 +.p2align 2

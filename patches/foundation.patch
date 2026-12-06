@@ -48,15 +48,52 @@ index 266855b9bba6fa4e2c7419f3cf6055f78e7ca333..ac5823ba8062cb773457e38000fa8a20
  /* End undocumented */
  
  /* Theres more constants but they are only for iOS */
+diff --git a/include/Foundation/NSLayoutAnchor.h b/include/Foundation/NSLayoutAnchor.h
+index 2d203633829015631bd89839c93d6290f1da413a..4dbdd490e972b1782873bcdc6a6d094df599fc29 100644
+--- a/include/Foundation/NSLayoutAnchor.h
++++ b/include/Foundation/NSLayoutAnchor.h
+@@ -17,10 +17,28 @@
+  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+-#import <Foundation/Foundation.h>
++#import <Foundation/NSObject.h>
++#import <Foundation/NSGeometry.h>
+ 
+-@interface NSLayoutAnchor : NSObject
++@class NSLayoutConstraint;
++
++@interface NSLayoutAnchor : NSObject {
++    id _item;
++    NSInteger _attribute;
++}
++- (instancetype)_initWithItem:(id)item attribute:(NSInteger)attribute;
++- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor;
++- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)constant;
++- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)constant;
++- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)constant;
+ @end
+ 
++@interface NSLayoutXAxisAnchor : NSLayoutAnchor
++@end
++@interface NSLayoutYAxisAnchor : NSLayoutAnchor
++@end
+ @interface NSLayoutDimension : NSLayoutAnchor
++- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)constant;
++- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)constant;
++- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)constant;
+ @end
 diff --git a/include/Foundation/NSLayoutConstraint.h b/include/Foundation/NSLayoutConstraint.h
-index 4ea7d67a71033c6d1959d2f6c1d4b67e277445bc..8c5b70aee615e763289c69926899413ec053b662 100644
+index 4ea7d67a71033c6d1959d2f6c1d4b67e277445bc..109eb82f3990f549ff423db63cf7bed5a7fe394e 100644
 --- a/include/Foundation/NSLayoutConstraint.h
 +++ b/include/Foundation/NSLayoutConstraint.h
-@@ -1,5 +1,26 @@
+@@ -1,5 +1,38 @@
  #import <Foundation/NSObject.h>
 +#import <Foundation/NSGeometry.h>
  
 -@interface NSLayoutConstraint : NSObject
++@class NSArray;
++
 +@interface NSLayoutConstraint : NSObject <NSCoding> {
 +    id _firstItem;
 +    id _secondItem;
@@ -67,7 +104,13 @@ index 4ea7d67a71033c6d1959d2f6c1d4b67e277445bc..8c5b70aee615e763289c69926899413e
 +    CGFloat _constant;
 +    float _priority;
 +    NSString *_identifier;
++    id _owningView;
 +}
++
+++ (instancetype)constraintWithItem:(id)item attribute:(NSInteger)attribute
++                          relatedBy:(NSInteger)relation toItem:(id)otherItem
++                          attribute:(NSInteger)otherAttribute multiplier:(CGFloat)multiplier
++                           constant:(CGFloat)constant;
 +
 +@property (readonly, assign) id firstItem;
 +@property (readonly, assign) id secondItem;
@@ -75,7 +118,11 @@ index 4ea7d67a71033c6d1959d2f6c1d4b67e277445bc..8c5b70aee615e763289c69926899413e
 +@property (readonly) NSInteger secondAttribute;
 +@property (readonly) NSInteger relation;
 +@property (readonly) CGFloat multiplier;
-+@property CGFloat constant;
++@property(nonatomic) CGFloat constant;
++@property(nonatomic, getter=isActive) BOOL active;
+++ (void)activateConstraints:(NSArray *)constraints;
+++ (void)deactivateConstraints:(NSArray *)constraints;
++- (void)_setOwningView:(id)view;
 +@property float priority;
 +@property (copy) NSString *identifier;
  
@@ -267,6 +314,63 @@ index cafce8b8b333f54dea5af622d07e8f8b39fe2334..9d5c225314305355ba067ad7bd09f87f
  }
  
  - (id)symbol
+diff --git a/src/NSDateFormatter.m b/src/NSDateFormatter.m
+index b7247e0811ea7134301372ddaab767e948733e93..4036e08744400d4ae3dd1a9a79140b671ec574db 100644
+--- a/src/NSDateFormatter.m
++++ b/src/NSDateFormatter.m
+@@ -8,6 +8,7 @@
+ #import <Foundation/NSDateFormatter.h>
+ #import <Foundation/NSDictionary.h>
+ #import <Foundation/NSError.h>
++#import <Foundation/FoundationErrors.h>
+ #import <Foundation/NSString.h>
+ #import <Foundation/NSDate.h>
+ #import <Foundation/NSArray.h>
+@@ -75,8 +76,7 @@ static NSDateFormatterBehavior defaultBehavior = NSDateFormatterBehaviorDefault;
+ - (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string errorDescription:(out NSString **)error
+ {
+     NSError *err = nil;
+-    NSRange r;
+-    BOOL success = [self getObjectValue:obj forString:string range:&r error:&err];
++    BOOL success = [self getObjectValue:obj forString:string range:NULL error:&err];
+     if (error != NULL)
+     {
+         *error= [err localizedDescription];
+@@ -84,6 +84,34 @@ static NSDateFormatterBehavior defaultBehavior = NSDateFormatterBehaviorDefault;
+     return success;
+ }
+ 
++- (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string
++                 range:(inout NSRange *)range error:(out NSError **)error
++{
++    NSUInteger length = [string length];
++    NSRange input = range ? *range : NSMakeRange(0, length);
++    NSDate *date = nil;
++    if (string && input.location <= length && input.length <= length - input.location)
++    {
++        [self _regenerateFormatter];
++        CFRange parsed = CFRangeMake(input.location, input.length);
++        date = [(NSDate *)CFDateFormatterCreateDateFromString(kCFAllocatorDefault,
++                    _formatter, (CFStringRef)string, &parsed) autorelease];
++        if (range)
++            *range = NSMakeRange(parsed.location, parsed.length);
++    }
++    if (obj)
++        *obj = date;
++    if (error)
++        *error = date ? nil : [NSError errorWithDomain:NSCocoaErrorDomain
++                                                 code:NSFormattingError userInfo:nil];
++    return date != nil;
++}
++
++- (NSString *)stringForObjectValue:(id)object
++{
++    return [object isKindOfClass:[NSDate class]] ? [self stringFromDate:object] : nil;
++}
++
+ - (NSString *)stringFromDate:(NSDate *)date
+ {
+     [self _regenerateFormatter];
 diff --git a/src/NSEqualityPredicateOperator.m b/src/NSEqualityPredicateOperator.m
 index 8e8104441b8c68f0f9cafd5aa84bc2c23cc80c73..7184505f27ac9617067adf2b8ca6efa93265a54a 100644
 --- a/src/NSEqualityPredicateOperator.m
@@ -693,19 +797,112 @@ index bcba1067aaa10aeef2c6b2638474cd34d12e5537..b2dde7d5c6696800b8932410ecf8bf83
      return 0.0;
  }
  
+diff --git a/src/NSLayoutAnchor.m b/src/NSLayoutAnchor.m
+index 2314f579f3c50ea8e489f50df81a3ffabd89eb07..388c75579442ddf40b4ce908239f2e90ed950884 100644
+--- a/src/NSLayoutAnchor.m
++++ b/src/NSLayoutAnchor.m
+@@ -18,29 +18,67 @@
+ */
+ 
+ #import <Foundation/NSLayoutAnchor.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++#import <Foundation/NSLayoutConstraint.h>
++#import <Foundation/NSException.h>
+ 
+ @implementation NSLayoutAnchor
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (instancetype)_initWithItem:(id)item attribute:(NSInteger)attribute {
++    if ((self = [super init])) {
++        _item = item;
++        _attribute = attribute;
++    }
++    return self;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSLayoutConstraint *)_constraintToAnchor:(NSLayoutAnchor *)anchor
++                                 relation:(NSInteger)relation constant:(CGFloat)constant {
++    if (![anchor isKindOfClass:[self class]])
++        [NSException raise:NSInvalidArgumentException format:@"Incompatible layout anchors"];
++    return [NSLayoutConstraint constraintWithItem:_item attribute:_attribute relatedBy:relation
++            toItem:anchor->_item attribute:anchor->_attribute multiplier:1 constant:constant];
++}
++
++- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor {
++    return [self constraintEqualToAnchor:anchor constant:0];
++}
++
++- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)constant {
++    return [self _constraintToAnchor:anchor relation:0 constant:constant];
++}
++
++- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)constant {
++    return [self _constraintToAnchor:anchor relation:1 constant:constant];
++}
++
++- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)constant {
++    return [self _constraintToAnchor:anchor relation:-1 constant:constant];
+ }
+ 
+ @end
+ 
++@implementation NSLayoutXAxisAnchor
++@end
++@implementation NSLayoutYAxisAnchor
++@end
++
+ @implementation NSLayoutDimension
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (NSLayoutConstraint *)_constraintWithRelation:(NSInteger)relation constant:(CGFloat)constant {
++    return [NSLayoutConstraint constraintWithItem:_item attribute:_attribute relatedBy:relation
++            toItem:nil attribute:0 multiplier:1 constant:constant];
++}
++
++- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)constant {
++    return [self _constraintWithRelation:0 constant:constant];
++}
++
++- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)constant {
++    return [self _constraintWithRelation:1 constant:constant];
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)constant {
++    return [self _constraintWithRelation:-1 constant:constant];
+ }
+ 
+ @end
 diff --git a/src/NSLayoutConstraint.m b/src/NSLayoutConstraint.m
-index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..3ffeef26eab9038defb818232f7e8f1ba034594e 100644
+index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1c007bc3d 100644
 --- a/src/NSLayoutConstraint.m
 +++ b/src/NSLayoutConstraint.m
-@@ -18,6 +18,7 @@
+@@ -18,8 +18,18 @@
  */
  
  #import <Foundation/NSLayoutConstraint.h>
 +#import <Foundation/NSCoder.h>
  #import <Foundation/NSMethodSignature.h>
  #import <Foundation/NSInvocation.h>
++#import <Foundation/NSArray.h>
++
++// AppKit supplies the layout owner. Foundation only stores the constraint.
++@interface NSObject (NSLayoutConstraintOwner)
++- (id)superview;
++- (void)addConstraint:(NSLayoutConstraint *)constraint;
++- (void)removeConstraint:(NSLayoutConstraint *)constraint;
++- (void)_applyFrameConstraints;
++@end
  
-@@ -29,11 +30,55 @@
+ #warning TODO: $ld$hide$os 10.4 through 10.7, also METACLASS
+ 
+@@ -29,11 +39,109 @@
      return [NSMethodSignature signatureWithObjCTypes: "v@:"];
  }
  
@@ -722,6 +919,60 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..3ffeef26eab9038defb818232f7e8f1b
 +        _priority = 1000;
 +    }
 +    return self;
++}
++
+++ (instancetype)constraintWithItem:(id)item attribute:(NSInteger)attribute
++                          relatedBy:(NSInteger)relation toItem:(id)otherItem
++                          attribute:(NSInteger)otherAttribute multiplier:(CGFloat)multiplier
++                           constant:(CGFloat)constant
++{
++    NSLayoutConstraint *constraint = [[[self alloc] init] autorelease];
++    constraint->_firstItem = item;
++    constraint->_firstAttribute = attribute;
++    constraint->_relation = relation;
++    constraint->_secondItem = otherItem;
++    constraint->_secondAttribute = otherAttribute;
++    constraint->_multiplier = multiplier;
++    constraint->_constant = constant;
++    return constraint;
++}
++
++- (void)_setOwningView:(id)view {
++    _owningView = view;
++}
++
++- (BOOL)isActive {
++    return _owningView != nil;
++}
++
++- (void)setActive:(BOOL)active {
++    if (active == [self isActive])
++        return;
++    if (!active) {
++        [_owningView removeConstraint:self];
++        return;
++    }
++    id owner = [_firstItem superview];
++    if (_secondItem == _firstItem || !_secondItem || _secondItem == owner ||
++            [_secondItem superview] == owner)
++        [owner addConstraint:self];
++    else if ([_secondItem superview] == _firstItem)
++        [_firstItem addConstraint:self];
++}
++
++- (void)setConstant:(CGFloat)constant {
++    _constant = constant;
++    [_owningView _applyFrameConstraints];
++}
++
+++ (void)activateConstraints:(NSArray *)constraints {
++    for (NSLayoutConstraint *constraint in constraints)
++        [constraint setActive:YES];
++}
++
+++ (void)deactivateConstraints:(NSArray *)constraints {
++    for (NSLayoutConstraint *constraint in constraints)
++        [constraint setActive:NO];
 +}
 +
 +- (instancetype)initWithCoder:(NSCoder *)coder {
@@ -886,6 +1137,26 @@ index 8b9b0c4513e0dac298d81caf63de5d5d104ad953..1c97d29fba2a4b9026bf7553adacc1dc
          NSMatchingFlags flags = NSMatchingProgress;
          NSTextCheckingResult *result = nil;
          block(result, flags, &shouldStop);
+diff --git a/src/NSString.m b/src/NSString.m
+index a7288097fe5afb18edfad382aee0a2ec6cd01329..fa966f057de8aec6228a77fbfbe84a9960429ff9 100644
+--- a/src/NSString.m
++++ b/src/NSString.m
+@@ -691,8 +691,13 @@ SINGLETON_RR()
+ 
+ + (id)localizedStringWithFormat:(NSString *)format, ...
+ {
+-#warning TODO https://code.google.com/p/apportable/issues/detail?id=269
+-    return nil;
++    va_list args;
++    va_start(args, format);
++    NSString *string = [[self alloc] initWithFormat:format
++                                             locale:[NSLocale currentLocale]
++                                          arguments:args];
++    va_end(args);
++    return [string autorelease];
+ }
+ 
+ + (id)stringWithCString:(const char *)cString encoding:(NSStringEncoding)enc
 diff --git a/src/NSTask.m b/src/NSTask.m
 index 1bd5386ff56d7e6a0432a666157633722201c63c..81f62d6f351f78560ab68aa4164d8dc29c85818b 100644
 --- a/src/NSTask.m

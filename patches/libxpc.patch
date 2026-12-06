@@ -46,3 +46,84 @@ index a604b7fc63f0020f92f982fabe841f39393113ed..2cf5f0be28c2f72a688dba833cf95d72
  add_circular(xpc
  	FAT
  	OBJECTS
+diff --git a/internal-include/xpc/objects/connection.h b/internal-include/xpc/objects/connection.h
+index 38877005bd202c763cf2b63979a34981d6b997a0..6de58d816ae32c118c7b30cb95332b422658332a 100644
+--- a/internal-include/xpc/objects/connection.h
++++ b/internal-include/xpc/objects/connection.h
+@@ -75,6 +75,7 @@ struct xpc_connection_s {
+ 	//
+ 	pthread_rwlock_t activated_lock;
+ 	bool activated;
++	bool activation_failed;
+ 	pthread_rwlock_t server_peers_lock;
+ 	xpc_genarr_connection_t server_peers;
+ 	pthread_rwlock_t remote_credentials_lock;
+diff --git a/src/connection.m b/src/connection.m
+index 366f985d4db78b22c33f50f405f93ca673df80ab..0a86b503c807ced3395af2fc2e77d4a8809b3cac 100644
+--- a/src/connection.m
++++ b/src/connection.m
+@@ -793,12 +793,14 @@ OS_OBJECT_USES_XREF_DISPOSE();
+ 
+ out:
+ 	this->activated = true;
++	this->activation_failed = false;
+ 	return;
+ 
+ error_out:
+ 	xpc_mach_port_release_send(this->send_port);
+ 	xpc_mach_port_release_receive(this->recv_port);
+ 	this->activated = false;
++	this->activation_failed = true;
+ }
+ 
+ - (BOOL)activate
+@@ -831,6 +833,16 @@ error_out:
+ 	return !activated;
+ }
+ 
++// A failed bootstrap lookup leaves the dispatch Mach channel disconnected.
++- (BOOL)activationFailed
++{
++	XPC_THIS_DECL(connection);
++	pthread_rwlock_rdlock(&this->activated_lock);
++	BOOL failed = this->activation_failed;
++	pthread_rwlock_unlock(&this->activated_lock);
++	return failed;
++}
++
+ - (BOOL)incrementSuspensionCount
+ {
+ 	XPC_THIS_DECL(connection);
+@@ -894,6 +906,9 @@ error_out:
+ 
+ - (void)sendMessage: (XPC_CLASS(dictionary)*)contents
+ {
++	if ([self activationFailed]) {
++		return;
++	}
+ 	@autoreleasepool {
+ 		XPC_THIS_DECL(connection);
+ 		XPC_CLASS(serializer)* serializer = [XPC_CLASS(serializer) serializer];
+@@ -921,6 +936,12 @@ error_out:
+ 
+ - (void)sendMessage: (XPC_CLASS(dictionary)*)contents queue: (dispatch_queue_t)queue withReply: (xpc_handler_t)handler
+ {
++	if ([self activationFailed]) {
++		dispatch_async(queue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
++			handler(XPC_ERROR_CONNECTION_INVALID);
++		});
++		return;
++	}
+ 	@autoreleasepool {
+ 		XPC_THIS_DECL(connection);
+ 		XPC_CLASS(serializer)* serializer = [XPC_CLASS(serializer) serializer];
+@@ -959,6 +980,9 @@ error_out:
+ 
+ - (xpc_object_t)sendMessageWithSynchronousReply: (XPC_CLASS(dictionary)*)contents
+ {
++	if ([self activationFailed]) {
++		return XPC_ERROR_CONNECTION_INVALID;
++	}
+ 	XPC_THIS_DECL(connection);
+ 	dispatch_mach_msg_t reply = NULL;
+ 	XPC_CLASS(dictionary)* result = nil;

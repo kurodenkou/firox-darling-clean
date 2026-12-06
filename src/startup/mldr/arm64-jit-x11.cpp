@@ -1323,6 +1323,20 @@ void Arm64JitCallbacks::handle_font_call() {
         }
         break;
     }
+    case 32: {
+        FONT_SYMBOL(freetype, FT_Get_First_Char);
+        auto* glyph = font_output<FT_UInt>(1);
+        if (function && reg(0) && glyph)
+            result = function(reinterpret_cast<FT_Face>(reg(0)), glyph);
+        break;
+    }
+    case 33: {
+        FONT_SYMBOL(freetype, FT_Get_Next_Char);
+        auto* glyph = font_output<FT_UInt>(2);
+        if (function && reg(0) && glyph)
+            result = function(reinterpret_cast<FT_Face>(reg(0)), reg(1), glyph);
+        break;
+    }
     }
 #undef FONT_SYMBOL
     jit_ptr->set_reg(0, result);
