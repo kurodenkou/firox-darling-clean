@@ -23,4 +23,6 @@ extern NSString *const AVURLAssetPreferPreciseDurationAndTimingKey;
 
 @interface AVAsset : NSObject
 
++ (AVAsset *)assetWithURL:(NSURL *)URL;
+
 @end

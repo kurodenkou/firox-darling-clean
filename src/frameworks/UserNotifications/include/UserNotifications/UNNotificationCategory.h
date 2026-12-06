@@ -19,6 +19,30 @@
 
 #include <Foundation/Foundation.h>
 
-@interface UNNotificationCategory : NSObject
+@class UNNotificationAction;
 
+typedef NS_OPTIONS(NSUInteger, UNNotificationCategoryOptions) {
+    UNNotificationCategoryOptionCustomDismissAction = 1 << 0,
+    UNNotificationCategoryOptionAllowInCarPlay = 1 << 1,
+    UNNotificationCategoryOptionHiddenPreviewsShowTitle = 1 << 2,
+    UNNotificationCategoryOptionHiddenPreviewsShowSubtitle = 1 << 3,
+    UNNotificationCategoryOptionAllowAnnouncement = 1 << 4,
+};
+
+@interface UNNotificationCategory : NSObject {
+@private
+    NSString *_identifier;
+    NSArray<UNNotificationAction *> *_actions;
+    NSArray<NSString *> *_intentIdentifiers;
+    UNNotificationCategoryOptions _options;
+}
+@property (readonly, copy) NSString *identifier;
+@property (readonly, copy) NSArray<UNNotificationAction *> *actions;
+@property (readonly, copy) NSArray<NSString *> *intentIdentifiers;
+@property (readonly) UNNotificationCategoryOptions options;
+
++ (instancetype)categoryWithIdentifier:(NSString *)identifier
+                               actions:(NSArray<UNNotificationAction *> *)actions
+                     intentIdentifiers:(NSArray<NSString *> *)intentIdentifiers
+                               options:(UNNotificationCategoryOptions)options;
 @end

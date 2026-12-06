@@ -21,6 +21,22 @@
 
 @implementation AVPlayerItem
 
+@synthesize asset = _asset;
+
+- (instancetype)initWithAsset:(AVAsset *)asset
+{
+    self = [super init];
+    if (self)
+        _asset = [asset retain];
+    return self;
+}
+
+- (void)dealloc
+{
+    [_asset release];
+    [super dealloc];
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }

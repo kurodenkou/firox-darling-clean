@@ -17,8 +17,15 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <AVFoundation/AVAsset.h>
 
-@interface AVURLAsset : NSObject
+@interface AVURLAsset : AVAsset {
+@private
+    NSURL *_URL;
+}
+
++ (instancetype)URLAssetWithURL:(NSURL *)URL options:(NSDictionary *)options;
+- (instancetype)initWithURL:(NSURL *)URL options:(NSDictionary *)options;
+@property(nonatomic, readonly, copy) NSURL *URL;
 
 @end

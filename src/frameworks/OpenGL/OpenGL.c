@@ -28,6 +28,7 @@ static EGLConfig config;
 static int num_config;
 
 static EGLint const attribute_list[] = {
+    EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
     EGL_RED_SIZE, 1,
     EGL_GREEN_SIZE, 1,
     EGL_BLUE_SIZE, 1,
@@ -69,6 +70,9 @@ static inline int attribute_has_argument(CGLPixelFormatAttribute attr) {
     case kCGLPFAAccumSize:
     case kCGLPFARendererID:
     case kCGLPFADisplayMask:
+    case kCGLPFASampleBuffers:
+    case kCGLPFASamples:
+    case kCGLPFAOpenGLProfile:
         return 1;
     default:
         return 0;
@@ -179,11 +183,19 @@ CGL_EXPORT void CGLDestroyWindow(CGLWindowRef window) {
     eglDestroySurface(display, (EGLSurface) window);
 }
 
+CGLWindowRef CGLContextGetWindow(CGLContextObj context) {
+    return context ? (CGLWindowRef)context->egl_surface : NULL;
+}
+
 CGL_EXPORT CGLError CGLContextMakeCurrentAndAttachToWindow(CGLContextObj context, CGLWindowRef window) {
     if (!context)
         return kCGLBadContext;
+    EGLSurface previous = context->egl_surface;
     context->egl_surface = (EGLSurface) window;
-    return CGLSetCurrentContext(context);
+    CGLError error = CGLSetCurrentContext(context);
+    if (error != kCGLNoError)
+        context->egl_surface = previous;
+    return error;
 }
 
 static pthread_key_t current_context_key;
@@ -226,8 +238,14 @@ CGLError CGLChoosePixelFormat(
     int count = attributes_count(attrs);
 
     format->retain_count = 1;
-    format->attributes = malloc(sizeof(CGLPixelFormatAttribute) * count);
-    for (int i = 0; i < count; i++) {
+    if (!format)
+        return kCGLBadAlloc;
+    format->attributes = malloc(sizeof(CGLPixelFormatAttribute) * (count + 1));
+    if (!format->attributes) {
+        free(format);
+        return kCGLBadAlloc;
+    }
+    for (int i = 0; i <= count; i++) {
         format->attributes[i] = attrs[i];
     }
 
@@ -296,6 +314,34 @@ GLuint CGLGetPixelFormatRetainCount(CGLPixelFormatObj pixelFormat) {
 }
 
 CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CGLContextObj *resultp) {
+    if (!resultp)
+        return kCGLBadAddress;
+    *resultp = NULL;
+
+    GLint profile = 0;
+    if (pixelFormat)
+        CGLDescribePixelFormat(pixelFormat, 0, kCGLPFAOpenGLProfile, &profile);
+
+    EGLint core_attributes[] = {
+        EGL_CONTEXT_MAJOR_VERSION, 0,
+        EGL_CONTEXT_MINOR_VERSION, 0,
+        EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+        EGL_NONE
+    };
+    const EGLint *attributes_list = NULL;
+    switch (profile) {
+    case 0:
+    case kCGLOGLPVersion_Legacy:
+        break;
+    case kCGLOGLPVersion_3_2_Core:
+    case kCGLOGLPVersion_4_1_Core:
+        core_attributes[1] = profile == kCGLOGLPVersion_3_2_Core ? 3 : 4;
+        core_attributes[3] = profile == kCGLOGLPVersion_3_2_Core ? 2 : 1;
+        attributes_list = core_attributes;
+        break;
+    default:
+        return kCGLBadPixelFormat;
+    }
 
     // EGL's client API binding is per-thread. VLC creates its playback
     // context on a different thread from the display registration.
@@ -307,7 +353,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CG
     if (share != NULL) {
         egl_share = share->egl_context;
     }
-    EGLContext egl_context = eglCreateContext(display, config, egl_share, NULL);
+    EGLContext egl_context = eglCreateContext(display, config, egl_share, attributes_list);
 
     if (egl_context == EGL_NO_CONTEXT) {
         return kCGLBadContext;

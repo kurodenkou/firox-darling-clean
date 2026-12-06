@@ -529,6 +529,7 @@ add_framework(AVFoundation
         system
         objc
         Foundation
+        QuartzCore
 )
 
 if (BUILD_TARGET_ARM64)

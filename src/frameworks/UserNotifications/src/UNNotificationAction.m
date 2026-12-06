@@ -21,6 +21,19 @@
 
 @implementation UNNotificationAction
 
+@synthesize identifier = _identifier, title = _title, options = _options;
+
++ (instancetype)actionWithIdentifier:(NSString *)identifier
+                               title:(NSString *)title
+                             options:(UNNotificationActionOptions)options
+{
+    UNNotificationAction *action = [self new];
+    action->_identifier = [identifier copy];
+    action->_title = [title copy];
+    action->_options = options;
+    return action;
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
