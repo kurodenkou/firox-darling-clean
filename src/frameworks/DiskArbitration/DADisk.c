@@ -1,4 +1,6 @@
 #include <DiskArbitration/DiskArbitration.h>
+#include "DASessionInternal.h"
+#include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
 #include <CoreFoundation/CFRuntime.h>
@@ -55,6 +57,8 @@ struct __DADisk
   CFRuntimeBase _parent;
   DASessionRef session;
   CFStringRef path;
+  DADiskOptions options;
+  Boolean claimed;
 };
 
 static CFTypeID _kDADiskTypeID = 0;
@@ -116,6 +120,7 @@ DADiskCreateCopy (CFAllocatorRef allocator, DADiskRef disk)
 												DADISK_SIZE, 0);
 	new->path = (CFStringRef) CFRetain(disk->path);
 	new->session = (DASessionRef) CFRetain(disk->session);
+	new->options = disk->options;
 	
 	return new;
 }
@@ -180,4 +185,115 @@ CFDictionaryRef DADiskCopyDescription(DADiskRef disk)
 DADiskRef DADiskCopyWholeDisk(DADiskRef disk)
 {
 	return (DADiskRef) CFRetain(disk);
+}
+
+// Disk operations. Darling has no disk arbitration daemon to mount, unmount,
+// rename or eject anything, so each operation completes, as on macOS, by
+// calling its callback on the session's run loop or dispatch queue, with a
+// kDAReturnUnsupported dissenter. Claims are kept per disk object.
+
+typedef void (*_DADiskResultCallback)(DADiskRef disk, DADissenterRef dissenter, void *context);
+
+typedef struct {
+	_DADiskResultCallback callback;
+	DADiskRef disk;
+	DADissenterRef dissenter;
+	void *context;
+} _DADiskResult;
+
+static void deliverResult(void *info)
+{
+	_DADiskResult *result = info;
+	result->callback(result->disk, result->dissenter, result->context);
+	CFRelease(result->disk);
+	if (result->dissenter != NULL)
+		CFRelease(result->dissenter);
+	free(result);
+}
+
+static void complete(DADiskRef disk, DAReturn status, void *callback, void *context)
+{
+	if (callback == NULL)
+		return;
+
+	_DADiskResult *result = malloc(sizeof(*result));
+	if (result == NULL)
+		return;
+	result->callback = (_DADiskResultCallback) callback;
+	result->disk = (DADiskRef) CFRetain(disk);
+	result->dissenter = status == kDAReturnSuccess ? NULL
+		: DADissenterCreate(kCFAllocatorDefault, status, NULL);
+	result->context = context;
+
+	if (!_DASessionDeliver(disk->session, deliverResult, result)) {
+		// Not scheduled: macOS never calls back.
+		CFRelease(result->disk);
+		if (result->dissenter != NULL)
+			CFRelease(result->dissenter);
+		free(result);
+	}
+}
+
+void DADiskMount(DADiskRef disk, CFURLRef path, DADiskMountOptions options,
+		DADiskMountCallback callback, void *context)
+{
+	complete(disk, kDAReturnUnsupported, callback, context);
+}
+
+void DADiskMountWithArguments(DADiskRef disk, CFURLRef path, DADiskMountOptions options,
+		DADiskMountCallback callback, void *context, CFStringRef arguments[])
+{
+	complete(disk, kDAReturnUnsupported, callback, context);
+}
+
+void DADiskRename(DADiskRef disk, CFStringRef name, DADiskRenameOptions options,
+		DADiskRenameCallback callback, void *context)
+{
+	complete(disk, kDAReturnUnsupported, callback, context);
+}
+
+void DADiskUnmount(DADiskRef disk, DADiskUnmountOptions options,
+		DADiskUnmountCallback callback, void *context)
+{
+	complete(disk, kDAReturnUnsupported, callback, context);
+}
+
+void DADiskEject(DADiskRef disk, DADiskEjectOptions options,
+		DADiskEjectCallback callback, void *context)
+{
+	complete(disk, kDAReturnUnsupported, callback, context);
+}
+
+void DADiskClaim(DADiskRef disk, DADiskClaimOptions options,
+		DADiskClaimReleaseCallback release, void *releaseContext,
+		DADiskClaimCallback callback, void *callbackContext)
+{
+	// Nothing else can hold or ask for a claim, so a claim always succeeds
+	// and its release callback is never called.
+	disk->claimed = TRUE;
+	complete(disk, kDAReturnSuccess, callback, callbackContext);
+}
+
+Boolean DADiskIsClaimed(DADiskRef disk)
+{
+	return disk->claimed;
+}
+
+void DADiskUnclaim(DADiskRef disk)
+{
+	disk->claimed = FALSE;
+}
+
+DADiskOptions DADiskGetOptions(DADiskRef disk)
+{
+	return disk->options;
+}
+
+DAReturn DADiskSetOptions(DADiskRef disk, DADiskOptions options, Boolean value)
+{
+	if (value)
+		disk->options |= options;
+	else
+		disk->options &= ~options;
+	return kDAReturnSuccess;
 }

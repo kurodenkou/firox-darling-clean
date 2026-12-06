@@ -170,6 +170,39 @@ index 9242278a2285b15dc929e325d7d33f72ce9359e5..b44310f692538ad536cbf99582847ba1
  	#endif
  		}
  		cmd = (const struct load_command*)(((char*)cmd)+cmd->cmdsize);
+diff --git a/src/ImageLoaderMachOCompressed.cpp b/src/ImageLoaderMachOCompressed.cpp
+index 54fb8dc4d80bca5bf25eef1f1df2aed386e4a7c8..896ebaea83f65b9ab9d6fd21624e527160d5dcee 100644
+--- a/src/ImageLoaderMachOCompressed.cpp
++++ b/src/ImageLoaderMachOCompressed.cpp
+@@ -756,6 +756,28 @@ uintptr_t ImageLoaderMachOCompressed::resolveTwolevel(const LinkContext& context
+ 	if ( definedInImage->findExportedSymbolAddress(context, symbolName, requestorImage, requestorOrdinalOfDef, runResolver, foundIn, &address) )
+ 		return address;
+ 
++#ifdef DARLING
++	// Darling's /usr/lib/swift holds Swift 5.2's prebuilt runtime. Entry
++	// points that later Swift runtimes added, which newer apps bind to, are
++	// provided by the Darling-built libraries it links (CoreFoundation, see
++	// its SwiftRuntimeCompatibility.c): look in those before giving up.
++	{
++		const char* installPath = definedInImage->getInstallPath();
++		if ( installPath != NULL && strncmp(installPath, "/usr/lib/swift/", 15) == 0 && strncmp(symbolName, "_$s", 3) == 0 ) {
++			for (unsigned int i = 0; i < definedInImage->libraryCount(); ++i) {
++				const ImageLoader* dependent = definedInImage->libImage(i);
++				if ( dependent == NULL || dependent == definedInImage )
++					continue;
++				const char* dependentPath = dependent->getInstallPath();
++				if ( dependentPath != NULL && strncmp(dependentPath, "/usr/lib/swift/", 15) == 0 )
++					continue;
++				if ( dependent->findExportedSymbolAddress(context, symbolName, requestorImage, requestorOrdinalOfDef, runResolver, foundIn, &address) )
++					return address;
++			}
++		}
++	}
++#endif
++
+ 	if ( weak_import ) {
+ 		// definition can't be found anywhere, ok because it is weak, just return 0
+ 		return 0;
 diff --git a/src/dyldAPIsInLibSystem.cpp b/src/dyldAPIsInLibSystem.cpp
 index 48dc1ac303b98add4fd9a58aa2414eebe0666c4f..35e443a4fd7c89387fff1feb626564d585b30ca2 100644
 --- a/src/dyldAPIsInLibSystem.cpp

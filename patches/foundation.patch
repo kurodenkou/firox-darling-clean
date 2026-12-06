@@ -334,6 +334,248 @@ index 8975e5742b7ada3e2eb500b4f0389fe9d3c7069c..f4f99504f362ddfd4d321b36ced412e5
  	setupCache();
  	scanner = (*scannerImp)(NSScannerClass, scannerSel, string);
  	if ((*scanStringImp)(scanner, scanStringSel, @"{", NULL)
+diff --git a/src/NSIndexSet.m b/src/NSIndexSet.m
+index f8d355b93e22a9c7470ba0960d6178709d4f64ef..4e89086b9e36ae63a36dbd1b20cdb905a217e2d7 100644
+--- a/src/NSIndexSet.m
++++ b/src/NSIndexSet.m
+@@ -73,13 +73,11 @@ SET_CACHE(set, NULL)
+     SET_EMPTY(set, YES); \
+ }
+ 
+-#define BUILD_CACHE(set) ({ \
+-    if (!HAS_SINGLE_RANGE(set) && !CACHE_VALID(set)) { \
+-        NSIndexSetBuildCache(&CACHE(set), MULTIPLE_RANGE_DATA(set)); \
+-    } \
+-    BOOL __valid = !HAS_SINGLE_RANGE(set) && CACHE_VALID(set); \
+-    __valid; \
+-})
++// The range cache isn't used: it was never marked valid, so each lookup
++// rebuilt (and leaked) it, overrunning its stack array past 32 ranges, and
++// its binary-search lookups didn't agree with the range list. Every method
++// walks the (sorted) range list instead.
++#define BUILD_CACHE(set) NO
+ 
+ 
+ @implementation NSIndexSet
+@@ -232,7 +230,11 @@ static inline void addIndexesInRange(NSIndexSet *self, NSRange range)
+         }
+         else
+         {
+-            DL_INSERT(MULTIPLE_RANGE_DATA(self), ptr, newRange);
++            // After ptr, the last range starting at or before this one, to
++            // keep the list sorted. DL_INSERT inserts before its node, and
++            // evaluates it more than once, so it must not be ptr->next itself.
++            RangeList *following = ptr->next;
++            DL_INSERT(MULTIPLE_RANGE_DATA(self), following, newRange);
+         }
+         
+         [self _mergeOverlappingRangesStartingAtIndex:(ptr ?: MULTIPLE_RANGE_DATA(self))];
+@@ -655,7 +657,7 @@ static inline CFComparisonResult NSIndexSetCompareEntry(RangeList *r1, RangeList
+         {
+             NSUInteger start = ptr->range.location;
+             NSUInteger end = start + ptr->range.length - 1;
+-            if (value < end)
++            if (value <= end)
+             {
+                 if (value <= start)
+                 {
+@@ -817,69 +819,66 @@ static inline CFComparisonResult NSIndexSetCompareEntry(RangeList *r1, RangeList
+     }
+ }
+ 
++// Copies indexes in ascending order. As on macOS, *range (if given) is
++// updated to the part not yet looked at, so callers can loop until it is
++// empty: it starts after the last index returned if the buffer filled up,
++// and is empty at the original range's end otherwise.
+ - (NSUInteger)getIndexes:(NSUInteger *)indexBuffer maxCount:(NSUInteger)bufferSize inIndexRange:(NSRangePointer)range
+ {
+-    if (IS_EMPTY(self) || bufferSize == 0)
+-    {
+-        return 0;
+-    }
+-    
+     NSUInteger count = 0;
+     NSUInteger startRange = range ? range->location : 0;
+-    NSUInteger endRange = range ? (startRange + range->length - 1) : NSUIntegerMax;
+-    if (HAS_SINGLE_RANGE(self))
++    NSUInteger endRange = range ? NSMaxRange(*range) : NSUIntegerMax; // exclusive
++
++    if (!IS_EMPTY(self) && bufferSize > 0 && startRange < endRange)
+     {
+-        NSUInteger start = SINGLE_RANGE(self).location;
+-        NSUInteger end = start + SINGLE_RANGE(self).length - 1;
+-        
+-        if (endRange < start || startRange > end)
++        if (HAS_SINGLE_RANGE(self))
+         {
+-            return 0;
++            NSUInteger first = MAX(SINGLE_RANGE(self).location, startRange);
++            NSUInteger last = MIN(NSMaxRange(SINGLE_RANGE(self)), endRange);
++            for (NSUInteger i = first; i < last && count < bufferSize; i++)
++            {
++                indexBuffer[count++] = i;
++            }
+         }
+-        NSUInteger first = MAX(start, startRange);
+-        NSUInteger last = MIN(end, endRange);
+-        for (NSUInteger i = first; i <= last; i++)
++        else
+         {
+-            indexBuffer[count++] = i;
+-            if (count == bufferSize)
++            RangeList *ptr = NULL;
++            DL_FOREACH(MULTIPLE_RANGE_DATA(self), ptr)
+             {
+-                break;
++                if (ptr->range.location >= endRange || count == bufferSize)
++                {
++                    break;
++                }
++                NSUInteger first = MAX(ptr->range.location, startRange);
++                NSUInteger last = MIN(NSMaxRange(ptr->range), endRange);
++                for (NSUInteger i = first; i < last && count < bufferSize; i++)
++                {
++                    indexBuffer[count++] = i;
++                }
+             }
+         }
+-        return count;
+     }
+-    
+-    RangeList *ptr = NULL;
+-    DL_FOREACH(MULTIPLE_RANGE_DATA(self), ptr)
++
++    if (range != NULL)
+     {
+-        NSUInteger start = ptr->range.location;
+-        NSUInteger end = start + ptr->range.length - 1;
+-        
+-        if (endRange < start)
++        NSUInteger next = endRange;
++        if (count == bufferSize && count > 0 && indexBuffer[count - 1] + 1 < endRange)
+         {
+-            return count;
++            next = indexBuffer[count - 1] + 1;
+         }
+-        if (startRange > end)
++        if (next < startRange)
+         {
+-            continue;
+-        }
+-        NSUInteger first = MAX(start, startRange);
+-        NSUInteger last = MIN(end, endRange);
+-        for (NSUInteger i = first; i <= last; i++)
+-        {
+-            indexBuffer[count++] = i;
+-            if (count == bufferSize)
+-            {
+-                return count;
+-            }
++            next = startRange;
+         }
++        range->location = next;
++        range->length = endRange - next;
+     }
+     return count;
+ }
+ 
+ - (NSUInteger)countOfIndexesInRange:(NSRange)range
+ {
+-    if (IS_EMPTY(self))
++    if (IS_EMPTY(self) || range.length == 0) // (and endRange below would wrap)
+     {
+         return 0;
+     }
+@@ -1022,7 +1021,7 @@ static inline CFComparisonResult NSIndexSetCompareEntry(RangeList *r1, RangeList
+ }
+ - (BOOL)intersectsIndexesInRange:(NSRange)range
+ {
+-    if (IS_EMPTY(self))
++    if (IS_EMPTY(self) || range.length == 0)
+     {
+         return NO;
+     }
+@@ -1868,38 +1867,41 @@ static NSIndexSet *__NSEnumerateIndexesMultipleIndexRangesWithNonZeroOptions(NSI
+     return ptr;
+ }
+ 
++// Merges overlapping and adjoining ranges from ptr to the end of the list
++// (the range just added can come after ptr, so stopping at the first pair
++// that doesn't merge isn't enough), then goes back to a single range if
++// only one is left.
+ - (void)_mergeOverlappingRangesStartingAtIndex:(RangeList *)ptr
+ {
+     if (ptr == NULL)
+     {
+         return;
+     }
+-    NSUInteger start = ptr->range.location;
+-    while (YES)
++    RangeList *current = ptr;
++    while (current->next != NULL)
+     {
+-        RangeList *next = ptr->next;
+-        if (next)
++        RangeList *next = current->next;
++        if (NSMaxRange(current->range) >= next->range.location)
+         {
+-            NSUInteger endAnd1 = start + ptr->range.length;
+-            NSUInteger nextStart = next->range.location;
+-            if (endAnd1 >= nextStart)
+-            {
+-                NSUInteger nextEndAnd1 = nextStart + next->range.length;
+-                DL_DELETE(MULTIPLE_RANGE_DATA(self), next);
+-                ptr->range.length = MAX(endAnd1, nextEndAnd1) - start;
+-                free(next);
+-                continue;
+-            }
++            NSUInteger end = MAX(NSMaxRange(current->range), NSMaxRange(next->range));
++            DL_DELETE(MULTIPLE_RANGE_DATA(self), next);
++            free(next);
++            current->range.length = end - current->range.location;
++        }
++        else
++        {
++            current = next;
+         }
+-        break;
+     }
+-    if (MULTIPLE_RANGE_DATA(self)->next == NULL)
++    RangeList *head = MULTIPLE_RANGE_DATA(self);
++    if (head != NULL && head->next == NULL)
+     {
++        NSRange range = head->range;
+         CLEAR_CACHE(self);
++        free(head);
+         SET_HAS_SINGLE_RANGE(self, YES);
+         SET_EMPTY(self, NO);
+-        SET_SINGLE_RANGE(self, ptr->range);
+-        free(ptr);
++        SET_SINGLE_RANGE(self, range);
+     }
+ }
+ 
+@@ -2106,11 +2108,19 @@ static NSIndexSet *__NSEnumerateIndexesMultipleIndexRangesWithNonZeroOptions(NSI
+                 second->range.location = end + 1;
+                 second->range.length = rangeEnd - end;
+                 
+-                DL_INSERT(MULTIPLE_RANGE_DATA(self), ptr, second);
++                RangeList *following = ptr->next; // DL_INSERT inserts before it
++                DL_INSERT(MULTIPLE_RANGE_DATA(self), following, second);
+                 break;
+             }
+         }
+         
++        if (MULTIPLE_RANGE_DATA(self) == NULL)
++        {
++            // Everything was removed.
++            SET_HAS_SINGLE_RANGE(self, NO);
++            SET_EMPTY(self, YES);
++            return;
++        }
+         [self _mergeOverlappingRangesStartingAtIndex:ptr != NULL ? ptr->prev : MULTIPLE_RANGE_DATA(self)];
+     }
+ }
 diff --git a/src/NSKeyValueAccessor.m b/src/NSKeyValueAccessor.m
 index 9ddf9f40e9e5d9fa30dfd47e2f75a89292dca74d..1e6a0b5271d6b9dfb7960d54c3cf37d73797067e 100644
 --- a/src/NSKeyValueAccessor.m
