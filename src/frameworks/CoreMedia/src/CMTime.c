@@ -18,6 +18,48 @@
 */
 
 #include <CoreMedia/CMTime.h>
+#include <math.h>
+
+CMTime CMTimeMakeWithEpoch(CMTimeValue value, CMTimeScale timescale, CMTimeEpoch epoch)
+{
+    if (timescale <= 0)
+        return kCMTimeInvalid;
+    return (CMTime){value, timescale, kCMTimeFlags_Valid, epoch};
+}
+
+CMTime CMTimeMake(CMTimeValue value, CMTimeScale timescale)
+{
+    return CMTimeMakeWithEpoch(value, timescale, 0);
+}
+
+CMTime CMTimeMakeWithSeconds(double seconds, CMTimeScale preferredTimescale)
+{
+    if (isnan(seconds) || preferredTimescale <= 0)
+        return kCMTimeInvalid;
+    if (isinf(seconds))
+        return seconds > 0 ? kCMTimePositiveInfinity : kCMTimeNegativeInfinity;
+    long double ticks = (long double)seconds * preferredTimescale;
+    long double rounded = roundl(ticks);
+    if (rounded >= 0x1p63L || rounded < -0x1p63L)
+        return seconds > 0 ? kCMTimePositiveInfinity : kCMTimeNegativeInfinity;
+    CMTime result = CMTimeMake((CMTimeValue)rounded, preferredTimescale);
+    if (ticks != rounded)
+        result.flags |= kCMTimeFlags_HasBeenRounded;
+    return result;
+}
+
+double CMTimeGetSeconds(CMTime time)
+{
+    if (!(time.flags & kCMTimeFlags_Valid))
+        return NAN;
+    if (time.flags & kCMTimeFlags_PositiveInfinity)
+        return INFINITY;
+    if (time.flags & kCMTimeFlags_NegativeInfinity)
+        return -INFINITY;
+    if ((time.flags & kCMTimeFlags_Indefinite) || time.timescale <= 0)
+        return NAN;
+    return (double)time.value / time.timescale;
+}
 
 const CMTime kCMTimeInvalid = {
     .value = 0,

@@ -21,12 +21,45 @@
 
 @implementation _WKWebsiteDataStoreConfiguration
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize persistent = _persistent, generalStorageDirectory = _generalStorageDirectory;
+@synthesize networkCacheDirectory = _networkCacheDirectory, hstsStorageDirectory = _hstsStorageDirectory;
+@synthesize mediaCacheDirectory = _mediaCacheDirectory, alternativeServicesStorageDirectory = _alternativeServicesStorageDirectory;
+@synthesize networkCacheSpeculativeValidationEnabled = _networkCacheSpeculativeValidationEnabled;
+@synthesize fastServerTrustEvaluationEnabled = _fastServerTrustEvaluationEnabled;
+@synthesize preventsSystemHTTPProxyAuthentication = _preventsSystemHTTPProxyAuthentication;
+
+- (instancetype)init
+{
+    self = [super init];
+    if (self)
+        _persistent = YES;
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (instancetype)initNonPersistentConfiguration
+{
+    return [super init];
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    _WKWebsiteDataStoreConfiguration *copy = NSCopyObject(self, 0, zone);
+    copy->_generalStorageDirectory = [_generalStorageDirectory copy];
+    copy->_networkCacheDirectory = [_networkCacheDirectory copy];
+    copy->_hstsStorageDirectory = [_hstsStorageDirectory copy];
+    copy->_mediaCacheDirectory = [_mediaCacheDirectory copy];
+    copy->_alternativeServicesStorageDirectory = [_alternativeServicesStorageDirectory copy];
+    return copy;
+}
+
+- (void)dealloc
+{
+    [_generalStorageDirectory release];
+    [_networkCacheDirectory release];
+    [_hstsStorageDirectory release];
+    [_mediaCacheDirectory release];
+    [_alternativeServicesStorageDirectory release];
+    [super dealloc];
 }
 
 @end

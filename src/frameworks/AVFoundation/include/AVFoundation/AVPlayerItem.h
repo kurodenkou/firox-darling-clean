@@ -21,6 +21,13 @@
 
 extern NSString *const AVPlayerItemDidPlayToEndTimeNotification;
 
-@interface AVPlayerItem : NSObject
+@class AVAsset;
 
+@interface AVPlayerItem : NSObject {
+@private
+    AVAsset *_asset;
+}
+
+- (instancetype)initWithAsset:(AVAsset *)asset;
+@property(nonatomic, readonly, retain) AVAsset *asset;
 @end

@@ -34,6 +34,9 @@ typedef NS_ENUM(NSInteger, WKUserScriptInjectionTime) {
     WKContentWorld *_contentWorld;
     WKUserScriptInjectionTime _injectionTime;
     BOOL _forMainFrameOnly;
+    NSData *_includePatterns;
+    NSData *_excludePatterns;
+    BOOL _deferred;
 }
 - (instancetype)initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)injectionTime
     forMainFrameOnly:(BOOL)forMainFrameOnly;

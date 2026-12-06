@@ -21,6 +21,29 @@
 
 @implementation _WKProcessPoolConfiguration
 
+@synthesize shouldCaptureAudioInUIProcess = _shouldCaptureAudioInUIProcess;
+@synthesize processSwapsOnNavigation = _processSwapsOnNavigation;
+@synthesize alwaysKeepAndReuseSwappedProcesses = _alwaysKeepAndReuseSwappedProcesses;
+@synthesize prewarmsProcessesAutomatically = _prewarmsProcessesAutomatically;
+@synthesize injectedBundleURL = _injectedBundleURL;
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    _WKProcessPoolConfiguration *copy = [[[self class] allocWithZone:zone] init];
+    copy.shouldCaptureAudioInUIProcess = self.shouldCaptureAudioInUIProcess;
+    copy.processSwapsOnNavigation = self.processSwapsOnNavigation;
+    copy.alwaysKeepAndReuseSwappedProcesses = self.alwaysKeepAndReuseSwappedProcesses;
+    copy.prewarmsProcessesAutomatically = self.prewarmsProcessesAutomatically;
+    copy.injectedBundleURL = self.injectedBundleURL;
+    return copy;
+}
+
+- (void)dealloc
+{
+    [_injectedBundleURL release];
+    [super dealloc];
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }

@@ -19,6 +19,25 @@
 
 #include <Foundation/Foundation.h>
 
-@interface UNUserNotificationCenter : NSObject
+@class UNNotificationRequest;
+@protocol UNUserNotificationCenterDelegate;
 
+typedef NS_OPTIONS(NSUInteger, UNAuthorizationOptions) {
+    UNAuthorizationOptionBadge = 1 << 0,
+    UNAuthorizationOptionSound = 1 << 1,
+    UNAuthorizationOptionAlert = 1 << 2,
+};
+
+@interface UNUserNotificationCenter : NSObject {
+@private
+    __weak id<UNUserNotificationCenterDelegate> _delegate;
+}
+@property (weak) id<UNUserNotificationCenterDelegate> delegate;
+
++ (instancetype)currentNotificationCenter;
+- (void)requestAuthorizationWithOptions:(UNAuthorizationOptions)options
+                      completionHandler:(void (^)(BOOL granted, NSError *error))completionHandler;
+- (void)setNotificationCategories:(NSSet *)categories;
+- (void)addNotificationRequest:(UNNotificationRequest *)request
+         withCompletionHandler:(void (^)(NSError *error))completionHandler;
 @end

@@ -22,6 +22,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+const CLLocationAccuracy kCLLocationAccuracyBest = -1.0;
+const CLLocationAccuracy kCLLocationAccuracyHundredMeters = 100.0;
+
 static int verbose = 0;
 
 __attribute__((constructor))
@@ -299,10 +302,10 @@ void* CLLocationCoordinate2DIsValid(void)
     return NULL;
 }
 
-void* CLLocationCoordinate2DMake(void)
+CLLocationCoordinate2D CLLocationCoordinate2DMake(CLLocationDegrees latitude,
+                                                    CLLocationDegrees longitude)
 {
-    if (verbose) puts("STUB: CLLocationCoordinate2DMake called");
-    return NULL;
+    return (CLLocationCoordinate2D){latitude, longitude};
 }
 
 void* CLPingDaemon(void)

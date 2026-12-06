@@ -23,6 +23,8 @@
 
 #import <Foundation/Foundation.h>
 
+FOUNDATION_EXPORT NSString * const CKErrorDomain;
+
 #import <CloudKit/APSConnectionDelegate.h>
 #import <CloudKit/C2RequestDelegate.h>
 #import <CloudKit/CKAssetRepairSchedulerDelegate.h>

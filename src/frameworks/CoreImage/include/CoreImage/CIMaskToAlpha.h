@@ -17,8 +17,8 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <CoreImage/CIFilter.h>
 
-@interface CIMaskToAlpha : NSObject
+@interface CIMaskToAlpha : CIFilter
 
 @end

@@ -22,6 +22,7 @@
 #define _MapKit_H_
 
 #import <Foundation/Foundation.h>
+#import <CoreLocation/CLLocation.h>
 
 #import <MapKit/CAAnimationDelegate.h>
 #import <MapKit/CALayerDelegate.h>
@@ -563,7 +564,19 @@ void* MKCompassPointFromLocationDirection(void);
 void* MKCoordinateForMapPoint(void);
 void* MKCoordinateForTilePoint(void);
 void* MKCoordinateRegionForMapRect(void);
-void* MKCoordinateRegionMakeWithDistance(void);
+typedef struct {
+    CLLocationDegrees latitudeDelta;
+    CLLocationDegrees longitudeDelta;
+} MKCoordinateSpan;
+
+typedef struct {
+    CLLocationCoordinate2D center;
+    MKCoordinateSpan span;
+} MKCoordinateRegion;
+
+FOUNDATION_EXPORT MKCoordinateRegion MKCoordinateRegionMakeWithDistance(
+    CLLocationCoordinate2D center, CLLocationDistance latitudinalMeters,
+    CLLocationDistance longitudinalMeters);
 void* MKCoordinateRegionMakeWithZoomLevel(void);
 void* MKCoordinatesForRegion(void);
 void* MKCurrentTransitConnectionFailureDiagnosis(void);

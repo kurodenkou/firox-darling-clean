@@ -19,6 +19,13 @@
 
 #include <Foundation/Foundation.h>
 
-@interface _WKRemoteObjectRegistry : NSObject
+@class _WKRemoteObjectInterface;
+
+@interface _WKRemoteObjectRegistry : NSObject {
+    NSMutableDictionary *_exports;
+}
+- (void)registerExportedObject:(id)object interface:(_WKRemoteObjectInterface *)interface;
+- (void)unregisterExportedObject:(id)object interface:(_WKRemoteObjectInterface *)interface;
+- (id)remoteObjectProxyWithInterface:(_WKRemoteObjectInterface *)interface;
 
 @end

@@ -18,8 +18,50 @@
 */
 
 #import <UserNotifications/UNUserNotificationCenter.h>
+#import <dispatch/dispatch.h>
 
 @implementation UNUserNotificationCenter
+
+@synthesize delegate = _delegate;
+
++ (instancetype)currentNotificationCenter
+{
+    static UNUserNotificationCenter *center;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        center = [UNUserNotificationCenter new];
+    });
+    return center;
+}
+
+- (void)requestAuthorizationWithOptions:(UNAuthorizationOptions)options
+                      completionHandler:(void (^)(BOOL, NSError *))completionHandler
+{
+    if (completionHandler) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            completionHandler(NO, [NSError errorWithDomain:NSCocoaErrorDomain
+                                                      code:NSFeatureUnsupportedError
+                                                  userInfo:nil]);
+        });
+    }
+}
+
+- (void)setNotificationCategories:(NSSet *)categories
+{
+    // Darling has no user notification service to register categories with.
+}
+
+- (void)addNotificationRequest:(UNNotificationRequest *)request
+         withCompletionHandler:(void (^)(NSError *))completionHandler
+{
+    if (completionHandler) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            completionHandler([NSError errorWithDomain:NSCocoaErrorDomain
+                                                 code:NSFeatureUnsupportedError
+                                             userInfo:nil]);
+        });
+    }
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
