@@ -21,6 +21,9 @@
 #include <LaunchServices/LaunchServicesPriv.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <crt_externs.h>
+#include <limits.h>
+#include <spawn.h>
 #include <launch_priv.h>
 
 static void get_main_executable_info(CFURLRef appURL, CFStringRef *exec, CFStringRef *bundleName);
@@ -38,6 +41,40 @@ OSStatus LSRegisterURL(CFURLRef inURL, Boolean inUpdate)
 	return 0;
 }
 
+static OSStatus launchURLHandler(CFURLRef application, CFURLRef resource)
+{
+	CFBundleRef bundle = CFBundleCreate(NULL, application);
+	if (!bundle)
+		return kLSApplicationNotFoundErr;
+	CFURLRef executable = CFBundleCopyExecutableURL(bundle);
+	CFRelease(bundle);
+	if (!executable)
+		return kLSNoExecutableErr;
+
+	char path[PATH_MAX];
+	Boolean gotPath = CFURLGetFileSystemRepresentation(executable, true, (UInt8 *)path, sizeof(path));
+	CFRelease(executable);
+	if (!gotPath)
+		return kLSNoExecutableErr;
+
+	CFStringRef URLString = CFURLGetString(resource);
+	CFIndex length = CFStringGetMaximumSizeForEncoding(CFStringGetLength(URLString), kCFStringEncodingUTF8);
+	if (length < 0 || length == LONG_MAX)
+		return paramErr;
+	char *argument = malloc((size_t)length + 1);
+	if (!argument)
+		return memFullErr;
+
+	OSStatus status = paramErr;
+	if (CFStringGetCString(URLString, argument, length + 1, kCFStringEncodingUTF8)) {
+		char *argv[] = {path, "-NSOpen", argument, NULL};
+		status = posix_spawn(NULL, path, NULL, NULL, argv, *_NSGetEnviron()) == 0
+			? noErr : kLSNoExecutableErr;
+	}
+	free(argument);
+	return status;
+}
+
 OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLaunchedURL)
 {
 	CFStringRef scheme, extension;
@@ -46,12 +83,21 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLau
 	CFRange range;
 	OSStatus ret = 0, temp;
 
+	if (outLaunchedURL)
+		*outLaunchedURL = NULL;
+	if (!inLaunchSpec || !inLaunchSpec->itemURLs)
+		return paramErr;
+
 	/* Inspect scheme of URL */
 	count = CFArrayGetCount(inLaunchSpec->itemURLs);
 	for (i = 0; i < count; i++)
 	{
 		url = CFArrayGetValueAtIndex(inLaunchSpec->itemURLs, i);
 		scheme = CFURLCopyScheme(url);
+		if (!scheme) {
+			ret = paramErr;
+			continue;
+		}
 		range = CFRangeMake(0, CFStringGetLength(scheme));
 
 		if (CFStringCompareWithOptions(scheme, CFSTR("file"), range, kCFCompareCaseInsensitive) == kCFCompareEqualTo)
@@ -79,8 +125,16 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLau
 		}
 		else
 		{
-			printf("We can't handle this scheme yet\n");
-			ret = kLSApplicationNotFoundErr;
+			CFURLRef application = inLaunchSpec->appURL
+				? CFRetain(inLaunchSpec->appURL)
+				: LSCopyDefaultApplicationURLForURL(url, kLSRolesAll, NULL);
+			temp = application ? launchURLHandler(application, url) : kLSApplicationNotFoundErr;
+			if (temp)
+				ret = temp;
+			else if (outLaunchedURL && !*outLaunchedURL)
+				*outLaunchedURL = CFRetain(application);
+			if (application)
+				CFRelease(application);
 		}
 		CFRelease(scheme);
 	}

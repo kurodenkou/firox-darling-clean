@@ -214,10 +214,86 @@ index acb1985858d02a9a9e680a7831c284c0a52711ec..289b6271843170e05393efc3c6457822
  }
  
 diff --git a/AppKit/NSApplication.m b/AppKit/NSApplication.m
-index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..d109bacaa906fae6d8c8cde2adece19aba22fefe 100644
+index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..f72c3b68c6a024389bde452ce133431e9486544b 100644
 --- a/AppKit/NSApplication.m
 +++ b/AppKit/NSApplication.m
-@@ -926,7 +926,32 @@ NSApplication *NSApp = nil;
+@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSSystemInfoPanel.h>
+ #import <AppKit/NSWindow-Private.h>
+ #import <AppKit/NSWorkspace.h>
++#import <Foundation/NSAppleEventManager.h>
+ #import <CoreGraphics/CGWindow.h>
+ #import <objc/message.h>
+ #import <pthread.h>
+@@ -528,9 +529,56 @@ NSApplication *NSApp = nil;
+         return NO;
+     }
+ 
+-    if ([openFiles count] == 1 &&
++    // Consume launch arguments before invoking application code, which may reenter.
++    openFiles = [[openFiles copy] autorelease];
++    NSMutableDictionary *arguments = [[[defaults volatileDomainForName: NSArgumentDomain] mutableCopy] autorelease];
++    if ([arguments objectForKey: @"NSOpen"]) {
++        [arguments removeObjectForKey: @"NSOpen"];
++        [defaults removeVolatileDomainForName: NSArgumentDomain];
++        [defaults setVolatileDomain: arguments forName: NSArgumentDomain];
++    }
++    [defaults removeObjectForKey: @"NSOpen"];
++
++    if (![_delegate respondsToSelector: @selector(application:openURLs:)]) {
++        NSMutableArray *remaining = [NSMutableArray arrayWithCapacity: [openFiles count]];
++        for (id resource in openFiles) {
++            if (![resource isKindOfClass: [NSString class]] || ![resource length])
++                continue;
++            NSURL *url = [NSURL URLWithString: resource];
++            if ([url scheme] && ![url isFileURL]) {
++                NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass: 'GURL'
++                    eventID: 'GURL' targetDescriptor: nil returnID: kAutoGenerateReturnID
++                    transactionID: kAnyTransactionID];
++                [event setParamDescriptor: [NSAppleEventDescriptor descriptorWithString: [url absoluteString]]
++                               forKeyword: keyDirectObject];
++                if (event && ![[NSAppleEventManager sharedAppleEventManager] dispatchRawAppleEvent: [event aeDesc]
++                    withRawReply: NULL handlerRefCon: 0]) {
++                    opened = YES;
++                    continue;
++                }
++            }
++            [remaining addObject: resource];
++        }
++        openFiles = remaining;
++        if (![openFiles count])
++            return opened;
++    }
++
++    if ([_delegate respondsToSelector: @selector(application:openURLs:)]) {
++        NSMutableArray *urls = [NSMutableArray arrayWithCapacity: [openFiles count]];
++        for (NSString *file in openFiles) {
++            if (![file isKindOfClass: [NSString class]] || ![file length])
++                continue;
++            NSURL *url = [NSURL URLWithString: file];
++            [urls addObject: [url scheme] ? url : [NSURL fileURLWithPath: file]];
++        }
++        if ([urls count]) {
++            [_delegate application: self openURLs: urls];
++            opened = YES;
++        }
++    } else if ([openFiles count] == 1 &&
+         [_delegate respondsToSelector: @selector(application:openFile:)]) {
+-        opened = [_delegate application: self openFile: [openFiles lastObject]];
++        opened |= [_delegate application: self openFile: [openFiles lastObject]];
+     } else if ([_delegate respondsToSelector: @selector(application:
+                                                           openFiles:)]) {
+         [_delegate application: self openFiles: openFiles];
+@@ -544,8 +592,6 @@ NSApplication *NSApp = nil;
+             opened |= [target application: self openFile: aFile];
+         }
+     }
+-    [defaults removeObjectForKey: @"NSOpen"];
+-
+     return opened;
+ }
+ 
+@@ -926,7 +972,32 @@ NSApplication *NSApp = nil;
  }
  
  - (void) activateIgnoringOtherApps: (BOOL) flag {
@@ -251,7 +327,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..d109bacaa906fae6d8c8cde2adece19a
  }
  
  - (void) deactivate {
-@@ -1032,8 +1057,11 @@ NSApplication *NSApp = nil;
+@@ -1032,8 +1103,11 @@ NSApplication *NSApp = nil;
      NSModalResponse result;
  
      while ((result = [NSApp runModalSession: session]) ==
@@ -265,7 +341,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..d109bacaa906fae6d8c8cde2adece19a
      [self endModalSession: session];
  
      [values setObject: [NSNumber numberWithInteger: result] forKey: @"result"];
-@@ -1110,13 +1138,14 @@ NSApplication *NSApp = nil;
+@@ -1110,13 +1184,14 @@ NSApplication *NSApp = nil;
  }
  
  - (void) endSheet: (NSWindow *) sheet returnCode: (NSModalResponse) returnCode {
@@ -281,7 +357,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..d109bacaa906fae6d8c8cde2adece19a
                  methodForSelector: [context didEndSelector]];
          if (function != NULL) {
              function([context modalDelegate], [context didEndSelector], sheet,
-@@ -1129,14 +1158,14 @@ NSApplication *NSApp = nil;
+@@ -1129,14 +1204,14 @@ NSApplication *NSApp = nil;
          while (--count >= 0) {
              NSWindow *check = _windows[count];
              NSSheetContext *context = [check _sheetContext];
@@ -298,7 +374,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..d109bacaa906fae6d8c8cde2adece19a
                          methodForSelector: [context didEndSelector]];
                  if (function != NULL)
                      function([context modalDelegate], [context didEndSelector],
-@@ -1153,6 +1182,10 @@ NSApplication *NSApp = nil;
+@@ -1153,6 +1228,10 @@ NSApplication *NSApp = nil;
  }
  
  - (void) reportException: (NSException *) exception {
@@ -5991,7 +6067,7 @@ index f88e56ca84c977ac421ceb256319c85df275503d..78beb4ef3ccba871c00e31b7c6c3ba20
  
  @end
 diff --git a/AppKit/include/AppKit/NSApplication.h b/AppKit/include/AppKit/NSApplication.h
-index a13138aedc3a58fd71989b35879ce191da6ffe70..d77164c6a74d9bd3b0bf0a15551c3ef724be8c7a 100644
+index a13138aedc3a58fd71989b35879ce191da6ffe70..68f333b884f99d2e0126489e18d7319acb3c5ac6 100644
 --- a/AppKit/include/AppKit/NSApplication.h
 +++ b/AppKit/include/AppKit/NSApplication.h
 @@ -217,6 +217,7 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
@@ -6002,6 +6078,14 @@ index a13138aedc3a58fd71989b35879ce191da6ffe70..d77164c6a74d9bd3b0bf0a15551c3ef7
  
  - (NSWindow *) modalWindow;
  - (NSModalSession) beginModalSessionForWindow: (NSWindow *) window;
+@@ -356,6 +357,7 @@ APPKIT_EXPORT __kindof NSApplication *NSApp;
+ - (BOOL) application: (NSApplication *) theApplication
+             openFile: (NSString *) filename;
+ - (void) application: (NSApplication *) sender openFiles: (NSArray *) filenames;
++- (void) application: (NSApplication *) sender openURLs: (NSArray<NSURL *> *) urls;
+ - (BOOL) application: (id) sender openFileWithoutUI: (NSString *) filename;
+ - (BOOL) application: (NSApplication *) theApplication
+         openTempFile: (NSString *) filename;
 diff --git a/AppKit/include/AppKit/NSCell.h b/AppKit/include/AppKit/NSCell.h
 index b54f796a64c3cce58ad1a042e6da73e8a048c605..e9501364122e4d9996241b508bcf3b1999e0c7d5 100644
 --- a/AppKit/include/AppKit/NSCell.h
