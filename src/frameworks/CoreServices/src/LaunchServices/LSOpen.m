@@ -22,6 +22,32 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <CarbonCore/MacErrors.h>
 #include <stdio.h>
 
+static OSStatus openNonFileURL(CFURLRef url, LSRolesMask role, const LSApplicationParameters *params)
+{
+	if (params && params->argv && CFArrayGetCount(params->argv))
+		return unimpErr;
+
+	CFURLRef application = LSCopyDefaultApplicationURLForURL(url, role, NULL);
+	if (!application)
+		return kLSApplicationNotFoundErr;
+
+	const void *item = url;
+	CFArrayRef items = CFArrayCreate(NULL, &item, 1, &kCFTypeArrayCallBacks);
+	if (!items) {
+		CFRelease(application);
+		return memFullErr;
+	}
+
+	LSLaunchURLSpec spec = {
+		.appURL = application,
+		.itemURLs = items,
+	};
+	OSStatus status = LSOpenFromURLSpec(&spec, NULL);
+	CFRelease(items);
+	CFRelease(application);
+	return status;
+}
+
 OSStatus
 LSOpenURLsWithRole(
   CFArrayRef inURLs,
@@ -31,8 +57,26 @@ LSOpenURLsWithRole(
   ProcessSerialNumber * outPSNs,
   CFIndex inMaxPSNCount)
 {
-	puts("LSOpenURLsWithRole STUB");
-	return unimpErr;
+	if (!inURLs)
+		return paramErr;
+	if (inAEParam || outPSNs || (inAppParams && inAppParams->application))
+		return unimpErr;
+
+	for (CFIndex i = 0; i < CFArrayGetCount(inURLs); i++) {
+		CFURLRef url = CFArrayGetValueAtIndex(inURLs, i);
+		CFStringRef scheme = CFURLCopyScheme(url);
+		Boolean nonFile = scheme && CFStringCompare(scheme, CFSTR("file"), kCFCompareCaseInsensitive) != kCFCompareEqualTo;
+		if (scheme)
+			CFRelease(scheme);
+		if (nonFile) {
+			OSStatus status = openNonFileURL(url, inRole, inAppParams);
+			if (status != noErr)
+				return status;
+			continue;
+		}
+		return unimpErr;
+	}
+	return noErr;
 }
 
 OSStatus
