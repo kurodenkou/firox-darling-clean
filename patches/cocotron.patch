@@ -6273,10 +6273,18 @@ index bf84986d29fca1f572ce7479f654d160767b0550..e90c8c31325582f174c65d2c44a8c7ed
  
  - (NSInteger) extendPowerOffBy: (NSInteger) milliseconds;
 diff --git a/AppKit/nib.subproj/NSIBObjectData.m b/AppKit/nib.subproj/NSIBObjectData.m
-index 701887ba7aab639d53e49092a9e8fe6d7d945170..4236ee7d2cb3d637e8f424dd52ccde3d271bfff8 100644
+index 701887ba7aab639d53e49092a9e8fe6d7d945170..99c98ebe4369c210dc19f1292c15797f6c97bee2 100644
 --- a/AppKit/nib.subproj/NSIBObjectData.m
 +++ b/AppKit/nib.subproj/NSIBObjectData.m
-@@ -144,7 +144,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+@@ -22,6 +22,7 @@
+ #import "NSIBObjectData.h"
+ #import "NSCustomObject.h"
+ #import "NSMenuTemplate.h"
++#import "NSNibAXRelationshipConnector.h"
+ #import <AppKit/NSFontManager.h>
+ #import <AppKit/NSMenu.h>
+ #import <AppKit/NSNib.h>
+@@ -144,7 +145,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
          }
  
          _fileOwner = [[keyed decodeObjectForKey: @"NSRoot"] retain];
@@ -6285,7 +6293,7 @@ index 701887ba7aab639d53e49092a9e8fe6d7d945170..4236ee7d2cb3d637e8f424dd52ccde3d
              if (_fileOwner != owner) {
                  id formerFileOwner = [_fileOwner autorelease];
                  _fileOwner = [owner retain];
-@@ -180,7 +180,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+@@ -180,7 +181,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
              id aValue = objectValues[i];
              id replacement = nil;
  
@@ -6294,7 +6302,32 @@ index 701887ba7aab639d53e49092a9e8fe6d7d945170..4236ee7d2cb3d637e8f424dd52ccde3d
                  replacement = [aKey createCustomInstance];
              }
  
-@@ -547,7 +547,7 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+@@ -531,6 +532,10 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+     for (i = 0; i < count; i++)
+         [[_connections objectAtIndex: i] replaceObject: oldObject
+                                             withObject: newObject];
++    for (id connector in _accessibilityConnectors) {
++        if ([connector isKindOfClass: [NSNibAXAttributeConnector class]])
++            [connector replaceObject: oldObject withObject: newObject];
++    }
+ }
+ 
+ - (void) establishConnections {
+@@ -543,11 +548,21 @@ NSString *const IBCocoaFramework = @"IBCocoaFramework";
+             NSLog(@"Exception during -establishConnection %@", localException);
+         NS_ENDHANDLER
+     }
++    for (id connector in _accessibilityConnectors) {
++        if (![connector isKindOfClass: [NSNibAXAttributeConnector class]])
++            continue;
++        NS_DURING
++            [connector establishConnection];
++        NS_HANDLER
++            if (NSDebugEnabled)
++                NSLog(@"Exception establishing accessibility attribute %@", localException);
++        NS_ENDHANDLER
++    }
+ }
  
  - (void) buildConnectionsWithNameTable: (NSDictionary *) nameTable {
      id owner = [nameTable objectForKey: NSNibOwner];
@@ -8342,3 +8375,97 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c36
  }
  
  - (NSImage *) iconForFiles: (NSArray *) array {
+diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
+index eb84c28df50d7f4de988df15ef58e1ae8c7c1a35..603004be6ebb42b854783b69214aaca3d6418096 100644
+--- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
++++ b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
+@@ -1,4 +1,10 @@
+ #import "NSNibAXRelationshipConnector.h"
++#import <AppKit/NSView.h>
++
++@interface NSObject (NSNibAccessibilityAttributes)
++- (void) accessibilitySetValue: (id) value forAttribute: (NSString *) attribute;
++- (void) setAccessibilityHelp: (NSString *) help;
++@end
+ 
+ @implementation NSNibAXRelationshipConnector
+ 
+@@ -16,13 +22,57 @@
+ 
+ @implementation NSNibAXAttributeConnector
+ 
+-- (void) encodeWithCoder: (NSCoder *) aCoder {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++- (void) encodeWithCoder: (NSCoder *) coder {
++    [coder encodeObject: _destination forKey: @"AXDestinationArchiveKey"];
++    [coder encodeObject: _attribute forKey: @"AXAttributeTypeArchiveKey"];
++    [coder encodeObject: _value forKey: @"AXAttributeValueArchiveKey"];
+ }
+ 
+ - (id) initWithCoder: (NSCoder *) coder {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    self = [super init];
++    if (self) {
++        _destination = [[coder decodeObjectForKey: @"AXDestinationArchiveKey"] retain];
++        _attribute = [[coder decodeObjectForKey: @"AXAttributeTypeArchiveKey"] copy];
++        _value = [[coder decodeObjectForKey: @"AXAttributeValueArchiveKey"] retain];
++    }
+     return self;
+ }
+ 
++- (void) dealloc {
++    [_destination release];
++    [_attribute release];
++    [_value release];
++    [super dealloc];
++}
++
++- (void) replaceObject: (id) original withObject: (id) replacement {
++    if (_destination == original) {
++        [replacement retain];
++        [_destination release];
++        _destination = replacement;
++    }
++    if (_value == original) {
++        [replacement retain];
++        [_value release];
++        _value = replacement;
++    }
++}
++
++- (void) establishConnection {
++    if ([_destination respondsToSelector: @selector(accessibilitySetValue:forAttribute:)]) {
++        [_destination accessibilitySetValue: _value forAttribute: _attribute];
++        return;
++    }
++
++    if ([_attribute isEqualToString: @"AXDescription"] &&
++        [_destination respondsToSelector: @selector(setAccessibilityLabel:)])
++        [_destination setAccessibilityLabel: _value];
++    else if ([_attribute isEqualToString: @"AXTitle"] &&
++             [_destination respondsToSelector: @selector(setAccessibilityTitle:)])
++        [_destination setAccessibilityTitle: _value];
++    else if ([_attribute isEqualToString: @"AXHelp"] &&
++             [_destination respondsToSelector: @selector(setAccessibilityHelp:)])
++        [_destination setAccessibilityHelp: _value];
++}
++
+ @end
+diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.h b/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
+index 39464b916dec0741a89dbaa6fe16dd173434e31f..50835ab3407d080eeee4c0cc1597ab513d931a59 100644
+--- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
++++ b/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
+@@ -5,5 +5,12 @@
+ 
+ @end
+ 
+-@interface NSNibAXAttributeConnector : NSObject <NSCoding>
++@interface NSNibAXAttributeConnector : NSObject <NSCoding> {
++    id _destination;
++    NSString *_attribute;
++    id _value;
++}
++
++- (void) replaceObject: (id) original withObject: (id) replacement;
++- (void) establishConnection;
+ @end
