@@ -1,0 +1,4 @@
+#import <Accessibility/AXCustomContent.h>
+
+FOUNDATION_EXPORT NSString *const AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification;
+FOUNDATION_EXPORT BOOL AXPrefersNonBlinkingTextInsertionIndicator(void);
