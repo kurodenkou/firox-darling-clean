@@ -127,3 +127,46 @@ index 366f985d4db78b22c33f50f405f93ca673df80ab..0a86b503c807ced3395af2fc2e77d4a8
  	XPC_THIS_DECL(connection);
  	dispatch_mach_msg_t reply = NULL;
  	XPC_CLASS(dictionary)* result = nil;
+diff --git a/src/misc.m b/src/misc.m
+index eb8a83c4ad56cd5bc02f6de25447930ef45d4fd1..e463ba4e8cb5b2d23ff15cedaf77db2863f64b0a 100644
+--- a/src/misc.m
++++ b/src/misc.m
+@@ -42,13 +42,6 @@ struct os_system_version _system_version_fallback = {
+ static struct os_system_version current_version = {0};
+ static dispatch_once_t current_version_once;
+ 
+-XPC_EXPORT
+-bool _availability_version_check(size_t version_count, dyld_build_version_t* versions) {
+-	// i'm *pretty* sure the second argument is an array of `dyld_build_version_t`
+-	xpc_stub();
+-	return false;
+-};
+-
+ XPC_EXPORT
+ int _system_ios_support_version_copy_string_sysctl(char* out_string) {
+ 	xpc_stub();
+@@ -98,6 +91,24 @@ int os_system_version_get_current_version(struct os_system_version* out_version)
+ 	return 0;
+ };
+ 
++XPC_EXPORT
++bool _availability_version_check(size_t version_count, dyld_build_version_t* versions) {
++	if (!versions || dyld_get_active_platform() != PLATFORM_MACOS) {
++		return false;
++	}
++
++	struct os_system_version current;
++	os_system_version_get_current_version(&current);
++	uint32_t version = (current.major << 16) | (current.minor << 8) | current.patch;
++
++	for (size_t i = 0; i < version_count; ++i) {
++		if (versions[i].platform == PLATFORM_MACOS && version >= versions[i].version) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ XPC_EXPORT
+ int os_system_version_sim_get_current_host_version(uint32_t* out_version) {
+ 	// same as with `os_system_version_get_current_version`
