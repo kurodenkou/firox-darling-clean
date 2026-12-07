@@ -8877,3 +8877,493 @@ index 6a9c926ea48a60c08a9fd9c33b99ae6ac2707fa1..20b49f50a56c57d03c5674360b1b2076
          return;
  
      O2GStateSetFillColor(O2ContextCurrentGState(self), color);
+diff --git a/AppKit/NSTextFinder.m b/AppKit/NSTextFinder.m
+index 19c565903be1e720e91accad78f3a0a45ab56ca8..90fd1745c112578b49e3caf3c8ec6b7f92e5bca2 100644
+--- a/AppKit/NSTextFinder.m
++++ b/AppKit/NSTextFinder.m
+@@ -1,15 +1,382 @@
+ #import <AppKit/NSTextFinder.h>
+ 
++#import <AppKit/NSButton.h>
++#import <AppKit/NSColor.h>
++#import <AppKit/NSGraphics.h>
++#import <AppKit/NSPasteboard.h>
++#import <AppKit/NSTextField.h>
++#import <AppKit/NSView.h>
++#import <AppKit/NSWindow.h>
++
++NSString *const NSTextFinderCaseInsensitiveKey = @"NSTextFinderCaseInsensitiveKey";
++NSString *const NSTextFinderMatchingTypeKey = @"NSTextFinderMatchingTypeKey";
++
++@interface NSTextFinderHighlight : NSView
++@end
++
++@implementation NSTextFinderHighlight
++- (NSView *)hitTest:(NSPoint)point { return nil; }
++- (void)drawRect:(NSRect)rect {
++    [NSTextFinder drawIncrementalMatchHighlightInRect:rect];
++}
++@end
++
++static BOOL validRange(NSRange range, NSUInteger length) {
++    return range.location <= length && range.length <= length - range.location;
++}
++
++static BOOL wordCharacter(NSString *text, NSUInteger index) {
++    unichar character = [text characterAtIndex:index];
++    return character == '_' || [[NSCharacterSet alphanumericCharacterSet] characterIsMember:character];
++}
++
+ @implementation NSTextFinder
++@synthesize client = _client, findBarContainer = _findBarContainer;
++@synthesize incrementalSearchingEnabled = _incrementalSearchingEnabled;
++@synthesize incrementalSearchingShouldDimContentView = _incrementalSearchingShouldDimContentView;
++@synthesize findIndicatorNeedsUpdate = _findIndicatorNeedsUpdate;
++
++- (instancetype)init {
++    self = [super init];
++    if (self)
++        _incrementalSearchingShouldDimContentView = YES;
++    return self;
++}
++
++- (void)dealloc {
++    [self cancelFindIndicator];
++    [_incrementalMatchRanges release];
++    [_searchField setDelegate:nil];
++    [_searchField setTarget:nil];
++    for (NSView *view in [_findBar subviews])
++        if ([view isKindOfClass:[NSButton class]])
++            [(NSButton *)view setTarget:nil];
++    for (NSView *view in [_replacementRow subviews])
++        if ([view isKindOfClass:[NSButton class]])
++            [(NSButton *)view setTarget:nil];
++    [_findBar release];
++    [super dealloc];
++}
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+-{
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (NSArray *)incrementalMatchRanges {
++    return _incrementalMatchRanges ?: @[];
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation
+-{
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSPasteboard *)_findPasteboard {
++    return [NSPasteboard pasteboardWithName:NSPasteboardNameFind];
++}
++
++- (NSString *)_searchString {
++    return [[self _findPasteboard] stringForType:NSPasteboardTypeString] ?: @"";
++}
++
++- (void)_setSearchString:(NSString *)search {
++    NSPasteboard *pasteboard = [self _findPasteboard];
++    id options = [pasteboard propertyListForType:NSPasteboardTypeTextFinderOptions];
++    [pasteboard declareTypes:options ? @[NSPasteboardTypeString, NSPasteboardTypeTextFinderOptions]
++                                     : @[NSPasteboardTypeString] owner:nil];
++    [pasteboard setString:search forType:NSPasteboardTypeString];
++    if (options)
++        [pasteboard setPropertyList:options forType:NSPasteboardTypeTextFinderOptions];
++}
++
++- (NSString *)_textWithBoundaries:(NSMutableIndexSet *)boundaries {
++    if (![_client respondsToSelector:@selector(stringAtIndex:effectiveRange:endsWithSearchBoundary:)] ||
++        ![_client respondsToSelector:@selector(stringLength)]) {
++        return [_client respondsToSelector:@selector(string)] ? [_client string] : nil;
++    }
++
++    NSUInteger length = [_client stringLength];
++    NSMutableString *text = [NSMutableString string];
++    while ([text length] < length) {
++        NSUInteger index = [text length];
++        NSRange range = NSMakeRange(NSNotFound, 0);
++        BOOL boundary = NO;
++        NSString *part = [_client stringAtIndex:index effectiveRange:&range endsWithSearchBoundary:&boundary];
++        if (![part length] || range.location != index || range.length != [part length] || !validRange(range, length))
++            return nil;
++        [text appendString:part];
++        if (boundary)
++            [boundaries addIndex:[text length]];
++    }
++    return text;
++}
++
++- (NSArray *)_matchesInText:(NSString *)text boundaries:(NSIndexSet *)boundaries limit:(NSArray *)limit {
++    if (![text length])
++        return @[];
++    NSString *needle = [self _searchString];
++    if (![needle length])
++        return @[];
++
++    id metadata = [[self _findPasteboard] propertyListForType:NSPasteboardTypeTextFinderOptions];
++    NSDictionary *options = [metadata isKindOfClass:[NSDictionary class]] ? metadata : nil;
++    NSUInteger flags = [[options objectForKey:NSTextFinderCaseInsensitiveKey] boolValue] ? NSCaseInsensitiveSearch : 0;
++    NSTextFinderMatchingType matching = [[options objectForKey:NSTextFinderMatchingTypeKey] integerValue];
++    NSMutableArray *matches = [NSMutableArray array];
++    NSUInteger length = [text length];
++    for (NSUInteger start = 0; start < length;) {
++        NSRange match = [text rangeOfString:needle options:flags range:NSMakeRange(start, length - start)];
++        if (match.location == NSNotFound || !match.length)
++            break;
++        NSUInteger end = NSMaxRange(match);
++        NSUInteger boundary = [boundaries indexGreaterThanIndex:match.location];
++        BOOL accepted = boundary == NSNotFound || boundary >= end;
++        if (accepted && (matching == NSTextFinderMatchingTypeStartsWith || matching == NSTextFinderMatchingTypeFullWord) && match.location > 0)
++            accepted = [boundaries containsIndex:match.location] || !wordCharacter(text, match.location - 1);
++        if (accepted && (matching == NSTextFinderMatchingTypeFullWord || matching == NSTextFinderMatchingTypeEndsWith) && end < length)
++            accepted = [boundaries containsIndex:end] || !wordCharacter(text, end);
++        if (accepted && limit) {
++            accepted = NO;
++            for (NSValue *value in limit) {
++                NSRange range = [value rangeValue];
++                if (validRange(range, length) && match.location >= range.location && end <= NSMaxRange(range)) {
++                    accepted = YES;
++                    break;
++                }
++            }
++        }
++        if (accepted)
++            [matches addObject:[NSValue valueWithRange:match]];
++        start = accepted ? end : match.location + 1;
++    }
++    return matches;
++}
++
++- (void)_refreshMatches {
++    NSMutableIndexSet *boundaries = [NSMutableIndexSet indexSet];
++    NSString *text = _incrementalSearchingEnabled ? [self _textWithBoundaries:boundaries] : nil;
++    NSArray *matches = [[self _matchesInText:text boundaries:boundaries limit:nil] copy];
++    [_incrementalMatchRanges release];
++    _incrementalMatchRanges = matches;
++}
++
++- (void)setIncrementalSearchingEnabled:(BOOL)enabled {
++    if (_incrementalSearchingEnabled != enabled) {
++        _incrementalSearchingEnabled = enabled;
++        [self _refreshMatches];
++    }
++}
++
+++ (void)drawIncrementalMatchHighlightInRect:(NSRect)rect {
++    [[[NSColor yellowColor] colorWithAlphaComponent:0.45] setFill];
++    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
++}
++
++- (void)cancelFindIndicator {
++    [_indicatorTimer invalidate];
++    [_indicatorTimer release];
++    _indicatorTimer = nil;
++    for (NSView *highlight in _indicatorViews)
++        [highlight removeFromSuperview];
++    [_indicatorViews release];
++    _indicatorViews = nil;
++    _findIndicatorNeedsUpdate = NO;
++}
++
++- (void)_clearIndicator:(NSTimer *)timer {
++    [self cancelFindIndicator];
++}
++
++- (void)_indicateRange:(NSRange)range {
++    if (![_client respondsToSelector:@selector(contentViewAtIndex:effectiveCharacterRange:)] ||
++        ![_client respondsToSelector:@selector(rectsForCharacterRange:)])
++        return;
++    NSRange viewRange;
++    NSView *view = [_client contentViewAtIndex:range.location effectiveCharacterRange:&viewRange];
++    if (!view)
++        return;
++    NSMutableArray *highlights = [NSMutableArray array];
++    for (NSValue *rect in [_client rectsForCharacterRange:range]) {
++        NSTextFinderHighlight *highlight = [[[NSTextFinderHighlight alloc] initWithFrame:[rect rectValue]] autorelease];
++        [view addSubview:highlight];
++        [highlights addObject:highlight];
++    }
++    if ([highlights count]) {
++        _indicatorViews = [highlights copy];
++        _indicatorTimer = [[NSTimer scheduledTimerWithTimeInterval:0.35 target:self
++                                  selector:@selector(_clearIndicator:) userInfo:nil repeats:NO] retain];
++    }
++}
++
++- (void)noteClientStringWillChange {
++    [self cancelFindIndicator];
++    [_incrementalMatchRanges release];
++    _incrementalMatchRanges = nil;
++}
++
++- (void)setClient:(id<NSTextFinderClient>)client {
++    if (_client != client) {
++        [self noteClientStringWillChange];
++        _client = client;
++        [self _refreshMatches];
++    }
++}
++
++- (void)setFindBarContainer:(id<NSTextFinderBarContainer>)container {
++    if (_findBarContainer != container) {
++        [self cancelFindIndicator];
++        id<NSTextFinderBarContainer> oldContainer = _findBarContainer;
++        _findBarContainer = container;
++        if (_findBar && [oldContainer respondsToSelector:@selector(findBarView)] &&
++            [oldContainer findBarView] == _findBar) {
++            [oldContainer setFindBarVisible:NO];
++            [oldContainer setFindBarView:nil];
++        }
++    }
++}
++
++- (void)_button:(NSString *)title selector:(SEL)selector inView:(NSView *)view x:(CGFloat)x {
++    NSButton *button = [[[NSButton alloc] initWithFrame:NSMakeRect(x, 4, 68, 24)] autorelease];
++    [button setTitle:title];
++    [button setTarget:self];
++    [button setAction:selector];
++    [view addSubview:button];
++}
++
++- (void)_showFindBarWithReplace:(BOOL)replace {
++    if (!_findBar) {
++        _findBar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 32)];
++        _searchField = [[[NSTextField alloc] initWithFrame:NSMakeRect(8, 5, 195, 22)] autorelease];
++        [_searchField setDelegate:(id)self];
++        [_searchField setTarget:self];
++        [_searchField setAction:@selector(_findNext:)];
++        [_findBar addSubview:_searchField];
++        [self _button:@"Previous" selector:@selector(_findPrevious:) inView:_findBar x:214];
++        [self _button:@"Next" selector:@selector(_findNext:) inView:_findBar x:286];
++        [self _button:@"Done" selector:@selector(_hideFindBar:) inView:_findBar x:360];
++
++        _replacementRow = [[[NSView alloc] initWithFrame:NSMakeRect(0, 32, 440, 32)] autorelease];
++        _replacementField = [[[NSTextField alloc] initWithFrame:NSMakeRect(8, 5, 195, 22)] autorelease];
++        [_replacementRow addSubview:_replacementField];
++        [self _button:@"Replace" selector:@selector(_replace:) inView:_replacementRow x:214];
++        [self _button:@"All" selector:@selector(_replaceAll:) inView:_replacementRow x:286];
++        [_findBar addSubview:_replacementRow];
++    }
++    [_replacementRow setHidden:!replace];
++    [_findBar setFrameSize:NSMakeSize(NSWidth([_findBar frame]), replace ? 64 : 32)];
++    [_searchField setStringValue:[self _searchString]];
++    [_findBarContainer setFindBarView:_findBar];
++    [_findBarContainer setFindBarVisible:YES];
++    if ([_findBarContainer respondsToSelector:@selector(findBarViewDidChangeHeight)])
++        [_findBarContainer findBarViewDidChangeHeight];
++    [[_findBar window] makeFirstResponder:_searchField];
++}
++
++- (void)controlTextDidChange:(NSNotification *)notification {
++    if ([notification object] == _searchField) {
++        [self _setSearchString:[_searchField stringValue]];
++        [self _refreshMatches];
++    }
++}
++
++- (void)_findNext:(id)sender { [self performAction:NSTextFinderActionNextMatch]; }
++- (void)_findPrevious:(id)sender { [self performAction:NSTextFinderActionPreviousMatch]; }
++- (void)_hideFindBar:(id)sender { [self performAction:NSTextFinderActionHideFindInterface]; }
++- (void)_replace:(id)sender { [self performAction:NSTextFinderActionReplace]; }
++- (void)_replaceAll:(id)sender { [self performAction:NSTextFinderActionReplaceAll]; }
++
++- (BOOL)validateAction:(NSTextFinderAction)action {
++    if (action < NSTextFinderActionShowFindInterface || action > NSTextFinderActionHideReplaceInterface)
++        return NO;
++    if (action == NSTextFinderActionShowFindInterface || action == NSTextFinderActionShowReplaceInterface)
++        return [_findBarContainer respondsToSelector:@selector(setFindBarView:)] &&
++               [_findBarContainer respondsToSelector:@selector(setFindBarVisible:)];
++    if (action == NSTextFinderActionHideFindInterface || action == NSTextFinderActionHideReplaceInterface)
++        return [_findBarContainer respondsToSelector:@selector(isFindBarVisible)] && [_findBarContainer isFindBarVisible];
++    if (!_client || ([_client respondsToSelector:@selector(isSelectable)] && ![_client isSelectable]))
++        return NO;
++    if (action == NSTextFinderActionSetSearchString)
++        return [_client respondsToSelector:@selector(firstSelectedRange)];
++    if (action == NSTextFinderActionReplace || action == NSTextFinderActionReplaceAll ||
++        action == NSTextFinderActionReplaceAndFind || action == NSTextFinderActionReplaceAllInSelection)
++        return _replacementField && [_client respondsToSelector:@selector(replaceCharactersInRange:withString:)] &&
++               (![_client respondsToSelector:@selector(isEditable)] || [_client isEditable]);
++    if (action == NSTextFinderActionSelectAll || action == NSTextFinderActionSelectAllInSelection)
++        return [_client respondsToSelector:@selector(setSelectedRanges:)] &&
++               (![_client respondsToSelector:@selector(allowsMultipleSelection)] || [_client allowsMultipleSelection]);
++    return [_client respondsToSelector:@selector(setSelectedRanges:)];
++}
++
++- (void)performAction:(NSTextFinderAction)action {
++    if (![self validateAction:action])
++        return;
++    [self cancelFindIndicator];
++    if (action == NSTextFinderActionShowFindInterface || action == NSTextFinderActionShowReplaceInterface ||
++        action == NSTextFinderActionHideReplaceInterface) {
++        [self _showFindBarWithReplace:action == NSTextFinderActionShowReplaceInterface];
++        return;
++    }
++    if (action == NSTextFinderActionHideFindInterface) {
++        [_findBarContainer setFindBarVisible:NO];
++        return;
++    }
++
++    NSMutableIndexSet *boundaries = [NSMutableIndexSet indexSet];
++    NSString *text = [self _textWithBoundaries:boundaries];
++    if (!text)
++        return;
++    NSRange selected = [_client respondsToSelector:@selector(firstSelectedRange)]
++            ? [_client firstSelectedRange] : NSMakeRange(0, 0);
++    if (!validRange(selected, [text length]))
++        selected = NSMakeRange(0, 0);
++    if (action == NSTextFinderActionSetSearchString) {
++        if (selected.length)
++            [self _setSearchString:[text substringWithRange:selected]];
++        [_searchField setStringValue:[self _searchString]];
++        [self _refreshMatches];
++        return;
++    }
++
++    NSArray *selectedRanges = [_client respondsToSelector:@selector(selectedRanges)] ? [_client selectedRanges] : nil;
++    BOOL inSelection = action == NSTextFinderActionReplaceAllInSelection || action == NSTextFinderActionSelectAllInSelection;
++    NSArray *limit = inSelection ? (selectedRanges ?: @[[NSValue valueWithRange:selected]]) : nil;
++    NSArray *matches = [self _matchesInText:text boundaries:boundaries limit:limit];
++    if (![matches count])
++        return;
++
++    if (action == NSTextFinderActionNextMatch || action == NSTextFinderActionPreviousMatch) {
++        BOOL backwards = action == NSTextFinderActionPreviousMatch;
++        NSValue *chosen = backwards ? [matches lastObject] : [matches objectAtIndex:0];
++        NSEnumerator *order = backwards ? [matches reverseObjectEnumerator] : [matches objectEnumerator];
++        for (NSValue *match in order) {
++            NSRange range = [match rangeValue];
++            if (backwards ? NSMaxRange(range) <= selected.location : range.location >= NSMaxRange(selected)) {
++                chosen = match;
++                break;
++            }
++        }
++        [_client setSelectedRanges:@[chosen]];
++        if ([_client respondsToSelector:@selector(scrollRangeToVisible:)])
++            [_client scrollRangeToVisible:[chosen rangeValue]];
++        [self _indicateRange:[chosen rangeValue]];
++        return;
++    }
++    if (action == NSTextFinderActionSelectAll || action == NSTextFinderActionSelectAllInSelection) {
++        [_client setSelectedRanges:matches];
++        return;
++    }
++
++    if (action == NSTextFinderActionReplace || action == NSTextFinderActionReplaceAndFind) {
++        NSValue *value = [NSValue valueWithRange:selected];
++        if (![matches containsObject:value])
++            return;
++        matches = @[value];
++    }
++    NSString *replacement = [_replacementField stringValue] ?: @"";
++    NSMutableArray *strings = [NSMutableArray arrayWithCapacity:[matches count]];
++    for (NSValue *match in matches)
++        [strings addObject:replacement];
++    if ([_client respondsToSelector:@selector(shouldReplaceCharactersInRanges:withStrings:)] &&
++        ![_client shouldReplaceCharactersInRanges:matches withStrings:strings])
++        return;
++    for (NSValue *match in [matches reverseObjectEnumerator])
++        [_client replaceCharactersInRange:[match rangeValue] withString:replacement];
++    if ([_client respondsToSelector:@selector(didReplaceCharacters)])
++        [_client didReplaceCharacters];
++    [self _refreshMatches];
++    if (action == NSTextFinderActionReplaceAndFind)
++        [self performAction:NSTextFinderActionNextMatch];
+ }
+ 
+ @end
+diff --git a/AppKit/include/AppKit/NSTextFinder.h b/AppKit/include/AppKit/NSTextFinder.h
+index 1b903db9b2052fe3e9c3abeaaa698e3240614db4..b0dbd67820cb214680599c700d6efb71a1aa0cff 100644
+--- a/AppKit/include/AppKit/NSTextFinder.h
++++ b/AppKit/include/AppKit/NSTextFinder.h
+@@ -1,13 +1,89 @@
+ #import <Foundation/NSObject.h>
++#import <Foundation/NSGeometry.h>
++#import <AppKit/AppKitExport.h>
+ 
+-@protocol NSTextFinderBarContainer <NSObject>
++@class NSArray, NSString, NSView, NSTextField, NSTimer;
++
++APPKIT_EXPORT NSString *const NSTextFinderCaseInsensitiveKey;
++APPKIT_EXPORT NSString *const NSTextFinderMatchingTypeKey;
++
++typedef NS_ENUM(NSInteger, NSTextFinderAction) {
++    NSTextFinderActionShowFindInterface = 1,
++    NSTextFinderActionNextMatch,
++    NSTextFinderActionPreviousMatch,
++    NSTextFinderActionReplaceAll,
++    NSTextFinderActionReplace,
++    NSTextFinderActionReplaceAndFind,
++    NSTextFinderActionSetSearchString,
++    NSTextFinderActionReplaceAllInSelection,
++    NSTextFinderActionSelectAll,
++    NSTextFinderActionSelectAllInSelection,
++    NSTextFinderActionHideFindInterface,
++    NSTextFinderActionShowReplaceInterface,
++    NSTextFinderActionHideReplaceInterface,
++};
++
++typedef NS_ENUM(NSInteger, NSTextFinderMatchingType) {
++    NSTextFinderMatchingTypeContains,
++    NSTextFinderMatchingTypeStartsWith,
++    NSTextFinderMatchingTypeFullWord,
++    NSTextFinderMatchingTypeEndsWith,
++};
+ 
++@protocol NSTextFinderBarContainer <NSObject>
++@property(retain) NSView *findBarView;
++@property(getter=isFindBarVisible) BOOL findBarVisible;
++- (void)findBarViewDidChangeHeight;
++@optional
++- (NSView *)contentView;
+ @end
+ 
+ @protocol NSTextFinderClient <NSObject>
+-
++@optional
++- (NSString *)string;
++- (NSUInteger)stringLength;
++- (NSString *)stringAtIndex:(NSUInteger)index effectiveRange:(NSRangePointer)range
++     endsWithSearchBoundary:(BOOL *)boundary;
++- (BOOL)isSelectable;
++- (BOOL)isEditable;
++- (BOOL)allowsMultipleSelection;
++- (NSRange)firstSelectedRange;
++@property(copy) NSArray *selectedRanges;
++- (void)scrollRangeToVisible:(NSRange)range;
++- (BOOL)shouldReplaceCharactersInRanges:(NSArray *)ranges withStrings:(NSArray *)strings;
++- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)string;
++- (void)didReplaceCharacters;
++- (NSView *)contentViewAtIndex:(NSUInteger)index effectiveCharacterRange:(NSRangePointer)range;
++- (NSArray *)rectsForCharacterRange:(NSRange)range;
+ @end
+ 
+-@interface NSTextFinder : NSObject
++@interface NSTextFinder : NSObject {
++@private
++    id<NSTextFinderClient> _client;
++    id<NSTextFinderBarContainer> _findBarContainer;
++    NSView *_findBar;
++    NSView *_replacementRow;
++    NSTextField *_searchField;
++    NSTextField *_replacementField;
++    NSArray *_incrementalMatchRanges;
++    NSArray *_indicatorViews;
++    NSTimer *_indicatorTimer;
++    BOOL _incrementalSearchingEnabled;
++    BOOL _incrementalSearchingShouldDimContentView;
++    BOOL _findIndicatorNeedsUpdate;
++}
++
++@property(nonatomic, assign) id<NSTextFinderClient> client;
++@property(nonatomic, assign) id<NSTextFinderBarContainer> findBarContainer;
++@property(nonatomic, getter=isIncrementalSearchingEnabled) BOOL incrementalSearchingEnabled;
++@property BOOL incrementalSearchingShouldDimContentView;
++@property BOOL findIndicatorNeedsUpdate;
++@property(readonly, copy) NSArray *incrementalMatchRanges;
++
++- (BOOL)validateAction:(NSTextFinderAction)action;
++- (void)performAction:(NSTextFinderAction)action;
+++ (void)drawIncrementalMatchHighlightInRect:(NSRect)rect;
++- (void)cancelFindIndicator;
++- (void)noteClientStringWillChange;
+ 
+ @end
