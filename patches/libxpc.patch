@@ -170,3 +170,30 @@ index eb8a83c4ad56cd5bc02f6de25447930ef45d4fd1..e463ba4e8cb5b2d23ff15cedaf77db28
  XPC_EXPORT
  int os_system_version_sim_get_current_host_version(uint32_t* out_version) {
  	// same as with `os_system_version_get_current_version`
+diff --git a/src/transaction.m b/src/transaction.m
+index b01477ee1d3347d6003107da754b1c7dcb8b144c..73d20f493f79a164491020baf55cc44f3f378446 100644
+--- a/src/transaction.m
++++ b/src/transaction.m
+@@ -19,6 +19,7 @@
+ 
+ #include <os/transaction_private.h>
+ #include <os/object_private.h>
++#include <vproc_priv.h>
+ #import <Foundation/NSZone.h>
+ #import <xpc/xpc.h>
+ #import <xpc/util.h>
+@@ -68,12 +69,12 @@ int os_transaction_needs_more_time(os_transaction_t transaction) {
+ 
+ XPC_EXPORT
+ void xpc_transaction_begin(void) {
+-	xpc_stub();
++	_vproc_transaction_begin();
+ };
+ 
+ XPC_EXPORT
+ void xpc_transaction_end(void) {
+-	xpc_stub();
++	_vproc_transaction_end();
+ };
+ 
+ //
