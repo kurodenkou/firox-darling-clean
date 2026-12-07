@@ -7488,13 +7488,14 @@ index 8866ce59b7f316ddc7a9a191384c5315e3a9433d..59363ea8b1ebc64c04a6ed3d7c8e2e45
 +    return value ? CFRetain(value) : NULL;
  }
 diff --git a/CoreText/CTLine.m b/CoreText/CTLine.m
-index 25873ff7a68875a7456bba42fda6ae95113876f5..983406f2c5ccab10c2e6ae5c8c0c830983066a4f 100644
+index 25873ff7a68875a7456bba42fda6ae95113876f5..164f1e4c5fed8e4eb1fadd19a5ebfbb84fadc4b9 100644
 --- a/CoreText/CTLine.m
 +++ b/CoreText/CTLine.m
-@@ -1,5 +1,22 @@
+@@ -1,4 +1,22 @@
 +#import "CTRunInternal.h"
  #import <CoreText/CTLine.h>
- 
++#import <CoreText/CTRun.h>
++
 +@interface DarlingCTLine : NSObject {
 +@public
 +    NSArray *runs;
@@ -7510,11 +7511,10 @@ index 25873ff7a68875a7456bba42fda6ae95113876f5..983406f2c5ccab10c2e6ae5c8c0c8309
 +    [super dealloc];
 +}
 +@end
-+
+ 
  CFTypeID CTLineGetTypeID(void)
  {
-     printf("STUB %s\n", __PRETTY_FUNCTION__);
-@@ -8,8 +25,23 @@ CFTypeID CTLineGetTypeID(void)
+@@ -8,8 +26,23 @@ CFTypeID CTLineGetTypeID(void)
  
  CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attrString)
  {
@@ -7540,7 +7540,7 @@ index 25873ff7a68875a7456bba42fda6ae95113876f5..983406f2c5ccab10c2e6ae5c8c0c8309
  }
  
  CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
-@@ -28,20 +60,17 @@ CTLineRef CTLineCreateJustifiedLine(CTLineRef line, CGFloat justificationFactor,
+@@ -28,20 +61,17 @@ CTLineRef CTLineCreateJustifiedLine(CTLineRef line, CGFloat justificationFactor,
  
  CFIndex CTLineGetGlyphCount(CTLineRef line)
  {
@@ -7564,8 +7564,33 @@ index 25873ff7a68875a7456bba42fda6ae95113876f5..983406f2c5ccab10c2e6ae5c8c0c8309
  }
  
  double CTLineGetPenOffsetForFlush(CTLineRef line, CGFloat flushFactor, double flushWidth)
+@@ -57,8 +87,22 @@ void CTLineDraw(CTLineRef line, CGContextRef context)
+ 
+ double CTLineGetTypographicBounds(CTLineRef line, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return -1.0;
++    CGFloat lineAscent = 0, lineDescent = 0, lineLeading = 0;
++    DarlingCTLine *lineObject = (DarlingCTLine *)line;
++    if (lineObject && (ascent || descent || leading)) {
++        for (DarlingCTRun *run in lineObject->runs) {
++            CGFloat runAscent, runDescent, runLeading;
++            CTRunGetTypographicBounds((CTRunRef)run, CFRangeMake(0, 0),
++                                       &runAscent, &runDescent, &runLeading);
++            lineAscent = MAX(lineAscent, runAscent);
++            lineDescent = MAX(lineDescent, runDescent);
++            lineLeading = MAX(lineLeading, runLeading);
++        }
++    }
++    if (ascent) *ascent = lineAscent;
++    if (descent) *descent = lineDescent;
++    if (leading) *leading = lineLeading;
++    return lineObject ? lineObject->width : 0;
+ }
+ 
+ CGRect CTLineGetBoundsWithOptions(CTLineRef line, CTLineBoundsOptions options)
 diff --git a/CoreText/CTRun.m b/CoreText/CTRun.m
-index 51b812e0ec0fd5dee34aa8745c2d714f03bec670..5ce601c8a02e028e4a89e979a854a4c4cc2ead83 100644
+index 51b812e0ec0fd5dee34aa8745c2d714f03bec670..a72f5ba528df13cf72d37d1db57ed0b827dd1e78 100644
 --- a/CoreText/CTRun.m
 +++ b/CoreText/CTRun.m
 @@ -1,4 +1,76 @@
@@ -7645,7 +7670,7 @@ index 51b812e0ec0fd5dee34aa8745c2d714f03bec670..5ce601c8a02e028e4a89e979a854a4c4
  
  CFTypeID CTRunGetTypeID(void)
  {
-@@ -8,70 +80,66 @@ CFTypeID CTRunGetTypeID(void)
+@@ -8,76 +80,92 @@ CFTypeID CTRunGetTypeID(void)
  
  CFIndex CTRunGetGlyphCount(CTRunRef run)
  {
@@ -7732,6 +7757,34 @@ index 51b812e0ec0fd5dee34aa8745c2d714f03bec670..5ce601c8a02e028e4a89e979a854a4c4
  }
  
  double CTRunGetTypographicBounds(CTRunRef run, CFRange range, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return -1.0;
++    if (ascent) *ascent = 0;
++    if (descent) *descent = 0;
++    if (leading) *leading = 0;
++    CFIndex count = CTRunGetGlyphCount(run);
++    if (range.location < 0 || range.location >= count || range.length < 0 ||
++        range.length > count - range.location)
++        return 0;
++
++    DarlingCTRun *runObject = (DarlingCTRun *)run;
++    CFIndex length = range.length ? range.length : count - range.location;
++    const CGSize *advances = [runObject->advances bytes];
++    double width = 0;
++    for (CFIndex i = range.location; i < range.location + length; ++i)
++        width += advances[i].width;
++
++    CTFontRef font = (CTFontRef)[runObject->attributes objectForKey:(NSString *)kCTFontAttributeName];
++    if (font) {
++        if (ascent) *ascent = CTFontGetAscent(font);
++        if (descent) *descent = CTFontGetDescent(font);
++        if (leading) *leading = CTFontGetLeading(font);
++    }
++    return width;
+ }
+ 
+ CGRect CTRunGetImageBounds(CTRunRef run, CGContextRef context, CFRange range)
 diff --git a/CoreText/CTRunInternal.h b/CoreText/CTRunInternal.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..811dd1d619b72341ff54c4a3fe3465875f7eeea2
