@@ -19,6 +19,29 @@
 
 #include <Foundation/Foundation.h>
 
-@interface _WKWebsiteDataStoreConfiguration : NSObject
+#pragma once
+
+@interface _WKWebsiteDataStoreConfiguration : NSObject <NSCopying> {
+    BOOL _persistent;
+    BOOL _networkCacheSpeculativeValidationEnabled;
+    BOOL _fastServerTrustEvaluationEnabled;
+    BOOL _preventsSystemHTTPProxyAuthentication;
+    NSURL *_generalStorageDirectory;
+    NSURL *_networkCacheDirectory;
+    NSURL *_hstsStorageDirectory;
+    NSURL *_mediaCacheDirectory;
+    NSURL *_alternativeServicesStorageDirectory;
+}
+
+- (instancetype)initNonPersistentConfiguration;
+@property (nonatomic, readonly, getter=isPersistent) BOOL persistent;
+@property (nonatomic, copy) NSURL *generalStorageDirectory;
+@property (nonatomic, copy) NSURL *networkCacheDirectory;
+@property (nonatomic, copy, setter=setHSTSStorageDirectory:) NSURL *hstsStorageDirectory;
+@property (nonatomic, copy) NSURL *mediaCacheDirectory;
+@property (nonatomic, copy) NSURL *alternativeServicesStorageDirectory;
+@property (nonatomic) BOOL networkCacheSpeculativeValidationEnabled;
+@property (nonatomic) BOOL fastServerTrustEvaluationEnabled;
+@property (nonatomic) BOOL preventsSystemHTTPProxyAuthentication;
 
 @end

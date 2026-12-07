@@ -33,6 +33,48 @@ index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d618887
 +		icucore_arm64_firstpass cxx_arm64_firstpass cxxabi_arm64_firstpass
 +		xml2_arm64_firstpass z_arm64_firstpass)
 +endif ()
+diff --git a/include/Foundation/NSCalendar.h b/include/Foundation/NSCalendar.h
+index 71436df2bbf4d3b8d6d72da044d49f2c97886388..bcbdbaec397ab6ca5a22dfa11d097b380bfd3a4e 100644
+--- a/include/Foundation/NSCalendar.h
++++ b/include/Foundation/NSCalendar.h
+@@ -90,6 +90,7 @@ FOUNDATION_EXPORT const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina
+ - (BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate **)datep interval:(NSTimeInterval *)tip forDate:(NSDate *)date;
+ - (NSDate *)dateFromComponents:(NSDateComponents *)comps;
+ - (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)date;
++- (NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSUInteger)options;
+ - (NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts;
+ - (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)startingDate toDate:(NSDate *)resultDate options:(NSUInteger)opts;
+ 
+diff --git a/include/Foundation/NSCharacterSet.h b/include/Foundation/NSCharacterSet.h
+index 81f91858f2607e44416ecbe568af371101740d7a..4f886166200a0e33e2079742fb33c5429de9d384 100644
+--- a/include/Foundation/NSCharacterSet.h
++++ b/include/Foundation/NSCharacterSet.h
+@@ -26,6 +26,12 @@ enum {
+ + (id)capitalizedLetterCharacterSet;
+ + (id)symbolCharacterSet;
+ + (id)newlineCharacterSet;
+++ (NSCharacterSet *)URLUserAllowedCharacterSet;
+++ (NSCharacterSet *)URLPasswordAllowedCharacterSet;
+++ (NSCharacterSet *)URLHostAllowedCharacterSet;
+++ (NSCharacterSet *)URLPathAllowedCharacterSet;
+++ (NSCharacterSet *)URLQueryAllowedCharacterSet;
+++ (NSCharacterSet *)URLFragmentAllowedCharacterSet;
+ + (id)characterSetWithRange:(NSRange)range;
+ + (id)characterSetWithCharactersInString:(NSString *)string;
+ + (id)characterSetWithBitmapRepresentation:(NSData *)data;
+diff --git a/include/Foundation/NSError.h b/include/Foundation/NSError.h
+index 98f4f426fa8da9e36eeaa28b534fb61b427bae20..0a04a031648b78a96491aa0efc346b86f49688e1 100644
+--- a/include/Foundation/NSError.h
++++ b/include/Foundation/NSError.h
+@@ -32,6 +32,8 @@ typedef NSString *NSErrorUserInfoKey;
+ }
+ 
+ + (id)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict;
+++ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)domain provider:(id (^)(NSError *, NSErrorUserInfoKey))provider;
+++ (id (^)(NSError *, NSErrorUserInfoKey))userInfoValueProviderForDomain:(NSErrorDomain)domain;
+ - (id)initWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict;
+ - (NSString *)domain;
+ - (NSInteger)code;
 diff --git a/include/Foundation/NSExtensionContext.h b/include/Foundation/NSExtensionContext.h
 index 266855b9bba6fa4e2c7419f3cf6055f78e7ca333..ac5823ba8062cb773457e38000fa8a20fe5b11f9 100644
 --- a/include/Foundation/NSExtensionContext.h
@@ -48,6 +90,40 @@ index 266855b9bba6fa4e2c7419f3cf6055f78e7ca333..ac5823ba8062cb773457e38000fa8a20
  /* End undocumented */
  
  /* Theres more constants but they are only for iOS */
+diff --git a/include/Foundation/NSFileManager.h b/include/Foundation/NSFileManager.h
+index b9cfa1f0f707c07abed67814c2511e936c76affe..a6f47dc3e2359cd52618070f7a02800d9dde76d9 100644
+--- a/include/Foundation/NSFileManager.h
++++ b/include/Foundation/NSFileManager.h
+@@ -110,6 +110,7 @@ FOUNDATION_EXPORT NSString * const NSFileSystemFreeNodes;
+ - (NSArray *)mountedVolumeURLsIncludingResourceValuesForKeys:(NSArray *)propertyKeys options:(NSVolumeEnumerationOptions)options;
+ - (NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
+ - (NSArray *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask;
++@property (copy, readonly) NSURL *homeDirectoryForCurrentUser;
+ - (NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error;
+ - (BOOL)createDirectoryAtURL:(NSURL *)url withIntermediateDirectories:(BOOL)createIntermediates attributes:(NSDictionary *)attributes error:(NSError **)error;
+ - (BOOL)createSymbolicLinkAtURL:(NSURL *)url withDestinationURL:(NSURL *)destURL error:(NSError **)error;
+diff --git a/include/Foundation/NSHTTPCookie.h b/include/Foundation/NSHTTPCookie.h
+index 6dcea51ce0548ada160a10cb22f284e4036d42d3..628487070f006e1ded51fd6bc7fcf543d0b6029f 100644
+--- a/include/Foundation/NSHTTPCookie.h
++++ b/include/Foundation/NSHTTPCookie.h
+@@ -15,6 +15,9 @@ FOUNDATION_EXPORT NSString * const NSHTTPCookieCommentURL;
+ FOUNDATION_EXPORT NSString * const NSHTTPCookieDiscard;
+ FOUNDATION_EXPORT NSString * const NSHTTPCookieMaximumAge;
+ FOUNDATION_EXPORT NSString * const NSHTTPCookiePort;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieSameSitePolicy;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieSameSiteLax;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieSameSiteStrict;
+ 
+ typedef struct __CFHTTPCookie *CFHTTPCookieRef;
+ 
+@@ -37,6 +40,7 @@ typedef struct __CFHTTPCookie *CFHTTPCookieRef;
+ - (NSString *)path;
+ - (BOOL)isSecure;
+ - (BOOL)isHTTPOnly;
++- (NSString *)sameSitePolicy;
+ - (NSString *)comment;
+ - (NSURL *)commentURL;
+ - (NSArray *)portList;
 diff --git a/include/Foundation/NSLayoutAnchor.h b/include/Foundation/NSLayoutAnchor.h
 index 2d203633829015631bd89839c93d6290f1da413a..4dbdd490e972b1782873bcdc6a6d094df599fc29 100644
 --- a/include/Foundation/NSLayoutAnchor.h
@@ -143,13 +219,36 @@ index dad45a5f054571693e4ab86dd70f2221df570636..366dd0c43421640b49d419f50c80a6e4
  - (void)setNegativeFormat:(NSString *)format;
  - (NSDictionary *)textAttributesForNegativeValues;
 diff --git a/include/Foundation/NSProcessInfo.h b/include/Foundation/NSProcessInfo.h
-index b3742a82ed80565a3c1e19b96fa16a1fd46de929..8a6bf8ead9bc31089ba17af566fed9df2cbdea9f 100644
+index b3742a82ed80565a3c1e19b96fa16a1fd46de929..80ebfcdbaf164137b33a54260213ff950f15a296 100644
 --- a/include/Foundation/NSProcessInfo.h
 +++ b/include/Foundation/NSProcessInfo.h
-@@ -50,8 +50,13 @@ NSOperatingSystemVersion;
+@@ -20,6 +20,17 @@ typedef struct
+ }
+ NSOperatingSystemVersion;
+ 
++typedef NS_OPTIONS(uint64_t, NSActivityOptions) {
++    NSActivityIdleDisplaySleepDisabled = 1ULL << 40,
++    NSActivityIdleSystemSleepDisabled = 1ULL << 20,
++    NSActivitySuddenTerminationDisabled = 1ULL << 14,
++    NSActivityAutomaticTerminationDisabled = 1ULL << 15,
++    NSActivityUserInitiated = 0x00ffffffULL | NSActivityIdleSystemSleepDisabled,
++    NSActivityUserInitiatedAllowingIdleSystemSleep = NSActivityUserInitiated & ~NSActivityIdleSystemSleepDisabled,
++    NSActivityBackground = 0x000000ffULL,
++    NSActivityLatencyCritical = 0xff00000000ULL,
++};
++
+ @class NSArray, NSString, NSDictionary;
+ 
+ @interface NSProcessInfo : NSObject
+@@ -50,8 +61,18 @@ NSOperatingSystemVersion;
  - (NSOperatingSystemVersion)operatingSystemVersion;
  - (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)version;
  
++- (id<NSObject>)beginActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason;
++- (void)endActivity:(id<NSObject>)activity;
++- (void)disableAutomaticTermination:(NSString *)reason;
++- (void)enableAutomaticTermination:(NSString *)reason;
++
 +// Low Power Mode (macOS 12): never on here
 +@property (readonly, getter=isLowPowerModeEnabled) BOOL lowPowerModeEnabled;
 +
@@ -160,6 +259,172 @@ index b3742a82ed80565a3c1e19b96fa16a1fd46de929..8a6bf8ead9bc31089ba17af566fed9df
  @interface NSProcessInfo (NSProcessInfoPlatform)
  -(BOOL)isMacCatalystApp;
  -(BOOL)isiOSAppOnMac;
+diff --git a/include/Foundation/NSProgress.h b/include/Foundation/NSProgress.h
+index 16587e0369a969bd5151c4087ca289a4105d23f0..1f80f900c4d86e977b39e04c5ba2bc4403851d19 100644
+--- a/include/Foundation/NSProgress.h
++++ b/include/Foundation/NSProgress.h
+@@ -27,6 +27,8 @@ FOUNDATION_EXPORT NSString * const NSProgressFileIconKey;
+ 	BOOL _paused;
+ 	BOOL _cancellable;
+ 	BOOL _pausable;
++	NSString *_kind;
++	NSDictionary<NSString *, id> *_userInfo;
+ }
+ 
+ + (instancetype)currentProgress;
+@@ -41,6 +43,8 @@ FOUNDATION_EXPORT NSString * const NSProgressFileIconKey;
+ @property(getter=isPausable) BOOL pausable;
+ @property int64_t completedUnitCount;
+ @property int64_t totalUnitCount;
++@property(copy) NSString *kind;
++@property(readonly, copy) NSDictionary<NSString *, id> *userInfo;
+ 
+ @property(copy) void (^cancellationHandler)(void);
+ @property(copy) void (^pausingHandler)(void);
+@@ -49,5 +53,7 @@ FOUNDATION_EXPORT NSString * const NSProgressFileIconKey;
+ - (void)cancel;
+ - (void)pause;
+ - (void)resume;
++- (void)publish;
++- (void)unpublish;
+ 
+ @end
+diff --git a/include/Foundation/NSString.h b/include/Foundation/NSString.h
+index 57b07f83a6ee2117bf427960bd54cdff57405a17..1d13732d6854eca684b5725010cbd895e905d574 100644
+--- a/include/Foundation/NSString.h
++++ b/include/Foundation/NSString.h
+@@ -178,6 +178,7 @@ FOUNDATION_EXPORT NSString * const NSCharacterConversionException;
+ - (BOOL)getBytes:(void *)buffer maxLength:(NSUInteger)maxBufferCount usedLength:(NSUInteger *)usedBufferCount encoding:(NSStringEncoding)encoding options:(NSStringEncodingConversionOptions)options range:(NSRange)range remainingRange:(NSRangePointer)leftover;
+ - (NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)enc;
+ - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)enc;
++- (NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
+ - (NSString *)decomposedStringWithCanonicalMapping;
+ - (NSString *)precomposedStringWithCanonicalMapping;
+ - (NSString *)decomposedStringWithCompatibilityMapping;
+diff --git a/include/Foundation/NSURLSession.h b/include/Foundation/NSURLSession.h
+index e24c80c4ff37028ff95f0e163e5184f1e1e95a67..6dd7e6807204b1118e52c9209e26dc3ddb806f26 100644
+--- a/include/Foundation/NSURLSession.h
++++ b/include/Foundation/NSURLSession.h
+@@ -143,7 +143,24 @@ FOUNDATION_EXPORT NSString * const NSURLSessionDownloadTaskResumeData;
+ 
+ @end
+ 
+-@interface NSURLSessionConfiguration : NSObject <NSCopying>
++@interface NSURLSessionConfiguration : NSObject <NSCopying> {
++@private
++    BOOL _ephemeral;
++    NSURLRequestCachePolicy _requestCachePolicy;
++    NSTimeInterval _timeoutIntervalForRequest, _timeoutIntervalForResource;
++    NSURLRequestNetworkServiceType _networkServiceType;
++    BOOL _allowsCellularAccess, _discretionary, _sessionSendsLaunchEvents;
++    NSDictionary *_connectionProxyDictionary;
++    SSLProtocol _TLSMinimumSupportedProtocol, _TLSMaximumSupportedProtocol;
++    BOOL _HTTPShouldUsePipelining, _HTTPShouldSetCookies;
++    NSHTTPCookieAcceptPolicy _HTTPCookieAcceptPolicy;
++    NSDictionary *_HTTPAdditionalHeaders;
++    NSInteger _HTTPMaximumConnectionsPerHost;
++    NSHTTPCookieStorage *_HTTPCookieStorage;
++    NSURLCredentialStorage *_URLCredentialStorage;
++    NSURLCache *_URLCache;
++    NSArray *_protocolClasses;
++}
+ 
+ + (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
+ + (NSURLSessionConfiguration *)backgroundSessionConfiguration:(NSString *)identifier;
+diff --git a/include/Foundation/NSUserActivity.h b/include/Foundation/NSUserActivity.h
+index 80c92bc0751a5ceeadb48f0083a69ca0bb99216d..d89a16b0dbc770b65142229e9482c74d49b9470e 100644
+--- a/include/Foundation/NSUserActivity.h
++++ b/include/Foundation/NSUserActivity.h
+@@ -19,5 +19,24 @@
+ 
+ #import <Foundation/Foundation.h>
+ 
+-@interface NSUserActivity : NSObject
++FOUNDATION_EXPORT NSString * const NSUserActivityTypeBrowsingWeb;
++
++@interface NSUserActivity : NSObject {
++    NSString *_activityType;
++    NSString *_title;
++    NSDictionary *_userInfo;
++    NSURL *_webpageURL;
++    BOOL _eligibleForHandoff;
++    BOOL _invalidated;
++}
++- (instancetype)initWithActivityType:(NSString *)activityType;
++@property (readonly, copy) NSString *activityType;
++@property (copy) NSString *title;
++@property (copy) NSDictionary *userInfo;
++@property (copy) NSURL *webpageURL;
++@property (getter=isEligibleForHandoff) BOOL eligibleForHandoff;
++- (void)addUserInfoEntriesFromDictionary:(NSDictionary *)entries;
++- (void)becomeCurrent;
++- (void)resignCurrent;
++- (void)invalidate;
+ @end
+diff --git a/include/Foundation/NSUserNotification.h b/include/Foundation/NSUserNotification.h
+index 8f851ff2663305cdaf2259dc695635f35511798b..0b8db8d5fdf7a42b9309423915e7104cd3617198 100644
+--- a/include/Foundation/NSUserNotification.h
++++ b/include/Foundation/NSUserNotification.h
+@@ -19,7 +19,16 @@
+ 
+ #import <Foundation/NSString.h>
+ 
+-@interface NSUserNotification : NSObject <NSCopying>
++@class NSDictionary;
++
++@interface NSUserNotification : NSObject <NSCopying> {
++    NSString *_title;
++    NSString *_informativeText;
++    NSDictionary *_userInfo;
++}
++@property(copy) NSString *title;
++@property(copy) NSString *informativeText;
++@property(copy) NSDictionary *userInfo;
+ @end
+ 
+ @interface NSUserNotificationAction : NSObject <NSCopying>
+@@ -37,6 +46,7 @@
+ 
+ - (void)deliverNotification:(NSUserNotification *)notification;
+ - (void)removeDeliveredNotification:(NSUserNotification *)notification;
++- (void)removeAllDeliveredNotifications;
+ 
+ @end
+ 
+diff --git a/reexport_i386.exp b/reexport_i386.exp
+index f5fee945d7d2f11559d0f436304698a5830c01a2..4bff1beecde13d333f9727fdc5661494cb8299a0 100644
+--- a/reexport_i386.exp
++++ b/reexport_i386.exp
+@@ -10,9 +10,9 @@ _NSHTTPCookieName
+ _NSHTTPCookieOriginURL
+ _NSHTTPCookiePath
+ _NSHTTPCookiePort
+-#_NSHTTPCookieSameSiteLax
+-#_NSHTTPCookieSameSitePolicy
+-#_NSHTTPCookieSameSiteStrict
++_NSHTTPCookieSameSiteLax
++_NSHTTPCookieSameSitePolicy
++_NSHTTPCookieSameSiteStrict
+ _NSHTTPCookieSecure
+ _NSHTTPCookieValue
+ _NSHTTPCookieVersion
+diff --git a/reexport_x86_64.exp b/reexport_x86_64.exp
+index f5fee945d7d2f11559d0f436304698a5830c01a2..4bff1beecde13d333f9727fdc5661494cb8299a0 100644
+--- a/reexport_x86_64.exp
++++ b/reexport_x86_64.exp
+@@ -10,9 +10,9 @@ _NSHTTPCookieName
+ _NSHTTPCookieOriginURL
+ _NSHTTPCookiePath
+ _NSHTTPCookiePort
+-#_NSHTTPCookieSameSiteLax
+-#_NSHTTPCookieSameSitePolicy
+-#_NSHTTPCookieSameSiteStrict
++_NSHTTPCookieSameSiteLax
++_NSHTTPCookieSameSitePolicy
++_NSHTTPCookieSameSiteStrict
+ _NSHTTPCookieSecure
+ _NSHTTPCookieValue
+ _NSHTTPCookieVersion
 diff --git a/src/NSBetweenPredicateOperator.m b/src/NSBetweenPredicateOperator.m
 index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a3b6e602d 100644
 --- a/src/NSBetweenPredicateOperator.m
@@ -183,6 +448,61 @@ index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a
      {
          return NO;
      }
+diff --git a/src/NSBundle.m b/src/NSBundle.m
+index ce2819c620ce5471429d4155354e816410d99ae8..f77fb5d1d901373d22031d368f9e07607f72e241 100644
+--- a/src/NSBundle.m
++++ b/src/NSBundle.m
+@@ -772,7 +772,7 @@ static void __NSBundleMainBundleDealloc()
+ 
+ - (NSString *)developmentLocalization
+ {
+-    return [(NSString *)CFBundleGetDevelopmentRegion(_cfBundle) autorelease];
++    return (NSString *)CFBundleGetDevelopmentRegion(_cfBundle);
+ }
+ 
+ + (NSArray *)preferredLocalizationsFromArray:(NSArray *)localizationsArray
+diff --git a/src/NSCalendar.m b/src/NSCalendar.m
+index 451797715acb473257950db2b943fbd56bb47cf6..e3b97f74f02a3487d1f8b9a2d3ce658de18d6a45 100644
+--- a/src/NSCalendar.m
++++ b/src/NSCalendar.m
+@@ -18,6 +18,37 @@ OBJC_PROTOCOL_IMPL_PUSH
+ }
+ OBJC_PROTOCOL_IMPL_POP
+ 
++- (NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSUInteger)options
++{
++    if (!date || value < INT_MIN || value >= INT_MAX)
++        return nil;
++
++    NSDateComponents *components = [[[NSDateComponents alloc] init] autorelease];
++    switch (unit) {
++    case NSCalendarUnitEra: components.era = value; break;
++    case NSCalendarUnitYear: components.year = value; break;
++    case NSCalendarUnitMonth: components.month = value; break;
++    case NSCalendarUnitDay: components.day = value; break;
++    case NSCalendarUnitHour: components.hour = value; break;
++    case NSCalendarUnitMinute: components.minute = value; break;
++    case NSCalendarUnitSecond: components.second = value; break;
++    case NSCalendarUnitWeekday: components.weekday = value; break;
++    case NSCalendarUnitWeekdayOrdinal: components.weekdayOrdinal = value; break;
++    case NSCalendarUnitWeekOfMonth: components.weekOfMonth = value; break;
++    case NSCalendarUnitWeekOfYear: components.weekOfYear = value; break;
++    case NSCalendarUnitYearForWeekOfYear: components.yearForWeekOfYear = value; break;
++    case NSCalendarUnitNanosecond: components.nanosecond = value; break;
++    case NSCalendarUnitQuarter:
++        if (value > INT_MAX / 3 || value < INT_MIN / 3)
++            return nil;
++        components.month = value * 3;
++        break;
++    default:
++        return nil;
++    }
++    return [self dateByAddingComponents:components toDate:date options:options];
++}
++
+ @end
+ 
+ 
 diff --git a/src/NSComparisonPredicateOperator.m b/src/NSComparisonPredicateOperator.m
 index aa2fdfbff15fff6003987c21d4d0b3df4766ebf6..d3ed8af09513b7569315ca9938217b8acd8734b7 100644
 --- a/src/NSComparisonPredicateOperator.m
@@ -401,6 +721,160 @@ index 45a731a779d66009e1cc65432299c361fe27c120..6cfa679e9452dff31eb972274b5d2619
  /* End undocumented */
  
  @implementation NSExtensionContext
+diff --git a/src/NSFileHandle.m b/src/NSFileHandle.m
+index 05bbbba6322ce3d07c3d4efa2acf80fcaba2c661..467328dc812cada5b8ea7c45af6178ccae53b801 100644
+--- a/src/NSFileHandle.m
++++ b/src/NSFileHandle.m
+@@ -1281,10 +1281,14 @@ static void NSConcreteFileHandlePerform(void *info)
+         {
+             return nil;
+         }
+-        NSUInteger length = _NSReadFromFileDescriptor(_fd, buf, PAGE_SIZE);
+-        if (length == 0)
++        ssize_t length = _NSReadFromFileDescriptor(_fd, buf, PAGE_SIZE);
++        if (length <= 0)
+         {
++            int readError = errno;
+             free(buf);
++            if (length == 0)
++                return [NSData data];
++            errno = readError;
+             FAIL();
+             return nil;
+         }
+diff --git a/src/NSFileManager.m b/src/NSFileManager.m
+index 753184215b5c48c43be73f3f8ddd4747dbcde8d2..723961f2465e94cfda761964872c3634642e67b2 100644
+--- a/src/NSFileManager.m
++++ b/src/NSFileManager.m
+@@ -520,6 +520,17 @@ static inline BOOL _NSFileAccessibleForMode(NSString *path, int mode)
+     return [[urls copy] autorelease];
+ }
+ 
++- (id <NSObject, NSCopying, NSCoding>)ubiquityIdentityToken
++{
++    // Darling has no authenticated iCloud Drive account.
++    return nil;
++}
++
++- (NSURL *)homeDirectoryForCurrentUser
++{
++    return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
++}
++
+ - (NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error
+ {
+     // how is appropriateForURL come into play? it does not seem to be used...
+@@ -1004,6 +1015,63 @@ static NSError *_NSErrorWithFilePathAndErrno(id path, int code)
+     return [self moveItemAtPath:srcURL.path toPath:dstURL.path error:error];
+ }
+ 
++- (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL **)outResultingURL error:(NSError **)error
++{
++    if (outResultingURL)
++        *outResultingURL = nil;
++    if (error)
++        *error = nil;
++
++    NSString *name = url.lastPathComponent;
++    if (!url.isFileURL || !name.length || [name isEqualToString:@"/"] ||
++        [name isEqualToString:@"."] || [name isEqualToString:@".."]) {
++        if (error)
++            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteInvalidFileNameError userInfo:nil];
++        return NO;
++    }
++
++    NSString *trash = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
++    if (![self createDirectoryAtPath:trash withIntermediateDirectories:YES
++                         attributes:@{NSFilePosixPermissions: @0700} error:error])
++        return NO;
++
++    // Reserve a private directory so simultaneous requests cannot overwrite items.
++    NSString *template = [trash stringByAppendingPathComponent:@"Item.XXXXXX"];
++    char *entry = strdup(template.fileSystemRepresentation);
++    if (!entry || !mkdtemp(entry)) {
++        if (error)
++            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:entry ? errno : ENOMEM userInfo:nil];
++        free(entry);
++        return NO;
++    }
++    NSString *directory = [self stringWithFileSystemRepresentation:entry length:strlen(entry)];
++    free(entry);
++
++    NSString *source = url.path;
++    NSString *destination = [directory stringByAppendingPathComponent:name];
++    if (rename(source.fileSystemRepresentation, destination.fileSystemRepresentation) != 0) {
++        int failure = errno;
++        if (failure == EXDEV &&
++            copyfile(source.fileSystemRepresentation, destination.fileSystemRepresentation, NULL,
++                     COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_EXCL) == 0) {
++            // Preserve the complete copy if removing the source fails partway.
++            if (![self removeItemAtURL:url error:error])
++                return NO;
++        } else {
++            if (failure == EXDEV)
++                failure = errno;
++            [self removeItemAtPath:directory error:NULL];
++            if (error)
++                *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:failure
++                                         userInfo:@{NSURLErrorKey: url}];
++            return NO;
++        }
++    }
++    if (outResultingURL)
++        *outResultingURL = [NSURL fileURLWithPath:destination];
++    return YES;
++}
++
+ - (NSDirectoryEnumerator *)enumeratorAtPath:(NSString *)path
+ {
+     return [[NSAllDescendantPathsEnumerator newWithPath:path prepend:nil attributes:nil cross:YES depth:1] autorelease];
+diff --git a/src/NSFilesystemItemRemoveOperation.m b/src/NSFilesystemItemRemoveOperation.m
+index 5205c8b4c65fa48e159d66993187b09962767d6d..645ca54f056c8ef318fb598d1cb010a1ec600ede 100644
+--- a/src/NSFilesystemItemRemoveOperation.m
++++ b/src/NSFilesystemItemRemoveOperation.m
+@@ -11,6 +11,7 @@
+ #import <unistd.h>
+ #import <stdlib.h>
+ #import <stdio.h>
++#import <sys/stat.h>
+ #import <Foundation/NSError.h>
+ 
+ @implementation NSFilesystemItemRemoveOperation
+@@ -96,21 +97,23 @@ static int NSFilesystemItemRemoveOperationFunction(const char *path, const struc
+ {
+     @autoreleasepool
+     {
+-        // extern int _nftw_context(const char *path, int (*fn)(const char *, const struct stat *, int, struct FTW *, void *), int nfds, int ftwflags, void *ctx);
++        void *previousContext = ctx;
+         ctx = self;
+ 
+-        int err = nftw(
+-            [_removePath cString],
+-            NSFilesystemItemRemoveOperationFunction,
+-            1, // ignored by the implementation, but values less than 1 and
+-               // more than OPEN_MAX result in EINVAL
+-            FTW_DEPTH
+-        );
+-
+-        ctx = NULL;
++        const char *path = [_removePath fileSystemRepresentation];
++        struct stat item;
++        int err = lstat(path, &item);
++        if (err == 0) {
++            if (S_ISDIR(item.st_mode))
++                err = nftw(path, NSFilesystemItemRemoveOperationFunction, 1, FTW_DEPTH | FTW_PHYS);
++            else
++                err = NSFilesystemItemRemoveOperationFunction(path, &item, 0, NULL);
++        }
++        int failure = errno;
++        ctx = previousContext;
+         if (_error == nil && err != 0)
+         {
+-            NSError *error = [NSFilesystemItemRemoveOperation _errorWithErrno:errno atPath:_removePath];
++            NSError *error = [NSFilesystemItemRemoveOperation _errorWithErrno:failure atPath:_removePath];
+             [self _setError:error];
+         }
+     }
 diff --git a/src/NSGeometry.m b/src/NSGeometry.m
 index 8975e5742b7ada3e2eb500b4f0389fe9d3c7069c..f4f99504f362ddfd4d321b36ced412e5d1fb77e6 100644
 --- a/src/NSGeometry.m
@@ -1077,7 +1551,7 @@ index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e5
  {
      return _attributes[@"negativeFormat"];
 diff --git a/src/NSProcessInfo.m b/src/NSProcessInfo.m
-index 1c21f176da2ac2c455aeeff103108c18ceeb74d6..16103347c4998c1c94f6e7145bfbbe436117de7c 100644
+index 1c21f176da2ac2c455aeeff103108c18ceeb74d6..d12ff2d7df3ed5f6cfd68277db03c049a82776b7 100644
 --- a/src/NSProcessInfo.m
 +++ b/src/NSProcessInfo.m
 @@ -16,6 +16,8 @@
@@ -1089,7 +1563,41 @@ index 1c21f176da2ac2c455aeeff103108c18ceeb74d6..16103347c4998c1c94f6e7145bfbbe43
  #import <crt_externs.h>
  #import <sys/param.h>
  #import <unistd.h>
-@@ -294,6 +296,13 @@ SINGLETON_RR()
+@@ -48,6 +50,33 @@ extern char ***_NSGetEnviron();
+ 
+ SINGLETON_RR()
+ 
++- (id<NSObject>)beginActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason
++{
++    // A Darling process is not subject to App Nap or macOS automatic termination.
++    return [[[NSObject alloc] init] autorelease];
++}
++
++- (void)endActivity:(id<NSObject>)activity
++{
++}
++
++- (void)disableAutomaticTermination:(NSString *)reason
++{
++    @synchronized (self)
++    {
++        ++automaticTerminationOptOutCounter;
++    }
++}
++
++- (void)enableAutomaticTermination:(NSString *)reason
++{
++    @synchronized (self)
++    {
++        if (automaticTerminationOptOutCounter > 0)
++            --automaticTerminationOptOutCounter;
++    }
++}
++
+ - (NSDictionary *)environment
+ {
+     NSDictionary *e = nil;
+@@ -294,6 +323,13 @@ SINGLETON_RR()
      return amt;
  }
  
@@ -1103,6 +1611,49 @@ index 1c21f176da2ac2c455aeeff103108c18ceeb74d6..16103347c4998c1c94f6e7145bfbbe43
  - (NSTimeInterval)systemUptime
  {
      struct timeval t;
+diff --git a/src/NSProgress.m b/src/NSProgress.m
+index a50b440969c955bef48c98e66d34eaa5671ce5fe..a9ca26965a8d3717db2df088b8a419499b149c9e 100644
+--- a/src/NSProgress.m
++++ b/src/NSProgress.m
+@@ -31,6 +31,8 @@ NSString * const NSProgressFileIconKey = @"NSProgressFileIconKey";
+ @synthesize cancellationHandler = _cancellationHandler;
+ @synthesize pausingHandler = _pausingHandler;
+ @synthesize resumingHandler = _resumingHandler;
++@synthesize kind = _kind;
++@synthesize userInfo = _userInfo;
+ 
+ + (instancetype)currentProgress
+ {
+@@ -52,17 +54,28 @@ NSString * const NSProgressFileIconKey = @"NSProgressFileIconKey";
+     [_cancellationHandler release];
+     [_pausingHandler release];
+     [_resumingHandler release];
++    [_kind release];
++    [_userInfo release];
+     [super dealloc];
+ }
+ 
+ - (instancetype)initWithParent: (NSProgress*)parent userInfo: (NSDictionary<NSString*, id>*)userInfo
+ {
+     if (self = [super init]) {
+-
++        _userInfo = userInfo ? [userInfo copy] : [NSDictionary new];
+     }
+     return self;
+ }
+ 
++- (void)publish
++{
++    // The local progress object has no cross-process publication service.
++}
++
++- (void)unpublish
++{
++}
++
+ - (BOOL)isCancelled
+ {
+     @synchronized(self) {
 diff --git a/src/NSRange.m b/src/NSRange.m
 index 75cd2b810f27c25e75e7ab9d832ae64cb38a659c..aa68b80c7838d1a17ff6d80479bd266c889a9399 100644
 --- a/src/NSRange.m
@@ -1138,10 +1689,80 @@ index 8b9b0c4513e0dac298d81caf63de5d5d104ad953..1c97d29fba2a4b9026bf7553adacc1dc
          NSTextCheckingResult *result = nil;
          block(result, flags, &shouldStop);
 diff --git a/src/NSString.m b/src/NSString.m
-index a7288097fe5afb18edfad382aee0a2ec6cd01329..fa966f057de8aec6228a77fbfbe84a9960429ff9 100644
+index a7288097fe5afb18edfad382aee0a2ec6cd01329..a1ef30c371003ddfa19279564353e520d10f1c8f 100644
 --- a/src/NSString.m
 +++ b/src/NSString.m
-@@ -691,8 +691,13 @@ SINGLETON_RR()
+@@ -31,6 +31,7 @@
+ #import "ForFoundationOnly.h"
+ 
+ #import <dispatch/dispatch.h>
++#import <objc/objc-internal.h>
+ #import <unicode/uchar.h>
+ #import <unicode/ucsdet.h>
+ 
+@@ -44,6 +45,40 @@ NSString* const NSStringEncodingDetectionUseOnlySuggestedEncodingsKey = @"NSStri
+ 
+ static NSUInteger NSStringEncodingConversionFailOnPartial = 4;
+ 
++#if OBJC_HAVE_TAGGED_POINTERS
++@interface NSTaggedPointerString : NSString
++@end
++
++@implementation NSTaggedPointerString
++
+++ (void)load
++{
++    if (_objc_taggedPointersEnabled())
++        _objc_registerTaggedPointerClass(OBJC_TAG_NSString, self);
++}
++
++- (NSUInteger)length
++{
++    return _objc_getTaggedPointerValue(self) & 7;
++}
++
++- (unichar)characterAtIndex:(NSUInteger)index
++{
++    if (index >= self.length)
++        [NSException raise:NSRangeException format:@"String index %lu is out of bounds", (unsigned long)index];
++    return (_objc_getTaggedPointerValue(self) >> (3 + 8 * index)) & 0xff;
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return self;
++}
++
++SINGLETON_RR()
++
++@end
++#endif
++
+ @interface __NSStringRegexPatternKey : NSObject {
+     NSString *_pattern;
+     NSStringCompareOptions _options;
+@@ -677,6 +712,20 @@ SINGLETON_RR()
+ 
+ + (id)stringWithUTF8String:(const char *)nullTerminatedCString
+ {
++#if OBJC_HAVE_TAGGED_POINTERS
++    if (self == [NSString class] && nullTerminatedCString && _objc_taggedPointersEnabled()) {
++        // Seven ASCII bytes and a three-bit length fit in the runtime's payload.
++        uintptr_t payload = 0;
++        NSUInteger length = 0;
++        while (length < 7 && nullTerminatedCString[length] &&
++               (unsigned char)nullTerminatedCString[length] < 0x80) {
++            payload |= (uintptr_t)(unsigned char)nullTerminatedCString[length] << (3 + 8 * length);
++            ++length;
++        }
++        if (length && !nullTerminatedCString[length])
++            return (id)_objc_makeTaggedPointer(OBJC_TAG_NSString, payload | length);
++    }
++#endif
+     return [[[self alloc] initWithUTF8String:nullTerminatedCString] autorelease];
+ }
+ 
+@@ -691,8 +740,13 @@ SINGLETON_RR()
  
  + (id)localizedStringWithFormat:(NSString *)format, ...
  {
@@ -1157,6 +1778,38 @@ index a7288097fe5afb18edfad382aee0a2ec6cd01329..fa966f057de8aec6228a77fbfbe84a99
  }
  
  + (id)stringWithCString:(const char *)cString encoding:(NSStringEncoding)enc
+@@ -2481,6 +2535,31 @@ static BOOL _NSScanStringValue(NSString *self, NSNumericValueType type, NSNumeri
+     return [self lengthOfBytesUsingEncoding:__NSDefaultCStringEncoding()];
+ }
+ 
++- (NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters
++{
++    NSData *utf8 = [self dataUsingEncoding:NSUTF8StringEncoding];
++    NSUInteger length = [utf8 length];
++    if (!utf8 || length > NSUIntegerMax / 3)
++        return nil;
++
++    static const char hex[] = "0123456789ABCDEF";
++    const uint8_t *source = [utf8 bytes];
++    NSMutableData *encoded = [NSMutableData dataWithLength:length * 3];
++    uint8_t *output = [encoded mutableBytes];
++    NSUInteger written = 0;
++    for (NSUInteger i = 0; i < length; i++) {
++        uint8_t byte = source[i];
++        if (byte < 128 && [allowedCharacters characterIsMember:byte]) {
++            output[written++] = byte;
++        } else {
++            output[written++] = '%';
++            output[written++] = hex[byte >> 4];
++            output[written++] = hex[byte & 0xf];
++        }
++    }
++    return [[[NSString alloc] initWithBytes:output length:written encoding:NSUTF8StringEncoding] autorelease];
++}
++
+ - (NSString *) stringByRemovingPercentEncoding
+ {
+     return [self stringByReplacingPercentEscapesUsingEncoding: NSUTF8StringEncoding];
 diff --git a/src/NSTask.m b/src/NSTask.m
 index 1bd5386ff56d7e6a0432a666157633722201c63c..81f62d6f351f78560ab68aa4164d8dc29c85818b 100644
 --- a/src/NSTask.m
@@ -1320,6 +1973,128 @@ index 9eb603a2ade4c7b6777baab4674c67d4c3993a29..8a390f125d652e23ca07c3bb9acf3999
      [info release];
  }
  
+diff --git a/src/NSUserActivity.m b/src/NSUserActivity.m
+index 09c0a732b45ee103cf2c2982548bcd681336465c..f51ad317f03b2ad6786d42c6ef0d83619cf8ed1b 100644
+--- a/src/NSUserActivity.m
++++ b/src/NSUserActivity.m
+@@ -21,8 +21,76 @@
+ #import <Foundation/NSMethodSignature.h>
+ #import <Foundation/NSInvocation.h>
+ 
++NSString * const NSUserActivityTypeBrowsingWeb = @"NSUserActivityTypeBrowsingWeb";
++
++static NSUserActivity *currentUserActivity;
++
+ @implementation NSUserActivity
+ 
++@synthesize activityType = _activityType, title = _title, userInfo = _userInfo;
++@synthesize webpageURL = _webpageURL, eligibleForHandoff = _eligibleForHandoff;
++
++- (instancetype)initWithActivityType:(NSString *)activityType
++{
++    self = [super init];
++    if (self) {
++        _activityType = [activityType copy];
++        _eligibleForHandoff = YES;
++    }
++    return self;
++}
++
++- (instancetype)init
++{
++    return [self initWithActivityType:@""];
++}
++
++- (void)dealloc
++{
++    [_activityType release];
++    [_title release];
++    [_userInfo release];
++    [_webpageURL release];
++    [super dealloc];
++}
++
++- (void)addUserInfoEntriesFromDictionary:(NSDictionary *)entries
++{
++    NSMutableDictionary *combined = _userInfo ?
++        [[_userInfo mutableCopy] autorelease] : [NSMutableDictionary dictionary];
++    [combined addEntriesFromDictionary:entries];
++    [self setUserInfo:combined];
++}
++
++- (void)becomeCurrent
++{
++    @synchronized ([NSUserActivity class]) {
++        if (_invalidated || currentUserActivity == self)
++            return;
++        NSUserActivity *previous = currentUserActivity;
++        currentUserActivity = [self retain];
++        [previous release];
++    }
++}
++
++- (void)resignCurrent
++{
++    @synchronized ([NSUserActivity class]) {
++        if (currentUserActivity == self) {
++            currentUserActivity = nil;
++            [self autorelease];
++        }
++    }
++}
++
++- (void)invalidate
++{
++    @synchronized ([NSUserActivity class]) {
++        _invalidated = YES;
++        [self resignCurrent];
++    }
++}
++
+ - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+ {
+     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+diff --git a/src/NSUserNotification.m b/src/NSUserNotification.m
+index ac272f9a2d4d61e0d2117bf294b4118fc3709551..7f1148bb1f180cfaaf5f641a116c7bfa4479831c 100644
+--- a/src/NSUserNotification.m
++++ b/src/NSUserNotification.m
+@@ -21,10 +21,23 @@
+ 
+ @implementation NSUserNotification
+ 
++@synthesize title = _title, informativeText = _informativeText, userInfo = _userInfo;
++
++- (void)dealloc
++{
++    [_title release];
++    [_informativeText release];
++    [_userInfo release];
++    [super dealloc];
++}
++
+ - (id)copyWithZone:(NSZone *)zone
+ {
+-	NSLog(@"[NSUserNotification copyWithZone:]");
+-	return nil;
++	NSUserNotification *copy = [[[self class] allocWithZone:zone] init];
++	copy.title = self.title;
++	copy.informativeText = self.informativeText;
++	copy.userInfo = self.userInfo;
++	return copy;
+ }
+ 
+ @end
+@@ -61,6 +74,10 @@ static NSUserNotificationCenter *_defaultUserNotificationCenter = nil;
+ 	NSLog(@"[NSUserNotificationCenter removeDeliveredNotification:]");
+ }
+ 
++- (void)removeAllDeliveredNotifications {
++    // This center has no delivery backend.
++}
++
+ @end
+ 
+ NSString * const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
 diff --git a/src/NSKeyedArchiver.m b/src/NSKeyedArchiver.m
 index 63bb1eee5ab370fcd83c2fd53c55886bf788a386..baa6043114a5df90b338a51827c04cae283edd83 100644
 --- a/src/NSKeyedArchiver.m

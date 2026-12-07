@@ -18,7 +18,19 @@
 */
 
 #include <Foundation/Foundation.h>
+#import <Foundation/NSHTTPCookieStorage.h>
 
-@interface WKHTTPCookieStore : NSObject
+#pragma once
+
+@class NSHTTPCookie;
+
+@interface WKHTTPCookieStore : NSObject {
+    NSArray *_engines;
+    NSInteger _acceptPolicy;
+}
+
+- (void)_setCookieAcceptPolicy:(NSHTTPCookieAcceptPolicy)policy completionHandler:(void (^)(void))completion;
+- (void)getAllCookies:(void (^)(NSArray<NSHTTPCookie *> *cookies))completion;
+- (void)_getCookiesForURL:(NSURL *)url completionHandler:(void (^)(NSArray<NSHTTPCookie *> *cookies))completion;
 
 @end

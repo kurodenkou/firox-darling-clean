@@ -19,6 +19,17 @@
 
 #include <Foundation/Foundation.h>
 
-@interface _WKProcessPoolConfiguration : NSObject
+@interface _WKProcessPoolConfiguration : NSObject <NSCopying> {
+    BOOL _shouldCaptureAudioInUIProcess;
+    BOOL _processSwapsOnNavigation;
+    BOOL _alwaysKeepAndReuseSwappedProcesses;
+    BOOL _prewarmsProcessesAutomatically;
+    NSURL *_injectedBundleURL;
+}
+@property (nonatomic) BOOL shouldCaptureAudioInUIProcess;
+@property (nonatomic) BOOL processSwapsOnNavigation;
+@property (nonatomic) BOOL alwaysKeepAndReuseSwappedProcesses;
+@property (nonatomic) BOOL prewarmsProcessesAutomatically;
+@property (nonatomic, copy) NSURL *injectedBundleURL;
 
 @end

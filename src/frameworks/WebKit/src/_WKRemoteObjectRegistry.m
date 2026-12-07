@@ -18,15 +18,44 @@
 */
 
 #import <WebKit/_WKRemoteObjectRegistry.h>
+#import <WebKit/_WKRemoteObjectInterface.h>
 
 @implementation _WKRemoteObjectRegistry
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (instancetype)init
+{
+    self = [super init];
+    if (self)
+        _exports = [[NSMutableDictionary alloc] init];
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)registerExportedObject:(id)object interface:(_WKRemoteObjectInterface *)interface
+{
+    NSString *identifier = interface.identifier;
+    if (!object || !identifier || _exports[identifier])
+        [NSException raise:NSInvalidArgumentException format:@"Invalid or duplicate remote export %@", identifier];
+    _exports[identifier] = @[object, interface];
+}
+
+- (void)unregisterExportedObject:(id)object interface:(_WKRemoteObjectInterface *)interface
+{
+    NSString *identifier = interface.identifier;
+    NSArray *entry = identifier ? _exports[identifier] : nil;
+    if (entry && entry[0] == object && entry[1] == interface)
+        [_exports removeObjectForKey:identifier];
+}
+
+- (id)remoteObjectProxyWithInterface:(_WKRemoteObjectInterface *)interface
+{
+    // A GTK renderer without a Cocoa injected-bundle endpoint has no remote receiver.
+    return nil;
+}
+
+- (void)dealloc
+{
+    [_exports release];
+    [super dealloc];
 }
 
 @end

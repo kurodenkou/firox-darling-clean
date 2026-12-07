@@ -19,6 +19,17 @@
 
 #include <Foundation/Foundation.h>
 
-@interface WKContentRuleListStore : NSObject
+@class WKContentRuleList;
+
+@interface WKContentRuleListStore : NSObject {
+    NSURL *_directory;
+}
++ (instancetype)defaultStore;
++ (instancetype)storeWithURL:(NSURL *)url;
+- (void)compileContentRuleListForIdentifier:(NSString *)identifier
+                     encodedContentRuleList:(NSString *)source
+                          completionHandler:(void (^)(WKContentRuleList *, NSError *))completionHandler;
+- (void)lookUpContentRuleListForIdentifier:(NSString *)identifier
+                        completionHandler:(void (^)(WKContentRuleList *, NSError *))completionHandler;
 
 @end

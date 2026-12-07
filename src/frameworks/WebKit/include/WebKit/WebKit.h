@@ -22,6 +22,11 @@
 #define _WebKit_H_
 
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
+
+typedef const void *WKTypeRef;
+typedef CFTypeID WKTypeID;
+typedef const struct OpaqueWKDouble *WKDoubleRef;
 
 #import <WebKit/CAAnimationDelegate.h>
 #import <WebKit/NSCandidateListTouchBarItemDelegate.h>
@@ -192,6 +197,17 @@
 #import <WebKit/WKWebsiteDataRecord.h>
 #import <WebKit/WKWebsiteDataStore.h>
 #import <WebKit/WKWebView.h>
+#import <WebKit/WKDownload.h>
+#import <WebKit/WKPDFConfiguration.h>
+#import <WebKit/WKResourceConfiguration.h>
+#import <WebKit/_WKFrameTreeNode.h>
+#import <WebKit/_WKInspectorConfiguration.h>
+#import <WebKit/_WKMenuItemIdentifiers.h>
+#import <WebKit/_WKInternalDebugFeature.h>
+#import <WebKit/_WKResourceLoadStatistics.h>
+#import <WebKit/_WKTextManipulation.h>
+#import <WebKit/_WKWebAuthenticationAssertionResponse.h>
+#import <WebKit/_WKWebExtensionDeclarativeNetRequestTranslator.h>
 #import <WebKit/WKWebViewConfiguration.h>
 #import <WebKit/WKWebpagePreferences.h>
 #import <WebKit/WKWindowFeatures.h>
@@ -722,9 +738,9 @@ void* WKDictionaryGetItemForKey(void);
 void* WKDictionaryGetSize(void);
 void* WKDictionaryGetTypeID(void);
 void* WKDictionarySetItem(void);
-void* WKDoubleCreate(void);
-void* WKDoubleGetTypeID(void);
-void* WKDoubleGetValue(void);
+WKDoubleRef WKDoubleCreate(double value);
+WKTypeID WKDoubleGetTypeID(void);
+double WKDoubleGetValue(WKDoubleRef value);
 void* WKDownloadCancel(void);
 void* WKDownloadCopyRedirectChain(void);
 void* WKDownloadCopyRequest(void);
@@ -786,7 +802,7 @@ void* WKGeolocationPositionCreate_b(void);
 void* WKGeolocationPositionCreate_c(void);
 void* WKGeolocationPositionGetTypeID(void);
 void* WKGetAPIURLSchemeTaskInstanceCount(void);
-void* WKGetTypeID(void);
+WKTypeID WKGetTypeID(WKTypeRef value);
 void* WKGetWebURLSchemeTaskInstanceCount(void);
 void* WKHitTestResultCopyAbsoluteImageURL(void);
 void* WKHitTestResultCopyAbsoluteLinkURL(void);
@@ -1534,7 +1550,7 @@ void* WKProtectionSpaceGetTypeID(void);
 void* WKRectCreate(void);
 void* WKRectGetTypeID(void);
 void* WKRectGetValue(void);
-void* WKRelease(void);
+void WKRelease(WKTypeRef value);
 void* WKRenderLayerCopyElementID(void);
 void* WKRenderLayerCopyElementTagName(void);
 void* WKRenderLayerCopyRendererName(void);
@@ -1565,7 +1581,7 @@ void* WKResourceCacheManagerClearCacheForAllOrigins(void);
 void* WKResourceCacheManagerClearCacheForOrigin(void);
 void* WKResourceCacheManagerGetCacheOrigins(void);
 void* WKResourceCacheManagerGetTypeID(void);
-void* WKRetain(void);
+WKTypeRef WKRetain(WKTypeRef value);
 void* WKSecurityOriginCopyDatabaseIdentifier(void);
 void* WKSecurityOriginCopyHost(void);
 void* WKSecurityOriginCopyProtocol(void);

@@ -18,8 +18,14 @@
 */
 
 #import <AVFoundation/AVAsset.h>
+#import <AVFoundation/AVURLAsset.h>
 
 @implementation AVAsset
+
++ (AVAsset *)assetWithURL:(NSURL *)URL
+{
+    return [AVURLAsset URLAssetWithURL:URL options:nil];
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

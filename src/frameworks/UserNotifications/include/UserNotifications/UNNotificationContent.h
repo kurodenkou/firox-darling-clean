@@ -19,6 +19,19 @@
 
 #include <Foundation/Foundation.h>
 
-@interface UNNotificationContent : NSObject
+@class UNNotificationSound;
 
+@interface UNNotificationContent : NSObject <NSCopying, NSMutableCopying> {
+@protected
+    NSString *_title;
+    NSString *_body;
+    NSString *_categoryIdentifier;
+    NSDictionary *_userInfo;
+    UNNotificationSound *_sound;
+}
+@property (readonly, copy) NSString *title;
+@property (readonly, copy) NSString *body;
+@property (readonly, copy) NSString *categoryIdentifier;
+@property (readonly, copy) NSDictionary *userInfo;
+@property (readonly, copy) UNNotificationSound *sound;
 @end

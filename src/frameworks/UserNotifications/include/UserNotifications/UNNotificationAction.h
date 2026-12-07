@@ -19,6 +19,23 @@
 
 #include <Foundation/Foundation.h>
 
-@interface UNNotificationAction : NSObject
+typedef NS_OPTIONS(NSUInteger, UNNotificationActionOptions) {
+    UNNotificationActionOptionAuthenticationRequired = 1 << 0,
+    UNNotificationActionOptionDestructive = 1 << 1,
+    UNNotificationActionOptionForeground = 1 << 2,
+};
 
+@interface UNNotificationAction : NSObject {
+@private
+    NSString *_identifier;
+    NSString *_title;
+    UNNotificationActionOptions _options;
+}
+@property (readonly, copy) NSString *identifier;
+@property (readonly, copy) NSString *title;
+@property (readonly) UNNotificationActionOptions options;
+
++ (instancetype)actionWithIdentifier:(NSString *)identifier
+                               title:(NSString *)title
+                             options:(UNNotificationActionOptions)options;
 @end

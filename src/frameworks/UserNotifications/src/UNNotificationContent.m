@@ -18,8 +18,43 @@
 */
 
 #import <UserNotifications/UNNotificationContent.h>
+#import <UserNotifications/UNMutableNotificationContent.h>
 
 @implementation UNNotificationContent
+
+@synthesize title = _title, body = _body, categoryIdentifier = _categoryIdentifier;
+@synthesize userInfo = _userInfo, sound = _sound;
+
+- (instancetype)init
+{
+    if ((self = [super init])) {
+        _title = @"";
+        _body = @"";
+        _categoryIdentifier = @"";
+        _userInfo = @{};
+    }
+    return self;
+}
+
+- (UNNotificationContent *)copyFieldsToContent:(UNNotificationContent *)content
+{
+    content->_title = [_title copy];
+    content->_body = [_body copy];
+    content->_categoryIdentifier = [_categoryIdentifier copy];
+    content->_userInfo = [_userInfo copy];
+    content->_sound = _sound;
+    return content;
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    return [self copyFieldsToContent:[[UNNotificationContent allocWithZone:zone] init]];
+}
+
+- (id)mutableCopyWithZone:(NSZone *)zone
+{
+    return [self copyFieldsToContent:[[UNMutableNotificationContent allocWithZone:zone] init]];
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {

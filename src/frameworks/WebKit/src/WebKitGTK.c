@@ -24,9 +24,20 @@ typedef struct _GCancellable GCancellable;
 typedef struct _GObject GObject;
 typedef struct _GBytes GBytes;
 typedef struct _GUri GUri;
+typedef struct _WebKitWebResource WebKitWebResource;
+typedef struct _GDateTime GDateTime;
+typedef struct _WebKitFeatureList WebKitFeatureList;
+typedef struct _WebKitFeature WebKitFeature;
+typedef struct _GInputStream GInputStream;
+typedef struct _WebKitURISchemeRequest WebKitURISchemeRequest;
 typedef struct _GList { void *data; struct _GList *next, *prev; } GList;
 typedef struct { char *str; size_t len, allocated_len; } GString;
-typedef struct _WebKitWebResource WebKitWebResource;
+typedef struct _WebKitWebsiteDataManager WebKitWebsiteDataManager;
+typedef struct _WebKitCookieManager WebKitCookieManager;
+typedef struct _SoupCookie SoupCookie;
+typedef struct _WebKitWebContext WebKitWebContext;
+typedef struct _WebKitITPFirstParty WebKitITPFirstParty;
+typedef struct _WebKitITPThirdParty WebKitITPThirdParty;
 typedef struct _JSCContext JSCContext;
 typedef struct _JSCValue JSCValue;
 typedef void (*GAsyncReadyCallback)(GObject *, GAsyncResult *, void *);
@@ -208,19 +219,24 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(void, g_bytes_unref, (GBytes *)) \
     X(void, g_free, (void *)) \
     X(unsigned long, g_signal_connect_object, (void *, const char *, void (*)(void), void *, int)) \
-    X(void, g_list_free_full, (GList *, void (*)(void *))) \
     X(GList *, g_list_prepend, (GList *, void *)) \
     X(GUri *, g_uri_parse, (const char *, unsigned, GError **)) \
     X(const char *, g_uri_get_host, (GUri *)) \
     X(void, g_uri_unref, (GUri *)) \
     X(char *, g_ascii_strdown, (const char *, intptr_t)) \
     X(const char *, soup_tld_get_base_domain, (const char *, GError **)) \
-    X(GString *, g_string_new, (const char *)) \
-    X(void, g_string_append_printf, (GString *, const char *, ...)) \
-    X(char *, g_string_free, (GString *, int)) \
     X(WebKitWebResource *, webkit_web_view_get_main_resource, (WebKitWebView *)) \
     X(const char *, webkit_web_resource_get_uri, (WebKitWebResource *)) \
+    X(GInputStream *, g_memory_input_stream_new_from_data, (const void *, long, void (*)(void *))) \
+    X(uint32_t, g_quark_from_static_string, (const char *)) \
+    X(GError *, g_error_new_literal, (uint32_t, int, const char *)) \
     X(void, g_error_free, (GError *)) \
+    X(void, g_list_free_full, (GList *, void (*)(void *))) \
+    X(int64_t, g_date_time_to_unix, (GDateTime *)) \
+    X(GString *, g_string_new, (const char *)) \
+    X(GString *, g_string_append_len, (GString *, const char *, intptr_t)) \
+    X(void, g_string_append_printf, (GString *, const char *, ...)) \
+    X(char *, g_string_free, (GString *, int)) \
     X(int, jsc_value_is_undefined, (JSCValue *)) \
     X(int, jsc_value_is_boolean, (JSCValue *)) \
     X(int, jsc_value_is_number, (JSCValue *)) \
@@ -233,6 +249,16 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(void, webkit_find_controller_search, (WebKitFindController *, const char *, unsigned, unsigned)) \
     X(void, webkit_find_controller_search_finish, (WebKitFindController *)) \
     X(GtkWidget *, webkit_web_view_new, (void)) \
+    X(void, webkit_web_context_set_spell_checking_enabled, (WebKitWebContext *, int)) \
+    X(WebKitWebContext *, webkit_web_view_get_context, (WebKitWebView *)) \
+    X(void, webkit_web_context_register_uri_scheme, (WebKitWebContext *, const char *, void (*)(WebKitURISchemeRequest *, void *), void *, void (*)(void *))) \
+    X(const char *, webkit_uri_scheme_request_get_uri, (WebKitURISchemeRequest *)) \
+    X(void, webkit_uri_scheme_request_finish, (WebKitURISchemeRequest *, GInputStream *, int64_t, const char *)) \
+    X(void, webkit_uri_scheme_request_finish_error, (WebKitURISchemeRequest *, GError *)) \
+    X(WebKitWebContext *, webkit_web_context_new_ephemeral, (void)) \
+    X(WebKitWebsiteDataManager *, webkit_website_data_manager_new, (const char *, ...)) \
+    X(WebKitWebContext *, webkit_web_context_new_with_website_data_manager, (WebKitWebsiteDataManager *)) \
+    X(GtkWidget *, webkit_web_view_new_with_context, (WebKitWebContext *)) \
     X(WebKitUserContentManager *, webkit_web_view_get_user_content_manager, (WebKitWebView *)) \
     X(WebKitUserScript *, webkit_user_script_new, (const char *, int, int, const char *const *, const char *const *)) \
     X(WebKitUserScript *, webkit_user_script_new_for_world, (const char *, int, int, const char *, const char *const *, const char *const *)) \
@@ -289,11 +315,46 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(void, webkit_settings_set_enable_developer_extras, (WebKitSettings *, int)) \
     X(WebKitSettings *, webkit_web_view_get_settings, (WebKitWebView *)) \
     X(void, webkit_settings_set_user_agent, (WebKitSettings *, const char *)) \
+    X(void, webkit_settings_set_enable_back_forward_navigation_gestures, (WebKitSettings *, int)) \
+    X(void, webkit_settings_set_enable_tabs_to_links, (WebKitSettings *, int)) \
+    X(void, webkit_settings_set_javascript_can_open_windows_automatically, (WebKitSettings *, int)) \
     X(const char *, webkit_settings_get_user_agent, (WebKitSettings *)) \
     X(void, webkit_settings_set_enable_javascript_markup, (WebKitSettings *, int)) \
     X(void, webkit_settings_set_minimum_font_size, (WebKitSettings *, unsigned)) \
+    X(void, webkit_settings_set_default_font_family, (WebKitSettings *, const char *)) \
+    X(void, webkit_settings_set_monospace_font_family, (WebKitSettings *, const char *)) \
+    X(void, webkit_settings_set_default_font_size, (WebKitSettings *, unsigned)) \
+    X(void, webkit_settings_set_default_monospace_font_size, (WebKitSettings *, unsigned)) \
     X(void, webkit_settings_set_zoom_text_only, (WebKitSettings *, int)) \
+    X(void, webkit_settings_set_enable_media_stream, (WebKitSettings *, int)) \
+    X(void, webkit_settings_set_enable_fullscreen, (WebKitSettings *, int)) \
+    X(void, webkit_settings_set_enable_mediasource, (WebKitSettings *, int)) \
     X(void, webkit_settings_set_enable_javascript, (WebKitSettings *, int)) \
+    X(void, webkit_settings_set_draw_compositing_indicators, (WebKitSettings *, int)) \
+    X(WebKitWebsiteDataManager *, webkit_web_view_get_website_data_manager, (WebKitWebView *)) \
+    X(WebKitCookieManager *, webkit_website_data_manager_get_cookie_manager, (WebKitWebsiteDataManager *)) \
+    X(void, webkit_cookie_manager_set_accept_policy, (WebKitCookieManager *, int)) \
+    X(void, webkit_cookie_manager_get_cookies, (WebKitCookieManager *, const char *, GCancellable *, GAsyncReadyCallback, void *)) \
+    X(void, webkit_cookie_manager_get_all_cookies, (WebKitCookieManager *, GCancellable *, GAsyncReadyCallback, void *)) \
+    X(GList *, webkit_cookie_manager_get_cookies_finish, (WebKitCookieManager *, GAsyncResult *, GError **)) \
+    X(GList *, webkit_cookie_manager_get_all_cookies_finish, (WebKitCookieManager *, GAsyncResult *, GError **)) \
+    X(const char *, soup_cookie_get_name, (SoupCookie *)) \
+    X(const char *, soup_cookie_get_value, (SoupCookie *)) \
+    X(const char *, soup_cookie_get_domain, (SoupCookie *)) \
+    X(const char *, soup_cookie_get_path, (SoupCookie *)) \
+    X(int, soup_cookie_get_secure, (SoupCookie *)) \
+    X(int, soup_cookie_get_http_only, (SoupCookie *)) \
+    X(GDateTime *, soup_cookie_get_expires, (SoupCookie *)) \
+    X(void, soup_cookie_free, (void *)) \
+    X(void, webkit_website_data_manager_set_itp_enabled, (WebKitWebsiteDataManager *, int)) \
+    X(void, webkit_website_data_manager_get_itp_summary, (WebKitWebsiteDataManager *, GCancellable *, GAsyncReadyCallback, void *)) \
+    X(GList *, webkit_website_data_manager_get_itp_summary_finish, (WebKitWebsiteDataManager *, GAsyncResult *, GError **)) \
+    X(const char *, webkit_itp_third_party_get_domain, (WebKitITPThirdParty *)) \
+    X(GList *, webkit_itp_third_party_get_first_parties, (WebKitITPThirdParty *)) \
+    X(void, webkit_itp_third_party_unref, (void *)) \
+    X(const char *, webkit_itp_first_party_get_domain, (WebKitITPFirstParty *)) \
+    X(int, webkit_itp_first_party_get_website_data_access_allowed, (WebKitITPFirstParty *)) \
+    X(GDateTime *, webkit_itp_first_party_get_last_update_time, (WebKitITPFirstParty *)) \
     X(void, webkit_settings_set_hardware_acceleration_policy, (WebKitSettings *, int)) \
     X(void, webkit_web_view_set_editable, (WebKitWebView *, int)) \
     X(void, webkit_web_view_set_background_color, (WebKitWebView *, const GdkRGBA *)) \
@@ -304,6 +365,7 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(void, webkit_web_view_load_html, (WebKitWebView *, const char *, const char *)) \
     X(void, webkit_web_view_evaluate_javascript, (WebKitWebView *, const char *, intptr_t, const char *, const char *, GCancellable *, GAsyncReadyCallback, void *)) \
     X(unsigned int, webkit_network_error_quark, (void)) \
+    X(unsigned int, webkit_policy_error_quark, (void)) \
     X(unsigned int, g_io_error_quark, (void)) \
     X(unsigned int, webkit_javascript_error_quark, (void)) \
     X(void, webkit_web_view_call_async_javascript_function, (WebKitWebView *, const char *, intptr_t, void *, const char *, const char *, GCancellable *, GAsyncReadyCallback, void *)) \
@@ -324,6 +386,11 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(const char *, webkit_web_view_get_title, (WebKitWebView *)) \
     X(double, webkit_web_view_get_estimated_load_progress, (WebKitWebView *)) \
     X(int, webkit_web_view_is_loading, (WebKitWebView *)) \
+    X(int, webkit_web_view_is_playing_audio, (WebKitWebView *)) \
+    X(int, webkit_web_view_get_camera_capture_state, (WebKitWebView *)) \
+    X(int, webkit_web_view_get_microphone_capture_state, (WebKitWebView *)) \
+    X(int, webkit_web_view_get_tls_info, (WebKitWebView *, void **, unsigned *)) \
+    X(int, webkit_website_data_manager_get_tls_errors_policy, (WebKitWebsiteDataManager *)) \
     X(int, webkit_web_view_can_go_back, (WebKitWebView *)) \
     X(int, webkit_web_view_can_go_forward, (WebKitWebView *))
 
@@ -351,9 +418,20 @@ struct WebKitGTKView {
     void *policyObserverData;
     void *loadObserverData;
     int loadFailed;
+    int insecureContent;
+    int inFullscreen;
     unsigned mouseButtons;
     GList *subresourceDomains;
+    unsigned storageBlockingPolicy;
+    unsigned cookieAcceptPolicy;
+    uint32_t enabledStorageFeatures;
 };
+
+static WebKitFeatureList *(*allFeatures)(void);
+static WebKitFeature *(*findFeature)(WebKitFeatureList *, const char *);
+static void (*unrefFeatures)(WebKitFeatureList *);
+static void (*setFeatureEnabled)(WebKitSettings *, WebKitFeature *, int);
+static int (*getFeatureEnabled)(WebKitSettings *, WebKitFeature *);
 
 int WebKitGTKInitialize(const WebKitGTKLoader *loader)
 {
@@ -371,6 +449,12 @@ int WebKitGTKInitialize(const WebKitGTKLoader *loader)
         goto missingSymbol;
     WEBKIT_GTK_FUNCTIONS(RESOLVE)
 #undef RESOLVE
+
+    allFeatures = (WebKitFeatureList *(*)(void))loader->symbol(candidate, "webkit_settings_get_all_features");
+    findFeature = (WebKitFeature *(*)(WebKitFeatureList *, const char *))loader->symbol(candidate, "webkit_feature_list_find");
+    unrefFeatures = (void (*)(WebKitFeatureList *))loader->symbol(candidate, "webkit_feature_list_unref");
+    setFeatureEnabled = (void (*)(WebKitSettings *, WebKitFeature *, int))loader->symbol(candidate, "webkit_settings_set_feature_enabled");
+    getFeatureEnabled = (int (*)(WebKitSettings *, WebKitFeature *))loader->symbol(candidate, "webkit_settings_get_feature_enabled");
 
     /* GTK and its WebKit child-process machinery remain resident after init. */
     library = candidate;
@@ -394,8 +478,10 @@ static void loadChanged(WebKitWebView *webView, int event, void *data)
 {
     (void)webView;
     WebKitGTKView *view = data;
-    if (event == 0)
+    if (event == WebKitGTKLoadStarted) {
         view->loadFailed = 0;
+        view->insecureContent = 0;
+    }
     if (view->loadObserver && event >= 0 && event <= 3 && !(event == 3 && view->loadFailed))
         view->loadObserver((WebKitGTKLoadEvent)event, 0, NULL, view->loadObserverData);
 }
@@ -461,6 +547,30 @@ static void resourceLoadStarted(WebKitWebView *webView, WebKitWebResource *resou
     api.g_signal_connect_object(resource, "finished", (void (*)(void))resourceLoadFinished, webView, 0);
 }
 
+static void insecureContentDetected(WebKitWebView *webView, int event, void *data)
+{
+    (void)webView;
+    (void)event;
+    WebKitGTKView *view = data;
+    view->insecureContent = 1;
+}
+
+static int enterFullscreen(WebKitWebView *webView, void *data)
+{
+    (void)webView;
+    WebKitGTKView *view = data;
+    view->inFullscreen = 1;
+    return 1;
+}
+
+static int leaveFullscreen(WebKitWebView *webView, void *data)
+{
+    (void)webView;
+    WebKitGTKView *view = data;
+    view->inFullscreen = 0;
+    return 1;
+}
+
 static int loadFailed(WebKitWebView *webView, int event, const char *uri, GError *error, void *data)
 {
     (void)webView;
@@ -479,6 +589,9 @@ static int loadFailed(WebKitWebView *webView, int event, const char *uri, GError
             failure.code = WebKitGTKLoadErrorFileNotFound;
             break;
         }
+    } else if (error && error->domain == api.webkit_policy_error_quark() &&
+               error->code == 102) { /* WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE */
+        failure.code = WebKitGTKLoadErrorPolicyInterrupted;
     } else if (error && error->domain == api.g_io_error_quark()) {
         if (error->code == 1 && uri && !strncmp(uri, "file:", 5)) /* G_IO_ERROR_NOT_FOUND */
             failure.code = WebKitGTKLoadErrorFileNotFound;
@@ -717,14 +830,38 @@ void WebKitGTKFind(WebKitGTKView *view, const char *query, uint32_t options,
     api.webkit_find_controller_search(controller, query, options, UINT32_MAX);
 }
 
-WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int allowsContentJavaScript)
+WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int allowsContentJavaScript,
+    int ephemeral, const char *dataDirectory, const char *cacheDirectory, const char *hstsDirectory)
 {
     WebKitGTKView *view = calloc(1, sizeof(*view));
     if (!view)
         return NULL;
 
+    GtkWidget *widget;
+    if (ephemeral) {
+        WebKitWebContext *context = api.webkit_web_context_new_ephemeral();
+        widget = context ? api.webkit_web_view_new_with_context(context) : NULL;
+        if (context)
+            api.g_object_unref(context);
+    } else if (dataDirectory || cacheDirectory || hstsDirectory) {
+        WebKitWebsiteDataManager *manager = api.webkit_website_data_manager_new(
+            "base-data-directory", dataDirectory, "base-cache-directory", cacheDirectory,
+            "hsts-cache-directory", hstsDirectory, NULL);
+        WebKitWebContext *context = manager ? api.webkit_web_context_new_with_website_data_manager(manager) : NULL;
+        widget = context ? api.webkit_web_view_new_with_context(context) : NULL;
+        if (context)
+            api.g_object_unref(context);
+        if (manager)
+            api.g_object_unref(manager);
+    } else {
+        widget = api.webkit_web_view_new();
+    }
+    if (!widget) {
+        free(view);
+        return NULL;
+    }
     view->window = api.gtk_offscreen_window_new();
-    GtkWidget *widget = api.webkit_web_view_new();
+    view->cookieAcceptPolicy = 2;
     view->webView = (WebKitWebView *)widget;
     api.g_object_set_data(widget, resourceViewKey, view);
     api.g_signal_connect_data(widget, "resource-load-started",
@@ -738,6 +875,10 @@ WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int
     api.g_signal_connect_data(widget, "script-dialog", (void (*)(void))scriptDialog, view, NULL, 0);
     api.g_signal_connect_data(widget, "decide-policy", (void (*)(void))decidePolicy, view, NULL, 0);
     api.g_signal_connect_data(widget, "load-changed", (void (*)(void))loadChanged, view, NULL, 0);
+    api.g_signal_connect_data(widget, "insecure-content-detected",
+        (void (*)(void))insecureContentDetected, view, NULL, 0);
+    api.g_signal_connect_data(widget, "enter-fullscreen", (void (*)(void))enterFullscreen, view, NULL, 0);
+    api.g_signal_connect_data(widget, "leave-fullscreen", (void (*)(void))leaveFullscreen, view, NULL, 0);
     api.g_signal_connect_data(widget, "load-failed", (void (*)(void))loadFailed, view, NULL, 0);
     api.g_signal_connect_data(widget, "web-process-terminated", (void (*)(void))webProcessTerminated, view, NULL, 0);
     WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
@@ -750,6 +891,45 @@ WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int
     api.g_signal_connect_data(view->window, "draw", (void (*)(void))windowDrawn, view, NULL, 0);
     api.gtk_widget_show_all(view->window);
     return view;
+}
+
+struct NativeSchemeRegistration {
+    WebKitGTKNativeSchemeHandler handler;
+    void *data;
+};
+
+static void nativeSchemeRequest(WebKitURISchemeRequest *request, void *data)
+{
+    struct NativeSchemeRegistration *registration = data;
+    registration->handler(api.g_object_ref(request), api.webkit_uri_scheme_request_get_uri(request), registration->data);
+}
+
+void WebKitGTKRegisterNativeURLScheme(WebKitGTKView *view, const char *scheme, WebKitGTKNativeSchemeHandler handler, void *data)
+{
+    struct NativeSchemeRegistration *registration = malloc(sizeof(*registration));
+    if (!registration)
+        return;
+    *registration = (struct NativeSchemeRegistration){handler, data};
+    api.webkit_web_context_register_uri_scheme(api.webkit_web_view_get_context(view->webView),
+        scheme, nativeSchemeRequest, registration, free);
+}
+
+void WebKitGTKFinishNativeScheme(void *request, const char *mime, const void *bytes, size_t length)
+{
+    void *contents = mime ? malloc(length ? length : 1) : NULL;
+    if (contents) {
+        if (length)
+            memcpy(contents, bytes, length);
+        GInputStream *stream = api.g_memory_input_stream_new_from_data(contents, length, free);
+        api.webkit_uri_scheme_request_finish(request, stream, length, mime);
+        api.g_object_unref(stream);
+    } else {
+        GError *error = api.g_error_new_literal(api.g_quark_from_static_string("darling-url-scheme"), 1,
+            "Custom URL scheme handler could not load the resource");
+        api.webkit_uri_scheme_request_finish_error(request, error);
+        api.g_error_free(error);
+    }
+    api.g_object_unref(request);
 }
 
 void WebKitGTKDestroy(WebKitGTKView *view)
@@ -1093,7 +1273,7 @@ void WebKitGTKSetMessageHandlers(WebKitGTKView *view, const void *records, size_
 }
 
 static int readUserScript(const char **cursor, size_t *remaining, WebKitGTKUserScriptInfo *info,
-    const char **source, const char **world)
+    const char **source, const char **world, const char **include, const char **exclude)
 {
     if (*remaining < sizeof(*info))
         return 0;
@@ -1111,7 +1291,33 @@ static int readUserScript(const char **cursor, size_t *remaining, WebKitGTKUserS
     *world = info->worldLength ? *cursor : NULL;
     *cursor += info->worldLength;
     *remaining -= info->worldLength;
+    if (info->includeLength > *remaining || info->excludeLength > *remaining - info->includeLength)
+        return 0;
+    *include = *cursor;
+    *exclude = *cursor + info->includeLength;
+    if ((info->includeLength && (*include)[info->includeLength - 1])
+        || (info->excludeLength && (*exclude)[info->excludeLength - 1]))
+        return 0;
+    *cursor += info->includeLength + info->excludeLength;
+    *remaining -= info->includeLength + info->excludeLength;
     return 1;
+}
+
+static const char **userScriptPatterns(const char *bytes, size_t length)
+{
+    if (!length)
+        return NULL;
+    size_t count = 0;
+    for (size_t i = 0; i < length; ++i)
+        count += bytes[i] == 0;
+    const char **patterns = calloc(count + 1, sizeof(*patterns));
+    if (!patterns)
+        return NULL;
+    for (size_t index = 0; index < count; ++index) {
+        patterns[index] = bytes;
+        bytes += strlen(bytes) + 1;
+    }
+    return patterns;
 }
 
 void WebKitGTKSetInspectable(WebKitGTKView *view, int inspectable)
@@ -1129,6 +1335,11 @@ void WebKitGTKShowInspector(WebKitGTKView *view)
         api.webkit_web_inspector_show(api.webkit_web_view_get_inspector(view->webView));
 }
 
+void WebKitGTKHideInspector(WebKitGTKView *view)
+{
+    api.webkit_web_inspector_close(api.webkit_web_view_get_inspector(view->webView));
+}
+
 int WebKitGTKSetCustomCharset(WebKitGTKView *view, const char *charset)
 {
     api.webkit_web_view_set_custom_charset(view->webView, charset);
@@ -1139,6 +1350,235 @@ void WebKitGTKSetJavaScriptEnabled(WebKitGTKView *view, int enabled)
 {
     WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
     api.webkit_settings_set_enable_javascript(settings, enabled);
+}
+
+void WebKitGTKSetMediaSourceEnabled(WebKitGTKView *view, int enabled)
+{
+    api.webkit_settings_set_enable_mediasource(api.webkit_web_view_get_settings(view->webView), enabled);
+}
+
+void WebKitGTKSetFullScreenEnabled(WebKitGTKView *view, int enabled)
+{
+    api.webkit_settings_set_enable_fullscreen(api.webkit_web_view_get_settings(view->webView), enabled);
+}
+
+void WebKitGTKSetSpellCheckingEnabled(WebKitGTKView *view, int enabled)
+{
+    api.webkit_web_context_set_spell_checking_enabled(api.webkit_web_view_get_context(view->webView), enabled);
+}
+
+void WebKitGTKSetPlatformFeature(WebKitGTKView *view, const char *identifier, int enabled)
+{
+    /* The offscreen GTK widget is configured for software painting. */
+    if (!strcmp(identifier, "AcceleratedCompositing"))
+        enabled = 0;
+
+    if (!strcmp(identifier, "TabFocusesLinks")) {
+        api.webkit_settings_set_enable_tabs_to_links(
+            api.webkit_web_view_get_settings(view->webView), enabled);
+        return;
+    }
+    if (!strcmp(identifier, "JavaScriptCanOpenWindowsAutomatically")) {
+        api.webkit_settings_set_javascript_can_open_windows_automatically(
+            api.webkit_web_view_get_settings(view->webView), enabled);
+        return;
+    }
+    if (!allFeatures || !findFeature || !unrefFeatures || !setFeatureEnabled)
+        return;
+    WebKitFeatureList *features = allFeatures();
+    WebKitFeature *feature = findFeature(features, identifier);
+    if (feature)
+        setFeatureEnabled(api.webkit_web_view_get_settings(view->webView), feature, enabled);
+    unrefFeatures(features);
+}
+
+void WebKitGTKSetMediaDevicesEnabled(WebKitGTKView *view, int enabled)
+{
+    api.webkit_settings_set_enable_media_stream(api.webkit_web_view_get_settings(view->webView), enabled);
+}
+
+void WebKitGTKSetCompositingIndicators(WebKitGTKView *view, int enabled)
+{
+    api.webkit_settings_set_draw_compositing_indicators(api.webkit_web_view_get_settings(view->webView), enabled);
+}
+
+void WebKitGTKSetFontFamily(WebKitGTKView *view, const char *family, int fixedPitch)
+{
+    WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
+    if (fixedPitch)
+        api.webkit_settings_set_monospace_font_family(settings, family);
+    else
+        api.webkit_settings_set_default_font_family(settings, family);
+}
+
+void WebKitGTKSetDefaultFontSize(WebKitGTKView *view, uint32_t size, int fixedPitch)
+{
+    WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
+    if (fixedPitch)
+        api.webkit_settings_set_default_monospace_font_size(settings, size);
+    else
+        api.webkit_settings_set_default_font_size(settings, size);
+}
+
+void WebKitGTKSetITPEnabled(WebKitGTKView *view, int enabled)
+{
+    api.webkit_website_data_manager_set_itp_enabled(
+        api.webkit_web_view_get_website_data_manager(view->webView), enabled);
+}
+
+struct ITPSummaryRequest {
+    WebKitGTKBinaryReply reply;
+    void *data;
+};
+
+static void itpSummaryFinished(GObject *source, GAsyncResult *result, void *data)
+{
+    struct ITPSummaryRequest *request = data;
+    GList *parties = api.webkit_website_data_manager_get_itp_summary_finish(
+        (WebKitWebsiteDataManager *)source, result, NULL);
+    GString *text = api.g_string_new("");
+    for (GList *third = parties; third && text->len < WebKitGTKMaxMessageSize; third = third->next) {
+        api.g_string_append_printf(text, "%s\n", api.webkit_itp_third_party_get_domain(third->data));
+        for (GList *first = api.webkit_itp_third_party_get_first_parties(third->data);
+             first && text->len < WebKitGTKMaxMessageSize; first = first->next) {
+            GDateTime *date = api.webkit_itp_first_party_get_last_update_time(first->data);
+            api.g_string_append_printf(text, "%s\t%d\t%lld\n",
+                api.webkit_itp_first_party_get_domain(first->data),
+                api.webkit_itp_first_party_get_website_data_access_allowed(first->data),
+                date ? (long long)api.g_date_time_to_unix(date) : 0LL);
+        }
+    }
+    request->reply(text->str, text->len, request->data);
+    api.g_string_free(text, 1);
+    api.g_list_free_full(parties, api.webkit_itp_third_party_unref);
+    free(request);
+}
+
+void WebKitGTKGetITPSummary(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
+{
+    struct ITPSummaryRequest *request = malloc(sizeof(*request));
+    if (!request) {
+        reply(NULL, 0, data);
+        return;
+    }
+    *request = (struct ITPSummaryRequest){reply, data};
+    api.webkit_website_data_manager_get_itp_summary(
+        api.webkit_web_view_get_website_data_manager(view->webView), NULL, itpSummaryFinished, request);
+}
+
+struct CookieRequest {
+    WebKitGTKBinaryReply reply;
+    void *data;
+    int all;
+};
+
+static void cookiesFinished(GObject *source, GAsyncResult *result, void *data)
+{
+    struct CookieRequest *request = data;
+    WebKitCookieManager *manager = (WebKitCookieManager *)source;
+    GList *cookies = request->all ? api.webkit_cookie_manager_get_all_cookies_finish(manager, result, NULL)
+                                 : api.webkit_cookie_manager_get_cookies_finish(manager, result, NULL);
+    GString *buffer = api.g_string_new("");
+    for (GList *entry = cookies; entry; entry = entry->next) {
+        SoupCookie *cookie = entry->data;
+        const char *fields[] = {api.soup_cookie_get_name(cookie), api.soup_cookie_get_value(cookie),
+                                api.soup_cookie_get_domain(cookie), api.soup_cookie_get_path(cookie)};
+        WebKitGTKCookieRecord record = {0};
+        size_t length = sizeof(record);
+        for (size_t i = 0; i < 4; ++i) {
+            size_t fieldLength = fields[i] ? strlen(fields[i]) : 0;
+            if (fieldLength > WebKitGTKMaxMessageSize) {
+                length = WebKitGTKMaxMessageSize + 1UL;
+                break;
+            }
+            record.fieldLengths[i] = fieldLength;
+            length += fieldLength;
+        }
+        if (length > WebKitGTKMaxMessageSize - buffer->len)
+            break;
+        if (api.soup_cookie_get_secure(cookie))
+            record.flags |= WebKitGTKCookieSecure;
+        if (api.soup_cookie_get_http_only(cookie))
+            record.flags |= WebKitGTKCookieHTTPOnly;
+        GDateTime *expires = api.soup_cookie_get_expires(cookie);
+        if (expires) {
+            record.flags |= WebKitGTKCookieHasExpiration;
+            record.expires = api.g_date_time_to_unix(expires);
+        }
+        api.g_string_append_len(buffer, (const char *)&record, sizeof(record));
+        for (size_t i = 0; i < 4; ++i)
+            if (record.fieldLengths[i])
+                api.g_string_append_len(buffer, fields[i], record.fieldLengths[i]);
+    }
+    request->reply(buffer->str, buffer->len, request->data);
+    api.g_string_free(buffer, 1);
+    api.g_list_free_full(cookies, api.soup_cookie_free);
+    free(request);
+}
+
+static void updateCookiePolicy(WebKitGTKView *view)
+{
+    WebKitCookieManager *manager = api.webkit_website_data_manager_get_cookie_manager(
+        api.webkit_web_view_get_website_data_manager(view->webView));
+    unsigned policy = view->cookieAcceptPolicy;
+    if (view->storageBlockingPolicy == 2)
+        policy = 1;
+    else if (view->storageBlockingPolicy == 1 && policy != 1)
+        policy = 2;
+    api.webkit_cookie_manager_set_accept_policy(manager, (int)policy);
+}
+
+void WebKitGTKSetStorageBlockingPolicy(WebKitGTKView *view, unsigned policy)
+{
+    unsigned previous = view->storageBlockingPolicy;
+    if (previous == policy)
+        return;
+    view->storageBlockingPolicy = policy;
+    updateCookiePolicy(view);
+
+    if ((previous != 2 && policy != 2) ||
+        !allFeatures || !findFeature || !unrefFeatures || !setFeatureEnabled || !getFeatureEnabled)
+        return;
+    const char *const identifiers[] = {"LocalStorage", "SessionStorage", "IndexedDBAPI", "CacheAPI", "ServiceWorkers", "StorageAPI"};
+    WebKitFeatureList *features = allFeatures();
+    WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
+    for (size_t i = 0; i < sizeof(identifiers) / sizeof(identifiers[0]); ++i) {
+        WebKitFeature *feature = findFeature(features, identifiers[i]);
+        if (!feature)
+            continue;
+        uint32_t bit = 1U << i;
+        if (policy == 2 && getFeatureEnabled(settings, feature))
+            view->enabledStorageFeatures |= bit;
+        setFeatureEnabled(settings, feature, policy != 2 && (view->enabledStorageFeatures & bit));
+    }
+    if (policy != 2)
+        view->enabledStorageFeatures = 0;
+    unrefFeatures(features);
+}
+
+void WebKitGTKSetCookiePolicy(WebKitGTKView *view, uint32_t policy, WebKitGTKBinaryReply reply, void *data)
+{
+    // NSHTTPCookieAcceptPolicy and WebKitCookieAcceptPolicy use the same order.
+    view->cookieAcceptPolicy = policy;
+    updateCookiePolicy(view);
+    if (reply)
+        reply(NULL, 0, data);
+}
+
+void WebKitGTKGetCookies(WebKitGTKView *view, const char *uri, WebKitGTKBinaryReply reply, void *data)
+{
+    struct CookieRequest *request = malloc(sizeof(*request));
+    if (!request) {
+        reply(NULL, 0, data);
+        return;
+    }
+    *request = (struct CookieRequest){reply, data, !uri};
+    WebKitCookieManager *manager = api.webkit_website_data_manager_get_cookie_manager(
+        api.webkit_web_view_get_website_data_manager(view->webView));
+    if (uri)
+        api.webkit_cookie_manager_get_cookies(manager, uri, NULL, cookiesFinished, request);
+    else
+        api.webkit_cookie_manager_get_all_cookies(manager, NULL, cookiesFinished, request);
 }
 
 void WebKitGTKSetMinimumFontSize(WebKitGTKView *view, uint32_t size)
@@ -1164,6 +1604,12 @@ void WebKitGTKSetZoom(WebKitGTKView *view, double zoom, int textOnly)
     WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
     api.webkit_settings_set_zoom_text_only(settings, textOnly);
     api.webkit_web_view_set_zoom_level(view->webView, zoom);
+}
+
+void WebKitGTKSetBackForwardNavigationGestures(WebKitGTKView *view, int enabled)
+{
+    WebKitSettings *settings = api.webkit_web_view_get_settings(view->webView);
+    api.webkit_settings_set_enable_back_forward_navigation_gestures(settings, enabled);
 }
 
 void WebKitGTKSetUserAgent(WebKitGTKView *view, const char *custom, const char *applicationName)
@@ -1197,8 +1643,10 @@ void WebKitGTKSetUserScripts(WebKitGTKView *view, const void *records, size_t le
     WebKitGTKUserScriptInfo info;
     const char *source;
     const char *world;
+    const char *include;
+    const char *exclude;
     while (remaining) {
-        if (!readUserScript(&cursor, &remaining, &info, &source, &world))
+        if (!readUserScript(&cursor, &remaining, &info, &source, &world, &include, &exclude))
             return;
     }
 
@@ -1206,11 +1654,18 @@ void WebKitGTKSetUserScripts(WebKitGTKView *view, const void *records, size_t le
     api.webkit_user_content_manager_remove_all_scripts(manager);
     cursor = records;
     remaining = length;
-    while (remaining && readUserScript(&cursor, &remaining, &info, &source, &world)) {
-        /* GTK uses 0 for all frames and document start, and 1 for top frame and document end. */
-        WebKitUserScript *script = world
-            ? api.webkit_user_script_new_for_world(source, info.mainFrameOnly, info.atDocumentEnd, world, NULL, NULL)
-            : api.webkit_user_script_new(source, info.mainFrameOnly, info.atDocumentEnd, NULL, NULL);
+    while (remaining && readUserScript(&cursor, &remaining, &info, &source, &world, &include, &exclude)) {
+        const char **allow = userScriptPatterns(include, info.includeLength);
+        const char **block = userScriptPatterns(exclude, info.excludeLength);
+        WebKitUserScript *script = NULL;
+        if ((!info.includeLength || allow) && (!info.excludeLength || block)) {
+            /* GTK uses 0 for all frames and document start, and 1 for top frame and document end. */
+            script = world
+                ? api.webkit_user_script_new_for_world(source, info.mainFrameOnly, info.atDocumentEnd, world, allow, block)
+                : api.webkit_user_script_new(source, info.mainFrameOnly, info.atDocumentEnd, allow, block);
+        }
+        free(allow);
+        free(block);
         if (script) {
             api.webkit_user_content_manager_add_script(manager, script);
             api.webkit_user_script_unref(script);
@@ -1416,13 +1871,28 @@ void WebKitGTKGoForward(WebKitGTKView *view)
 
 WebKitGTKPageState WebKitGTKGetPageState(WebKitGTKView *view)
 {
+    const char *uri = api.webkit_web_view_get_uri(view->webView);
+    int loading = api.webkit_web_view_is_loading(view->webView);
+    void *certificate = NULL;
+    unsigned tlsErrors = 0;
+    int secure = !loading && !view->loadFailed && !view->insecureContent &&
+        uri && !strncmp(uri, "https://", 8) &&
+        api.webkit_website_data_manager_get_tls_errors_policy(
+            api.webkit_web_view_get_website_data_manager(view->webView)) == 1 &&
+        api.webkit_web_view_get_tls_info(view->webView, &certificate, &tlsErrors) &&
+        certificate && !tlsErrors;
     return (WebKitGTKPageState){
-        .uri = api.webkit_web_view_get_uri(view->webView),
+        .uri = uri,
         .title = api.webkit_web_view_get_title(view->webView),
         .progress = api.webkit_web_view_get_estimated_load_progress(view->webView),
-        .loading = api.webkit_web_view_is_loading(view->webView),
+        .loading = loading,
         .canGoBack = api.webkit_web_view_can_go_back(view->webView),
         .canGoForward = api.webkit_web_view_can_go_forward(view->webView),
+        .playingAudio = api.webkit_web_view_is_playing_audio(view->webView),
+        .cameraCaptureState = api.webkit_web_view_get_camera_capture_state(view->webView),
+        .microphoneCaptureState = api.webkit_web_view_get_microphone_capture_state(view->webView),
+        .hasOnlySecureContent = secure,
+        .inFullscreen = view->inFullscreen,
     };
 }
 
@@ -1563,8 +2033,10 @@ void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options
     }
     *request = (struct SnapshotRequest){ options, reply, data };
     if (options.afterUpdates) {
-        /* WEBKIT_SNAPSHOT_REGION_VISIBLE and WEBKIT_SNAPSHOT_OPTIONS_NONE */
-        api.webkit_web_view_get_snapshot(view->webView, 0, 0, NULL, snapshotFinished, request);
+        /* WEBKIT_SNAPSHOT_REGION_VISIBLE, optionally with TRANSPARENT_BACKGROUND. */
+        const int transparentBackground = 1 << 1;
+        api.webkit_web_view_get_snapshot(view->webView, 0,
+            options.transparentBackground ? transparentBackground : 0, NULL, snapshotFinished, request);
     } else {
         GdkPixbuf *pixbuf = api.gtk_offscreen_window_get_pixbuf((GtkOffscreenWindow *)view->window);
         replySnapshot(pixbuf, request);

@@ -2,11 +2,81 @@ Firox changes to src/external/cfnetwork
 Upstream: https://github.com/darlinghq/darling-cfnetwork.git @ e7e3db881008d883f82914765a72ce842bcba735
 Apply inside src/external/cfnetwork (tools/firox-patches apply does it for every patch).
 
+diff --git a/include/CFNetwork/NSCFURLSession.h b/include/CFNetwork/NSCFURLSession.h
+index e2326a32714ec9df9dd5c4c8f6ef66171935bf60..31c4548a20ba026f3fd07e010a2331ce1ada3493 100644
+--- a/include/CFNetwork/NSCFURLSession.h
++++ b/include/CFNetwork/NSCFURLSession.h
+@@ -2,16 +2,13 @@
+ #import <Foundation/NSURLSession.h>
+ #import <dispatch/dispatch.h>
+ 
+-@class NSOperationQueue, NSString, __NSCFSessionBridge;
++@class NSMutableSet, NSOperationQueue, NSString, __NSCFSessionBridge;
+ 
+ __attribute__((visibility("hidden")))
+-@interface __NSCFURLSessionConfiguration : NSObject
+-@end
+-
+-__attribute__((visibility("hidden")))
+-@interface __NSCFURLSession : NSObject {
+-    __NSCFURLSessionConfiguration *_nsCFConfig;
++@interface __NSCFURLSession : NSURLSession {
++    NSURLSessionConfiguration *_nsCFConfig;
+     BOOL _invalid;
++    NSMutableSet *_downloadTasks;
+     NSOperationQueue *_delegateQueue;
+     id <NSURLSessionDelegate> _delegate;
+     NSString *_sessionDescription;
+@@ -29,7 +26,7 @@ __attribute__((visibility("hidden")))
+ @property(copy) NSString *sessionDescription; // @synthesize sessionDescription=_sessionDescription;
+ @property(readonly) id <NSURLSessionDelegate> delegate; // @synthesize delegate=_delegate;
+ @property(readonly) NSOperationQueue *delegateQueue; // @synthesize delegateQueue=_delegateQueue;
+-@property(copy) __NSCFURLSessionConfiguration *configuration;
++
+ 
+ + (id)sessionWithConfiguration:(id)configuration delegate:(id)delegate delegateQueue:(id)delegateQueue;
+ + (id)sessionWithConfiguration:(id)configuration;
+@@ -77,11 +74,11 @@ __attribute__((visibility("hidden")))
+ - (void)addDelegateBlock:(void (^)(void))block;
+ 
+ - (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData;
+-- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
++- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData completionHandler:(void (^)(NSURL *location, NSURLResponse *response, NSError *error))completionHandler;
+ - (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url;
+-- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
++- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSURL *location, NSURLResponse *response, NSError *error))completionHandler;
+ - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request;
+-- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
++- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURL *location, NSURLResponse *response, NSError *error))completionHandler;
+ - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL;
+ - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
+ - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData;
+diff --git a/private_include/CFNetwork/CFURLRequest.h b/private_include/CFNetwork/CFURLRequest.h
+index d5beba9bbc0d69f65c28988c4ace14047f5f4726..0d5ce2c014f89b199c787f294a4b272a93f5db44 100644
+--- a/private_include/CFNetwork/CFURLRequest.h
++++ b/private_include/CFNetwork/CFURLRequest.h
+@@ -57,6 +57,8 @@ CFDictionaryRef CFURLRequestCopyAllHTTPFields(CFURLRequestRef request);
+ CFDataRef CFURLRequestGetHTTPBody(CFURLRequestRef request);
+ CFReadStreamRef CFURLRequestGetHTTPBodyStream(CFURLRequestRef request);
+ Boolean CFURLRequestShouldHandleCookes(CFURLRequestRef request);
++Boolean _CFURLRequestUsesEphemeralStorage(CFURLRequestRef request);
++void _CFURLRequestSetEphemeralStorage(CFMutableURLRequestRef request);
+ Boolean CFURLRequestShouldUseHTTPPipelining(CFURLRequestRef request);
+ CFIndex CFURLRequestFirstFieldIndex(CFURLRequestRef request, CFStringRef key, CFIndex start);
+ CFStringRef CFURLRequestGetHeaderFieldValue(CFURLRequestRef request, CFStringRef key);
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index f4ec97fbf06a3421afe92d066ed22fecde2d1f28..3c64e0dbd596819ff56c9cc669164f317b346101 100644
+index f4ec97fbf06a3421afe92d066ed22fecde2d1f28..220f698dcab4c07f72c4010caffb0f67a6f197bf 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -141,3 +141,11 @@ add_framework(CFNetwork
+@@ -34,6 +34,7 @@ include_directories(
+ 	${CMAKE_SOURCE_DIR}/src/external/security/OSX/libsecurity_ssl/lib
+ 	${CMAKE_SOURCE_DIR}/src/external/security/darling/include/macOS
+ 	${CMAKE_SOURCE_DIR}/src/external/foundation/internal_include
++	${CMAKE_SOURCE_DIR}/src/startup/mldr
+ )
+ 
+ set(cfnetwork_sources
+@@ -141,3 +142,11 @@ add_framework(CFNetwork
  add_dependencies(CFNetwork
  	Foundation
  )
@@ -18,6 +88,169 @@ index f4ec97fbf06a3421afe92d066ed22fecde2d1f28..3c64e0dbd596819ff56c9cc669164f31
 +	target_link_libraries(CFNetwork_arm64_firstpass PRIVATE
 +		SystemConfiguration_arm64_firstpass z_arm64_firstpass)
 +endif ()
+diff --git a/src/Cookies/CFHTTPCookie.c b/src/Cookies/CFHTTPCookie.c
+index 6b2a4851b0a3d92da59f44d72076ea8a30452631..dbf1288792e3ba4c815112e6d1bd77d7b69ccacf 100644
+--- a/src/Cookies/CFHTTPCookie.c
++++ b/src/Cookies/CFHTTPCookie.c
+@@ -88,7 +88,9 @@ CFStringRef CFHTTPCookieGetName(CFHTTPCookieRef cookie) {
+ 
+ CFStringRef CFHTTPCookieGetDomain(CFHTTPCookieRef cookie) {
+     if (cookie->_domain == NULL) {
+-        cookie->_domain = CFStringCreateCopy(kCFAllocatorDefault, CFDictionaryGetValue(cookie->_properties, kCFHTTPCookieDomain));
++        CFStringRef domain = CFDictionaryGetValue(cookie->_properties, kCFHTTPCookieDomain);
++        if (domain)
++            cookie->_domain = CFStringCreateCopy(kCFAllocatorDefault, domain);
+         
+         if (cookie->_domain == NULL) {
+             CFTypeRef urlString = CFDictionaryGetValue(cookie->_properties, kCFHTTPCookieOriginURL);
+@@ -102,7 +104,8 @@ CFStringRef CFHTTPCookieGetDomain(CFHTTPCookieRef cookie) {
+                 }
+                 cookie->_domain = CFURLCopyHostName(url);
+                 
+-                CFRelease(url);
++                if (url)
++                    CFRelease(url);
+             }
+         }
+     }
+@@ -239,10 +242,15 @@ CFArrayRef CFHTTPCookieCreateWithResponseHeaderFields(CFDictionaryRef headerFiel
+             int64_t valueStart = uregex_start64(pExpr, 3, &status);
+             int64_t valueEnd = uregex_end64(pExpr, 3, &status);
+             CFStringRef name = CFStringCreateWithSubstring(kCFAllocatorDefault, cookieString, CFRangeMake(nameStart, nameEnd-nameStart));
+-            CFStringRef value = CFStringCreateWithSubstring(kCFAllocatorDefault, cookieString, CFRangeMake(valueStart, valueEnd-valueStart));
++            CFStringRef value = valueStart < 0 ? NULL :
++                CFStringCreateWithSubstring(kCFAllocatorDefault, cookieString, CFRangeMake(valueStart, valueEnd-valueStart));
+             //fixme: apply to last cookie only
+             if (CFStringCompare(name, CFSTR("path"), kCFCompareCaseInsensitive)==kCFCompareEqualTo) {
+-                path = CFStringCreateCopy(kCFAllocatorDefault, value);
++                if (value) {
++                    if (path)
++                        CFRelease(path);
++                    path = CFStringCreateCopy(kCFAllocatorDefault, value);
++                }
+             } else if (CFStringCompare(name, CFSTR("domain"), kCFCompareCaseInsensitive)==kCFCompareEqualTo)  {
+             } else if (CFStringCompare(name, CFSTR("expires"), kCFCompareCaseInsensitive)==kCFCompareEqualTo)  {
+             } else if (CFStringCompare(name, CFSTR("httponly"), kCFCompareCaseInsensitive)==kCFCompareEqualTo)  {
+@@ -252,7 +260,8 @@ CFArrayRef CFHTTPCookieCreateWithResponseHeaderFields(CFDictionaryRef headerFiel
+             }
+             
+             CFRelease(name);
+-            CFRelease(value);
++            if (value)
++                CFRelease(value);
+             
+             
+             res = uregex_findNext(pExpr, &status);
+@@ -274,8 +283,10 @@ CFArrayRef CFHTTPCookieCreateWithResponseHeaderFields(CFDictionaryRef headerFiel
+             
+             CFHTTPCookieRef cookie = CFHTTPCookieCreateWithProperties(properties);
+             CFRelease(properties);
+-            CFArrayAppendValue(mutableResult, cookie);
+-            CFRelease(cookie);
++            if (cookie) {
++                CFArrayAppendValue(mutableResult, cookie);
++                CFRelease(cookie);
++            }
+             
+         }
+         CFRelease(path);
+diff --git a/src/HTTP/NSHTTPCookie.m b/src/HTTP/NSHTTPCookie.m
+index 33faa0f57b90a9196e4c015bdda98b3166ff7507..39080d00c6e8918e5f965d62098ccfc532b2bad8 100644
+--- a/src/HTTP/NSHTTPCookie.m
++++ b/src/HTTP/NSHTTPCookie.m
+@@ -29,6 +29,9 @@ NSString * const NSHTTPCookieCommentURL = @"CommentURL";
+ NSString * const NSHTTPCookieDiscard = @"Discard";
+ NSString * const NSHTTPCookieMaximumAge = @"Max-Age";
+ NSString * const NSHTTPCookiePort = @"Port";
++NSString * const NSHTTPCookieSameSitePolicy = @"SameSite";
++NSString * const NSHTTPCookieSameSiteLax = @"Lax";
++NSString * const NSHTTPCookieSameSiteStrict = @"Strict";
+ 
+ 
+ @implementation NSHTTPCookie
+@@ -110,6 +113,11 @@ NSString * const NSHTTPCookiePort = @"Port";
+     return [(NSDictionary *)CFHTTPCookieCopyProperties(_cookiePrivate) autorelease];
+ }
+ 
++- (NSString *)sameSitePolicy
++{
++    return [self properties][NSHTTPCookieSameSitePolicy];
++}
++
+ - (NSUInteger)version
+ {
+     return [(NSNumber*)CFHTTPCookieGetVersion(_cookiePrivate) unsignedIntegerValue];
+diff --git a/src/Host/CFHost.c b/src/Host/CFHost.c
+index 91c0d0fbfbabdafbde793f095ddd08dac3def3a6..36eee295de0d352f2c8d8680370599702ae02078 100644
+--- a/src/Host/CFHost.c
++++ b/src/Host/CFHost.c
+@@ -85,6 +85,66 @@
+ #include <netdb_async.h>
+ #include <SystemConfiguration/SystemConfiguration.h>	/* for SCNetworkReachability and flags */
+ #include <CoreFoundation/CFMachPort.h>
++#include <arpa/inet.h>
++#include <dispatch/dispatch.h>
++#include <string.h>
++#include <elfcalls/elfcalls.h>
++
++extern void *elfcalls_get_pointer(void);
++
++typedef struct psl_ctx_st psl_ctx_t;
++
++CF_EXPORT Boolean _CFHostIsDomainTopLevel(CFStringRef domain)
++{
++    if (!domain)
++        return false;
++
++    char host[1024];
++    CFMutableStringRef name = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, domain);
++    if (!name)
++        return true;
++    CFStringLowercase(name, NULL);
++    Boolean converted = CFStringGetCString(name, host, sizeof(host), kCFStringEncodingUTF8);
++    CFRelease(name);
++    if (!converted)
++        return true;
++
++    char *suffix = host + (host[0] == '.');
++    size_t length = strlen(suffix);
++    if (length && suffix[length - 1] == '.')
++        suffix[--length] = '\0';
++    if (!length)
++        return false;
++    if (*suffix == '[' && suffix[length - 1] == ']') {
++        ++suffix;
++        suffix[length - 2] = '\0';
++    }
++    struct in_addr ipv4;
++    struct in6_addr ipv6;
++    if (inet_pton(AF_INET, suffix, &ipv4) == 1 || inet_pton(AF_INET6, suffix, &ipv6) == 1)
++        return false;
++
++    static dispatch_once_t once;
++    static const psl_ctx_t *context;
++    static int (*isPublicSuffix)(const psl_ctx_t *, const char *);
++    dispatch_once(&once, ^{
++        const struct elf_calls *calls = elfcalls_get_pointer();
++        if (!calls)
++            return;
++        void *library = calls->dlopen("libpsl.so.5");
++        if (!library)
++            return;
++        const psl_ctx_t *(*builtinContext)(void) = calls->dlsym(library, "psl_builtin");
++        isPublicSuffix = calls->dlsym(library, "psl_is_public_suffix");
++        if (builtinContext && isPublicSuffix)
++            context = builtinContext();
++        if (!context)
++            calls->dlclose(library);
++    });
++
++    // Without a suffix database, treat a DNS name as a boundary.
++    return !context || isPublicSuffix(context, suffix);
++}
+ 
+ #if 0
+ #pragma mark -
 diff --git a/src/URL/CFURLCache.c b/src/URL/CFURLCache.c
 index d33535b2b57564e4446ccf24d54aa41781bbdea1..93a26811b0d7fa706eb5f0c8e0ec5b08eb202bee 100644
 --- a/src/URL/CFURLCache.c
@@ -112,3 +345,771 @@ index d33535b2b57564e4446ccf24d54aa41781bbdea1..93a26811b0d7fa706eb5f0c8e0ec5b08
          CFRelease(nsCache);
      } else {
          _CFURLCacheRemoveAllCachedResponses(cache);
+diff --git a/src/URL/CFURLConnection.c b/src/URL/CFURLConnection.c
+index fdc7bc73f831236f01b1ab41d764e162b28902e4..5116e1f9099c89107f330f5288376f62c2a5b997 100644
+--- a/src/URL/CFURLConnection.c
++++ b/src/URL/CFURLConnection.c
+@@ -140,6 +140,7 @@ struct _CFURLConnection {
+     Boolean valid;
+     Boolean streamValid;
+     Boolean finished;
++    Boolean ephemeralStorage;
+ 
+     CFHTTPMessageRef message;
+     CFURLRequestRef request;
+@@ -320,13 +321,16 @@ static void openConnection(struct _CFURLConnection * connection) {
+     if (replayCached(connection)) {
+         return;
+     }
+-    CFDictionaryRef cookiesHeaderFields = CFHTTPCookieStorageCopyRequestHeaderFieldsForURL(CFHTTPCookieStorageGetDefault(), CFURLRequestGetURL(connection->request));
++    CFDictionaryRef cookiesHeaderFields = !connection->ephemeralStorage && CFURLRequestShouldHandleCookes(connection->request)
++        ? CFHTTPCookieStorageCopyRequestHeaderFieldsForURL(CFHTTPCookieStorageGetDefault(), CFURLRequestGetURL(connection->request))
++        : NULL;
+     if (cookiesHeaderFields != NULL) {
+         CFMutableURLRequestRef alteredRequest = CFURLRequestCreateMutableCopy(kCFAllocatorDefault, connection->request);
+         CFURLRequestAddValueForHTTPField(alteredRequest, CFSTR("Cookie"), CFDictionaryGetValue(cookiesHeaderFields, CFSTR("Cookie")));
+         CFRelease(connection->request);
+         connection->request = alteredRequest;
+         CFHTTPMessageSetHeaderFieldValue(connection->message, CFSTR("Cookie"), CFDictionaryGetValue(cookiesHeaderFields, CFSTR("Cookie")));
++        CFRelease(cookiesHeaderFields);
+     };
+ 
+     connection->streamValid = true;
+@@ -495,7 +499,8 @@ static void readStreamEvent(CFReadStreamRef stream, CFStreamEventType type, void
+         if (message != NULL && CFHTTPMessageIsHeaderComplete(message)) {
+             CFURLRef finalUrl = CFReadStreamCopyProperty(stream, kCFStreamPropertyHTTPFinalURL);
+             CFURLResponseRef response = CFURLResponseCreateWithCFHTTPMessage(kCFAllocatorDefault, finalUrl, message);
+-            CFHTTPCookieStorageSetCookiesWithResponseHeaderFields(CFHTTPCookieStorageGetDefault(), CFURLResponseGetHeaderFields(response), finalUrl);
++            if (!connection->ephemeralStorage && CFURLRequestShouldHandleCookes(connection->request))
++                CFHTTPCookieStorageSetCookiesWithResponseHeaderFields(CFHTTPCookieStorageGetDefault(), CFURLResponseGetHeaderFields(response), finalUrl);
+ 
+             UInt32 statusCode = CFHTTPMessageGetResponseStatusCode(message);
+ 
+@@ -712,6 +717,7 @@ CFURLConnectionRef CFURLConnectionCreate(CFAllocatorRef allocator, CFURLRequestR
+     connection->finished = false;
+ 
+     connection->request = (CFURLRequestRef)CFRetain(request);
++    connection->ephemeralStorage = _CFURLRequestUsesEphemeralStorage(request);
+ 
+     if (ctx == NULL) {
+         ctx = &defaultContext;
+@@ -1304,7 +1310,7 @@ static void debugLog(const char* tag, CFStringRef format, ...) {
+ }
+ 
+ static void startCaching(struct _CFURLConnection *connection) {
+-    if (connection->cachingState != kCachingStateNotCaching) {
++    if (connection->ephemeralStorage || connection->cachingState != kCachingStateNotCaching) {
+         return;
+     }
+ 
+@@ -1423,6 +1429,8 @@ static void finishCaching(struct _CFURLConnection *connection) {
+ }
+ 
+ static Boolean replayCached(struct _CFURLConnection *connection) {
++    if (connection->ephemeralStorage)
++        return false;
+     Boolean result = false;
+ 
+     CFCachedURLResponseRef cachedResponse = NULL;
+diff --git a/src/URL/CFURLRequest.c b/src/URL/CFURLRequest.c
+index 637a67d729434e4fd9fdb45283d9413652bb2dc3..fa6778f63e7c9de1eba312a19ff6ff66fa26101e 100644
+--- a/src/URL/CFURLRequest.c
++++ b/src/URL/CFURLRequest.c
+@@ -43,6 +43,7 @@ struct _CFURLRequest {
+ 
+     Boolean _allowCellularAccess;
+     Boolean _shouldHandleCookies;
++    Boolean _ephemeralStorage;
+     Boolean _shouldUseHTTPPipelining;
+ 
+     Boolean _mutable;
+@@ -353,6 +354,14 @@ Boolean CFURLRequestShouldHandleCookes(CFURLRequestRef request) {
+     return request->_shouldHandleCookies;
+ }
+ 
++Boolean _CFURLRequestUsesEphemeralStorage(CFURLRequestRef request) {
++    return request->_ephemeralStorage;
++}
++
++void _CFURLRequestSetEphemeralStorage(CFMutableURLRequestRef request) {
++    request->_ephemeralStorage = true;
++}
++
+ Boolean CFURLRequestShouldUseHTTPPipelining(CFURLRequestRef request) {
+     return request->_shouldUseHTTPPipelining;
+ }
+@@ -414,6 +423,7 @@ CFMutableURLRequestRef CFURLRequestCreateMutableCopy(CFAllocatorRef allocator, C
+ 
+     newReq->_allowCellularAccess = request->_allowCellularAccess;
+     newReq->_shouldHandleCookies = request->_shouldHandleCookies;
++    newReq->_ephemeralStorage = request->_ephemeralStorage;
+     newReq->_shouldUseHTTPPipelining = request->_shouldUseHTTPPipelining;
+ 
+     newReq->_mutable = true;
+diff --git a/src/URL/NSCFURLSession.m b/src/URL/NSCFURLSession.m
+index 95a726b4b1513e84ff220aea2aa1711c75f3aed7..cabae9ea090cd06de25946b7c014e0eac2face33 100644
+--- a/src/URL/NSCFURLSession.m
++++ b/src/URL/NSCFURLSession.m
+@@ -6,21 +6,320 @@
+ //
+ 
+ #import "NSCFURLSession.h"
++#import "NSURLRequestInternal.h"
++#import "NSURLSessionConfigurationInternal.h"
+ 
+ #import <Foundation/NSData.h>
+ #import <Foundation/NSOperation.h>
++#import <Foundation/NSSet.h>
++
++#import <Foundation/NSFileManager.h>
++#import <Foundation/NSPathUtilities.h>
++#import <Foundation/NSURL.h>
++#import <Foundation/NSURLConnection.h>
++#import <Foundation/NSURLError.h>
++#import <Foundation/NSURLResponse.h>
++#include <Block.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++typedef void (^DownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
++typedef void (^DataCompletion)(NSData *, NSURLResponse *, NSError *);
++
++@interface __NSCFURLSession (DownloadTasks)
++- (void)taskDidComplete:(NSURLSessionTask *)task;
++@end
++
++@interface __NSCFURLSessionDataTask : NSURLSessionDataTask {
++    __NSCFURLSession *_session;
++    NSURLRequest *_request;
++    DataCompletion _completion;
++    NSURLSessionTaskState _state;
++    NSURLResponse *_response;
++    NSError *_error;
++}
++- (instancetype)initWithSession:(__NSCFURLSession *)session request:(NSURLRequest *)request completion:(DataCompletion)completion;
++@end
++
++@implementation __NSCFURLSessionDataTask
++
++- (instancetype)initWithSession:(__NSCFURLSession *)session request:(NSURLRequest *)request completion:(DataCompletion)completion
++{
++    self = [super init];
++    if (self) {
++        _session = [session retain];
++        _request = [request copy];
++        _completion = Block_copy(completion);
++        _state = NSURLSessionTaskStateSuspended;
++    }
++    return self;
++}
++
++- (NSURLRequest *)originalRequest { return _request; }
++- (NSURLRequest *)currentRequest { return _request; }
++- (NSURLSessionTaskState)state { @synchronized (self) { return _state; } }
++- (NSURLResponse *)response { @synchronized (self) { return [[_response retain] autorelease]; } }
++- (NSError *)error { @synchronized (self) { return [[_error retain] autorelease]; } }
++
++- (void)finishWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error
++{
++    @synchronized (self) {
++        if (_state == NSURLSessionTaskStateCompleted)
++            return;
++        if (_state == NSURLSessionTaskStateCanceling) {
++            data = nil;
++            response = nil;
++            error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
++        }
++        _response = [response retain];
++        _error = [error retain];
++        _state = NSURLSessionTaskStateCompleted;
++    }
++    [[_session delegateQueue] addOperationWithBlock:^{
++        if (_completion) {
++            _completion(data, response, error);
++        } else {
++            id<NSURLSessionDataDelegate> delegate = (id)[_session delegate];
++            if (data && [delegate respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)])
++                [delegate URLSession:(NSURLSession *)_session dataTask:self didReceiveData:data];
++            if ([delegate respondsToSelector:@selector(URLSession:task:didCompleteWithError:)])
++                [delegate URLSession:(NSURLSession *)_session task:self didCompleteWithError:error];
++        }
++        [_session taskDidComplete:self];
++    }];
++}
++
++- (void)resume
++{
++    @synchronized (self) {
++        if (_state != NSURLSessionTaskStateSuspended)
++            return;
++        _state = NSURLSessionTaskStateRunning;
++    }
++    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
++        @autoreleasepool {
++            NSURLResponse *response = nil;
++            NSError *error = nil;
++            NSData *data = [NSURLConnection sendSynchronousRequest:_request returningResponse:&response error:&error];
++            [self finishWithData:data response:response error:error];
++        }
++    });
++}
++
++- (void)cancel
++{
++    @synchronized (self) {
++        if (_state == NSURLSessionTaskStateCompleted || _state == NSURLSessionTaskStateCanceling)
++            return;
++        _state = NSURLSessionTaskStateCanceling;
++    }
++    [self finishWithData:nil response:nil error:nil];
++}
++
++- (void)dealloc
++{
++    [_session release];
++    [_request release];
++    [_response release];
++    [_error release];
++    Block_release(_completion);
++    [super dealloc];
++}
++
++@end
++
++@interface __NSCFURLSessionDownloadTask : NSURLSessionDownloadTask {
++    __NSCFURLSession *_session;
++    NSURLRequest *_request;
++    DownloadCompletion _completion;
++    NSURLSessionTaskState _state;
++    NSURLResponse *_response;
++    NSError *_error;
++    BOOL _started;
++}
++- (instancetype)initWithSession:(__NSCFURLSession *)session
++                        request:(NSURLRequest *)request
++                     completion:(DownloadCompletion)completion;
++- (void)finishWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error;
++@end
++
++@implementation __NSCFURLSessionDownloadTask
++
++- (instancetype)initWithSession:(__NSCFURLSession *)session
++                        request:(NSURLRequest *)request
++                     completion:(DownloadCompletion)completion
++{
++    if ((self = [super init])) {
++        _session = [session retain];
++        _request = [request copy];
++        _completion = Block_copy(completion);
++        _state = NSURLSessionTaskStateSuspended;
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    [_session release];
++    [_request release];
++    Block_release(_completion);
++    [_response release];
++    [_error release];
++    [super dealloc];
++}
++
++- (NSURLRequest *)originalRequest { return _request; }
++- (NSURLRequest *)currentRequest { return _request; }
++
++- (NSURLSessionTaskState)state
++{
++    @synchronized (self) { return _state; }
++}
++
++- (NSURLResponse *)response
++{
++    @synchronized (self) { return [[_response retain] autorelease]; }
++}
++
++- (NSError *)error
++{
++    @synchronized (self) { return [[_error retain] autorelease]; }
++}
++
++- (void)resume
++{
++    @synchronized (self) {
++        if (_state != NSURLSessionTaskStateSuspended)
++            return;
++        _state = NSURLSessionTaskStateRunning;
++        if (_started)
++            return;
++        _started = YES;
++    }
++
++    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
++        @autoreleasepool {
++            NSURLResponse *response = nil;
++            NSError *error = nil;
++            NSData *data = nil;
++            if (_request) {
++                data = [NSURLConnection sendSynchronousRequest:_request
++                                              returningResponse:&response error:&error];
++            } else {
++                error = [NSError errorWithDomain:NSURLErrorDomain
++                                            code:NSURLErrorUnsupportedURL userInfo:nil];
++            }
++            [self finishWithData:data response:response error:error];
++        }
++    });
++}
++
++- (void)suspend
++{
++    @synchronized (self) {
++        if (_state == NSURLSessionTaskStateRunning)
++            _state = NSURLSessionTaskStateSuspended;
++    }
++}
++
++- (void)cancel
++{
++    @synchronized (self) {
++        if (_state == NSURLSessionTaskStateCompleted || _state == NSURLSessionTaskStateCanceling)
++            return;
++        _state = NSURLSessionTaskStateCanceling;
++    }
++    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
++        [self finishWithData:nil response:nil error:nil];
++    });
++}
++
++- (void)cancelByProducingResumeData:(void (^)(NSData *))completion
++{
++    [self cancel];
++    if (completion)
++        completion(nil);
++}
++
++- (void)finishWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error
++{
++    @synchronized (self) {
++        if (_state == NSURLSessionTaskStateCompleted)
++            return;
++        if (_state == NSURLSessionTaskStateCanceling) {
++            data = nil;
++            error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
++        }
++        _state = NSURLSessionTaskStateCompleted;
++        _response = [response retain];
++    }
++
++    NSURL *location = nil;
++    if (!error && data) {
++        NSString *template = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NSURLSession.XXXXXX"];
++        char *path = strdup([template fileSystemRepresentation]);
++        int fd = path ? mkstemp(path) : -1;
++        if (fd >= 0) {
++            close(fd);
++            NSString *filename = [[NSFileManager defaultManager]
++                stringWithFileSystemRepresentation:path length:strlen(path)];
++            if ([data writeToFile:filename options:0 error:&error])
++                location = [NSURL fileURLWithPath:filename];
++            else
++                unlink(path);
++        } else {
++            error = [NSError errorWithDomain:NSURLErrorDomain
++                                        code:NSURLErrorCannotCreateFile userInfo:nil];
++        }
++        free(path);
++    }
++    if (!error && !location)
++        error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorUnknown userInfo:nil];
++
++    @synchronized (self) {
++        _error = [error retain];
++    }
++    void (^deliver)(void) = ^{
++        @try {
++            id<NSURLSessionDownloadDelegate> delegate = (id)_session.delegate;
++            if (_completion) {
++                _completion(location, response, error);
++            } else {
++                if (location && [delegate respondsToSelector:@selector(URLSession:downloadTask:didFinishDownloadingToURL:)])
++                    [delegate URLSession:(NSURLSession *)_session downloadTask:self didFinishDownloadingToURL:location];
++                if ([delegate respondsToSelector:@selector(URLSession:task:didCompleteWithError:)])
++                    [delegate URLSession:(NSURLSession *)_session task:self didCompleteWithError:error];
++            }
++        } @finally {
++            if (location)
++                [[NSFileManager defaultManager] removeItemAtURL:location error:NULL];
++            [_session taskDidComplete:self];
++        }
++    };
++    if (_session.delegateQueue)
++        [_session.delegateQueue addOperationWithBlock:deliver];
++    else
++        deliver();
++}
+ 
+-@implementation __NSCFURLSessionConfiguration
+ @end
+ 
+ @implementation __NSCFURLSession
+ 
++@synthesize delegateQueue = _delegateQueue;
++@synthesize delegate = _delegate;
++
++- (NSURLSessionConfiguration *)configuration
++{
++    return [[_nsCFConfig copy] autorelease];
++}
++
+ + (NSURLSession *)sharedSession
+ {
+     static dispatch_once_t once = 0L;
+     static NSURLSession *sharedSession = nil;
+     dispatch_once(&once, ^{
+-        sharedSession = (NSURLSession *)[[__NSCFURLSession alloc] initWithConfiguration:(NSURLSessionConfiguration *)[__NSCFURLSessionConfiguration defaultSessionConfiguration] delegate:nil delegateQueue:nil];
++        sharedSession = (NSURLSession *)[[__NSCFURLSession alloc] initWithConfiguration:(NSURLSessionConfiguration *)[NSURLSessionConfiguration defaultSessionConfiguration] delegate:nil delegateQueue:nil];
+     });
+     return sharedSession;
+ }
+@@ -55,13 +354,104 @@
+             [self release];
+             return nil;
+         }
+-        _nsCFConfig = (__NSCFURLSessionConfiguration *)[configuration retain];
+-        _delegateQueue = [queue retain];
+-        _delegate = delegate;
++        _nsCFConfig = [configuration copy];
++        _delegateQueue = queue ? [queue retain] : [[NSOperationQueue alloc] init];
++        if (!queue)
++            [_delegateQueue setMaxConcurrentOperationCount:1];
++        _delegate = [delegate retain];
++        _downloadTasks = [[NSMutableSet alloc] init];
+     }
+     return self;
+ }
+ 
++- (void)dealloc
++{
++    [_nsCFConfig release];
++    [_downloadTasks release];
++    [_delegateQueue release];
++    [_delegate release];
++    [super dealloc];
++}
++
++- (NSURLRequest *)requestUsingConfiguration:(NSURLRequest *)request
++{
++    if (!request)
++        return nil;
++    NSMutableURLRequest *configured = [[request mutableCopy] autorelease];
++    if (request.cachePolicy == NSURLRequestUseProtocolCachePolicy)
++        configured.cachePolicy = _nsCFConfig.requestCachePolicy;
++    if (request.timeoutInterval == 60)
++        configured.timeoutInterval = _nsCFConfig.timeoutIntervalForRequest;
++    if (!_nsCFConfig.HTTPShouldSetCookies)
++        configured.HTTPShouldHandleCookies = NO;
++    if ([_nsCFConfig _usesEphemeralStorage])
++        _CFURLRequestSetEphemeralStorage((CFMutableURLRequestRef)[configured _CFURLRequest]);
++    NSDictionary *headers = _nsCFConfig.HTTPAdditionalHeaders;
++    for (NSString *field in headers) {
++        if (![configured valueForHTTPHeaderField:field])
++            [configured setValue:headers[field] forHTTPHeaderField:field];
++    }
++    return configured;
++}
++
++- (NSURLSessionDownloadTask *)newDownloadTaskWithRequest:(NSURLRequest *)request
++                                              completion:(DownloadCompletion)completion
++{
++    @synchronized (self) {
++        if (_invalid)
++            return nil;
++        NSURLSessionDownloadTask *task = [[__NSCFURLSessionDownloadTask alloc]
++            initWithSession:self request:[self requestUsingConfiguration:request] completion:completion];
++        [_downloadTasks addObject:task];
++        return task;
++    }
++}
++
++- (void)notifyInvalidatedIfIdle
++{
++    id<NSURLSessionDelegate> delegate = nil;
++    @synchronized (self) {
++        if (_invalid && ![_downloadTasks count]) {
++            delegate = [_delegate autorelease];
++            _delegate = nil;
++        }
++    }
++    if ([delegate respondsToSelector:@selector(URLSession:didBecomeInvalidWithError:)]) {
++        [_delegateQueue addOperationWithBlock:^{
++            [delegate URLSession:self didBecomeInvalidWithError:nil];
++        }];
++    }
++}
++
++- (void)taskDidComplete:(NSURLSessionTask *)task
++{
++    @synchronized (self) {
++        [_downloadTasks removeObject:task];
++    }
++    [self notifyInvalidatedIfIdle];
++}
++
++- (void)finishTasksAndInvalidate
++{
++    @synchronized (self) {
++        _invalid = YES;
++    }
++    [self notifyInvalidatedIfIdle];
++}
++
++- (void)invalidateAndCancel
++{
++    NSSet *tasks;
++    @synchronized (self) {
++        _invalid = YES;
++        tasks = [_downloadTasks copy];
++    }
++    for (NSURLSessionTask *task in tasks)
++        [task cancel];
++    [tasks release];
++    [self notifyInvalidatedIfIdle];
++}
++
+ - (void)delegate_didFinishEventsForBackgroundURLSession
+ {
+     if ([self can_delegate_didFinishEventsForBackgroundURLSession])
+@@ -299,9 +689,9 @@
+     return [self downloadTaskWithResumeData:resumeData completionHandler:nil];
+ }
+ 
+-- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler
++- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData completionHandler:(void (^)(NSURL *location, NSURLResponse *response, NSError *error))completionHandler
+ {
+-    NSURLSessionDownloadTask *task = [[NSURLSessionDownloadTask alloc] initWithResumeData:resumeData completionHandler:completionHandler];
++    NSURLSessionDownloadTask *task = [self newDownloadTaskWithRequest:nil completion:completionHandler];
+ 
+     return [task autorelease];
+ }
+@@ -311,7 +701,7 @@
+     return [self downloadTaskWithURL:url completionHandler:nil];
+ }
+ 
+-- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler
++- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSURL *location, NSURLResponse *response, NSError *error))completionHandler
+ {
+     return [self downloadTaskWithRequest:[NSURLRequest requestWithURL:url] completionHandler:completionHandler];
+ }
+@@ -321,9 +711,9 @@
+     return [self downloadTaskWithRequest:request completionHandler:nil];
+ }
+ 
+-- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler
++- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURL *location, NSURLResponse *response, NSError *error))completionHandler
+ {
+-    NSURLSessionDownloadTask *task = [[NSURLSessionDownloadTask alloc] initWithCompletionHandler:completionHandler];
++    NSURLSessionDownloadTask *task = [self newDownloadTaskWithRequest:request completion:completionHandler];
+ 
+     return [task autorelease];
+ }
+@@ -364,7 +754,14 @@
+ 
+ - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler
+ {
+-    return [[[NSURLSessionDataTask alloc] initWithRequest:request completionHandler:completionHandler] autorelease];
++    @synchronized (self) {
++        if (_invalid || !request)
++            return nil;
++        NSURLSessionDataTask *task = [[[__NSCFURLSessionDataTask alloc]
++            initWithSession:self request:[self requestUsingConfiguration:request] completion:completionHandler] autorelease];
++        [_downloadTasks addObject:task];
++        return task;
++    }
+ }
+ 
+ - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
+@@ -374,9 +771,7 @@
+ 
+ - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler
+ {
+-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+-    [request setHTTPMethod:@"POST"];
+-    return [self dataTaskWithRequest:request completionHandler:completionHandler];
++    return [self dataTaskWithRequest:[NSURLRequest requestWithURL:url] completionHandler:completionHandler];
+ }
+ 
+ - (NSURLSessionDataTask *)dataTaskWithHTTPGetRequest:(NSURL *)url
+diff --git a/src/URL/NSURLRequest.m b/src/URL/NSURLRequest.m
+index 571435d8bf0a860a50d61b8f614b719187be9fd7..95e1c70f1e54510b084f6b460a0df0cbb99912ba 100644
+--- a/src/URL/NSURLRequest.m
++++ b/src/URL/NSURLRequest.m
+@@ -118,19 +118,7 @@ static NSTimeInterval defaultTimeout = 60.0;
+ 
+ static CFURLRequestRef _CFURLRequestMutableCopyFromNSURLRequest(NSURLRequest *self)
+ {
+-    CFURLRef url = CFURLRequestGetURL(self->_internal->request);
+-    CFURLRequestCachePolicy policy = CFURLRequestGetCachePolicy(self->_internal->request);
+-    CFTimeInterval timeout = CFURLRequestGetTimeout(self->_internal->request);
+-    CFURLRequestRef req = CFURLRequestCreate(kCFAllocatorDefault, url, policy, timeout);
+-    _CFURLSetMutable(req, true);
+-    CFURLRequestSetHTTPBody((CFMutableURLRequestRef)req, CFURLRequestGetHTTPBody(self->_internal->request));
+-    CFStringRef method = CFURLRequestCopyHTTPMethod(self->_internal->request);
+-    if (method != nil) {
+-        CFURLRequestSetHTTPMethod((CFMutableURLRequestRef)req, method);
+-        CFRelease(method);
+-    }
+-    CFURLRequestSetHTTPFields((CFMutableURLRequestRef)req, CFURLRequestCopyHTTPFields(self->_internal->request), CFURLRequestCopyHTTPValues(self->_internal->request));
+-    return req;
++    return CFURLRequestCreateMutableCopy(kCFAllocatorDefault, [self _CFURLRequest]);
+ }
+ 
+ - (id)copyWithZone:(NSZone *)zone
+@@ -203,10 +191,18 @@ static CFURLRequestRef _CFURLRequestMutableCopyFromNSURLRequest(NSURLRequest *se
+ 
+ @implementation NSMutableURLRequest
+ 
++- (id)copyWithZone:(NSZone *)zone
++{
++    // The Swift Foundation URLRequest bridge copies its backing request
++    // and casts the copy to NSMutableURLRequest.
++    return [self mutableCopyWithZone:zone];
++}
++
+ - (id)_initWithCFURLRequest:(CFURLRequestRef)req
+ {
+     CFMutableURLRequestRef request = (CFMutableURLRequestRef)CFURLRequestCreateMutableCopy(kCFAllocatorDefault, req);
+     self = [super _initWithCFURLRequest:request];
++    CFRelease(request);
+     return self;
+ }
+ 
+diff --git a/src/URL/NSURLSession.m b/src/URL/NSURLSession.m
+index 39367a5e6da392f3cbbb1beba9247d873e34701d..8a41a1cada1f35d31cd0368140649e8cb6a512df 100644
+--- a/src/URL/NSURLSession.m
++++ b/src/URL/NSURLSession.m
+@@ -6,21 +6,29 @@
+ //
+ 
+ #import <Foundation/NSURLSession.h>
+-#import <objc/runtime.h>
++#import "NSCFURLSession.h"
++#import "NSURLSessionConfigurationInternal.h"
+ 
+ const int64_t NSURLSessionTransferSizeUnknown = -1LL;
+ NSString* const NSURLSessionDownloadTaskResumeData = @"NSURLSessionDownloadTaskResumeData";
+ 
+ @implementation NSURLSession
+ 
+-+ (void)initialize
+++ (NSURLSession *)sharedSession
+ {
+-    static dispatch_once_t once = 0L;
+-    dispatch_once(&once, ^{
+-        Class cls = objc_lookUpClass("__NSCFURLSession");
+-        assert(cls != Nil);
+-        class_setSuperclass(self, cls);
+-    });
++    return [__NSCFURLSession sharedSession];
++}
++
+++ (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration
++{
++    return [__NSCFURLSession sessionWithConfiguration:configuration];
++}
++
+++ (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration
++                                  delegate:(id<NSURLSessionDelegate>)delegate
++                             delegateQueue:(NSOperationQueue *)queue
++{
++    return [__NSCFURLSession sessionWithConfiguration:configuration delegate:delegate delegateQueue:queue];
+ }
+ 
+ @end
+@@ -39,14 +47,68 @@ NSString* const NSURLSessionDownloadTaskResumeData = @"NSURLSessionDownloadTaskR
+ 
+ @implementation NSURLSessionConfiguration
+ 
+-static NSURLSessionConfiguration *_defaultSessionConfiguration = nil;
++@synthesize requestCachePolicy = _requestCachePolicy, timeoutIntervalForRequest = _timeoutIntervalForRequest;
++@synthesize timeoutIntervalForResource = _timeoutIntervalForResource, networkServiceType = _networkServiceType;
++@synthesize allowsCellularAccess = _allowsCellularAccess, discretionary = _discretionary;
++@synthesize sessionSendsLaunchEvents = _sessionSendsLaunchEvents, connectionProxyDictionary = _connectionProxyDictionary;
++@synthesize TLSMinimumSupportedProtocol = _TLSMinimumSupportedProtocol, TLSMaximumSupportedProtocol = _TLSMaximumSupportedProtocol;
++@synthesize HTTPShouldUsePipelining = _HTTPShouldUsePipelining, HTTPShouldSetCookies = _HTTPShouldSetCookies;
++@synthesize HTTPCookieAcceptPolicy = _HTTPCookieAcceptPolicy, HTTPAdditionalHeaders = _HTTPAdditionalHeaders;
++@synthesize HTTPMaximumConnectionsPerHost = _HTTPMaximumConnectionsPerHost, HTTPCookieStorage = _HTTPCookieStorage;
++@synthesize URLCredentialStorage = _URLCredentialStorage, URLCache = _URLCache, protocolClasses = _protocolClasses;
+ 
+-+ (NSURLSessionConfiguration *)defaultSessionConfiguration {
+-	if (_defaultSessionConfiguration == nil) {
+-		_defaultSessionConfiguration = [[NSURLSessionConfiguration alloc] init];
+-	}
++- (instancetype)init
++{
++    self = [super init];
++    if (self) {
++        _timeoutIntervalForRequest = 60;
++        _timeoutIntervalForResource = 604800;
++        _allowsCellularAccess = YES;
++        _HTTPShouldSetCookies = YES;
++        _HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain;
++        _HTTPMaximumConnectionsPerHost = 6;
++    }
++    return self;
++}
+ 
+-	return _defaultSessionConfiguration;
+++ (NSURLSessionConfiguration *)defaultSessionConfiguration
++{
++    return [[[self alloc] init] autorelease];
++}
++
+++ (NSURLSessionConfiguration *)ephemeralSessionConfiguration
++{
++    NSURLSessionConfiguration *configuration = [self defaultSessionConfiguration];
++    configuration->_ephemeral = YES;
++    configuration->_HTTPShouldSetCookies = NO;
++    configuration->_requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
++    return configuration;
++}
++
++- (NSString *)identifier { return nil; }
++- (BOOL)_usesEphemeralStorage { return _ephemeral; }
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    NSURLSessionConfiguration *copy = NSCopyObject(self, 0, zone);
++    copy->_connectionProxyDictionary = [_connectionProxyDictionary copy];
++    copy->_HTTPAdditionalHeaders = [_HTTPAdditionalHeaders copy];
++    copy->_HTTPCookieStorage = [_HTTPCookieStorage retain];
++    copy->_URLCredentialStorage = [_URLCredentialStorage retain];
++    copy->_URLCache = [_URLCache retain];
++    copy->_protocolClasses = [_protocolClasses copy];
++    return copy;
++}
++
++- (void)dealloc
++{
++    [_connectionProxyDictionary release];
++    [_HTTPAdditionalHeaders release];
++    [_HTTPCookieStorage release];
++    [_URLCredentialStorage release];
++    [_URLCache release];
++    [_protocolClasses release];
++    [super dealloc];
+ }
+ 
+ @end
+diff --git a/src/URL/NSURLSessionConfigurationInternal.h b/src/URL/NSURLSessionConfigurationInternal.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e9a9520f7c0c83ee70f2a6f2510283359be3b76
+--- /dev/null
++++ b/src/URL/NSURLSessionConfigurationInternal.h
+@@ -0,0 +1,5 @@
++#import <Foundation/NSURLSession.h>
++
++@interface NSURLSessionConfiguration (DarlingRequestStorage)
++- (BOOL)_usesEphemeralStorage;
++@end

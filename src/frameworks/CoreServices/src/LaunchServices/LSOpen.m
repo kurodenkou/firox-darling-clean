@@ -20,7 +20,62 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <LaunchServices/LaunchServices.h>
 #include <CarbonCore/MacErrors.h>
-#include <stdio.h>
+#include <limits.h>
+#include <spawn.h>
+#include <crt_externs.h>
+
+static OSStatus launchApplicationBundle(CFURLRef url, CFArrayRef arguments)
+{
+	CFBundleRef bundle = CFBundleCreate(NULL, url);
+	if (!bundle)
+		return kLSApplicationNotFoundErr;
+	CFURLRef executable = CFBundleCopyExecutableURL(bundle);
+	CFRelease(bundle);
+	if (!executable)
+		return kLSNoExecutableErr;
+
+	char path[PATH_MAX];
+	Boolean gotPath = CFURLGetFileSystemRepresentation(executable, true, (UInt8 *)path, sizeof(path));
+	CFRelease(executable);
+	if (!gotPath)
+		return kLSNoExecutableErr;
+
+	CFIndex count = arguments ? CFArrayGetCount(arguments) : 0;
+	char **argv = calloc((size_t)count + 2, sizeof(*argv));
+	if (!argv)
+		return memFullErr;
+	argv[0] = path;
+
+	OSStatus status = noErr;
+	for (CFIndex i = 0; i < count; i++) {
+		CFStringRef argument = CFArrayGetValueAtIndex(arguments, i);
+		if (CFGetTypeID(argument) != CFStringGetTypeID()) {
+			status = paramErr;
+			break;
+		}
+		CFIndex capacity = CFStringGetMaximumSizeForEncoding(CFStringGetLength(argument), kCFStringEncodingUTF8);
+		if (capacity < 0 || capacity == LONG_MAX) {
+			status = paramErr;
+			break;
+		}
+		argv[i + 1] = malloc((size_t)capacity + 1);
+		if (!argv[i + 1]) {
+			status = memFullErr;
+			break;
+		}
+		if (!CFStringGetCString(argument, argv[i + 1], capacity + 1, kCFStringEncodingUTF8)) {
+			status = paramErr;
+			break;
+		}
+	}
+
+	if (status == noErr && posix_spawn(NULL, path, NULL, NULL, argv, *_NSGetEnviron()) != 0)
+		status = kLSNoExecutableErr;
+	for (CFIndex i = 0; i < count; i++)
+		free(argv[i + 1]);
+	free(argv);
+	return status;
+}
 
 extern CFURLRef _LSCopyRegisteredApplicationURLForRef(const FSRef* reference);
 
@@ -78,7 +133,17 @@ LSOpenURLsWithRole(
 				return status;
 			continue;
 		}
-		return unimpErr;
+		if (inAppParams && inAppParams->application)
+			return unimpErr;
+		CFStringRef extension = CFURLCopyPathExtension(url);
+		Boolean isBundle = extension && CFStringCompare(extension, CFSTR("app"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+		if (extension)
+			CFRelease(extension);
+		if (!isBundle)
+			return unimpErr;
+		OSStatus status = launchApplicationBundle(url, inAppParams ? inAppParams->argv : NULL);
+		if (status != noErr)
+			return status;
 	}
 	return noErr;
 }

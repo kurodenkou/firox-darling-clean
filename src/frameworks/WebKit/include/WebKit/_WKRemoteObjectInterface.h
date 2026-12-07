@@ -19,6 +19,18 @@
 
 #include <Foundation/Foundation.h>
 
-@interface _WKRemoteObjectInterface : NSObject
+@interface _WKRemoteObjectInterface : NSObject {
+    Protocol *_protocol;
+    NSString *_identifier;
+    NSMutableDictionary *_argumentClasses;
+}
++ (instancetype)remoteObjectInterfaceWithProtocol:(Protocol *)protocol;
+- (instancetype)initWithProtocol:(Protocol *)protocol identifier:(NSString *)identifier;
+@property (readonly, nonatomic) Protocol *protocol;
+@property (readonly, nonatomic, copy) NSString *identifier;
+- (NSSet *)classesForSelector:(SEL)selector argumentIndex:(NSUInteger)index ofReply:(BOOL)ofReply;
+- (void)setClasses:(NSSet *)classes forSelector:(SEL)selector argumentIndex:(NSUInteger)index ofReply:(BOOL)ofReply;
+- (NSSet *)classesForSelector:(SEL)selector argumentIndex:(NSUInteger)index;
+- (void)setClasses:(NSSet *)classes forSelector:(SEL)selector argumentIndex:(NSUInteger)index;
 
 @end
