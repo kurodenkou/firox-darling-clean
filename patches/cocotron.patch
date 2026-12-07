@@ -1111,10 +1111,10 @@ index 50961015d71b34482da11835dc1f5c653fd10cd5..e78200553255f7a4a3ea1d23b74ef949
      return _focusStack;
  }
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
-index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f851967f013c3 100644
+index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..3eeafdd663c8831c5faa5c4be7dc73b76e0ccff0 100644
 --- a/AppKit/NSImage.m
 +++ b/AppKit/NSImage.m
-@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -23,11 +23,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <AppKit/NSCustomImageRep.h>
  #import <AppKit/NSEPSImageRep.h>
  #import <AppKit/NSGraphicsContextFunctions.h>
@@ -1122,7 +1122,13 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f8519
  #import <AppKit/NSImage.h>
  #import <AppKit/NSImageRep.h>
  #import <AppKit/NSPDFImageRep.h>
-@@ -280,8 +281,166 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+ #import <AppKit/NSPasteboard.h>
+ #import <AppKit/NSRaise.h>
++#import <Foundation/NSAffineTransform.h>
+ #import <Foundation/NSKeyedArchiver.h>
+ 
+ NSImageName const NSImageNameActionTemplate = @"NSActionTemplate";
+@@ -280,8 +282,166 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  }
  @end
  
@@ -1289,7 +1295,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f8519
  + (NSArray *) imageFileTypes {
      return [self imageUnfilteredFileTypes];
  }
-@@ -366,6 +525,11 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -366,6 +526,11 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
          }
      }
  
@@ -1301,7 +1307,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f8519
      // Cocoa AppKit always returns the same shared cached image
      return image;
  }
-@@ -543,6 +707,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -543,6 +708,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  
  - (void) dealloc {
      [_name release];
@@ -1309,7 +1315,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f8519
      [_backgroundColor release];
      [_representations release];
      [super dealloc];
-@@ -552,6 +717,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -552,6 +718,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      NSImage *result = NSCopyObject(self, 0, zone);
  
      result->_name = [_name copy];
@@ -1317,6 +1323,71 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..ce66a7ef9b7d0c1a3e335ff85e0f8519
      result->_backgroundColor = [_backgroundColor copy];
      result->_representations = [_representations mutableCopy];
  
+@@ -1142,12 +1309,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+           operation: (NSCompositingOperation) operation
+            fraction: (CGFloat) fraction
+ {
++    [self _drawInRect: rect fromRect: source operation: operation
++             fraction: fraction representationSize: rect.size];
++}
+ 
++- (void) _drawInRect: (NSRect) rect
++            fromRect: (NSRect) source
++           operation: (NSCompositingOperation) operation
++            fraction: (CGFloat) fraction
++  representationSize: (NSSize) representationSize
++{
+     // Keep a lid on any intermediate allocations while producing caches
+     NSAutoreleasePool *pool = [NSAutoreleasePool new];
+     NSImageRep *any = [[[self
+             _bestUncachedFallbackCachedRepresentationForDevice: nil
+-                                                          size: rect.size]
++                                                          size: representationSize]
+             retain] autorelease];
+     NSImageRep *cachedRep = nil;
+     CGContextRef context;
+@@ -1251,12 +1427,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+      respectFlipped: (BOOL) respectFlipped
+                  hints: (NSDictionary<NSString *, id> *) hints
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    NSGraphicsContext *context = [NSGraphicsContext currentContext];
++    CGContextRef port = [context graphicsPort];
++    if (!port || NSIsEmptyRect(rect))
++        return;
+ 
+-    [self drawInRect: rect
+-            fromRect: source
+-           operation: operation
+-            fraction: fraction];
++    NSSize representationSize = rect.size;
++    NSAffineTransform *transform = [hints objectForKey: NSImageHintCTM];
++    if ([transform isKindOfClass: [NSAffineTransform class]]) {
++        NSPoint x = [transform transformPoint: NSMakePoint(rect.size.width, 0)];
++        NSPoint y = [transform transformPoint: NSMakePoint(0, rect.size.height)];
++        NSPoint origin = [transform transformPoint: NSZeroPoint];
++        representationSize = NSMakeSize(hypot(x.x - origin.x, x.y - origin.y),
++                                        hypot(y.x - origin.x, y.y - origin.y));
++    }
++
++    CGContextSaveGState(port);
++    @try {
++        NSNumber *interpolation = [hints objectForKey: NSImageHintInterpolation];
++        if ([interpolation isKindOfClass: [NSNumber class]])
++            [context setImageInterpolation: [interpolation integerValue]];
++        if (respectFlipped && [context isFlipped]) {
++            CGContextTranslateCTM(port, 0, NSMinY(rect) + NSMaxY(rect));
++            CGContextScaleCTM(port, 1, -1);
++        }
++        [self _drawInRect: rect fromRect: source operation: operation
++                 fraction: MIN(MAX(fraction, 0.0), 1.0)
++       representationSize: representationSize];
++    } @finally {
++        CGContextRestoreGState(port);
++    }
+ }
+ 
+ - (NSString *) description {
 diff --git a/AppKit/NSLayoutConstraint.m b/AppKit/NSLayoutConstraint.m
 index aa79e67594f9501bb9cb2d1eba5bad1418f29b50..5117a21d4c09e7df4b1321a25b5a83a4c414847f 100644
 --- a/AppKit/NSLayoutConstraint.m
