@@ -303,7 +303,7 @@ static FSEventStreamRef g_eventStream;
 	}
 }
 
--(BOOL)setupBundleID
+-(BOOL)setupBundleIDWithForceUpdate:(BOOL)forceUpdate
 {
 	NSURL* url = (NSURL*) CFBundleCopyBundleURL(_bundle);
 	NSString* path = [url path];
@@ -319,7 +319,7 @@ static FSEventStreamRef g_eventStream;
 
 		// Has the info dict changed?
 		uint32_t dbChecksum = [rs intForColumn:@"checksum"];
-		if (dbChecksum == newChecksum)
+		if (!forceUpdate && dbChecksum == newChecksum)
 		{
 			NSLog(@"Bundle at '%@' hasn't changed\n", path);
 			[rs close];
@@ -367,15 +367,17 @@ static FSEventStreamRef g_eventStream;
 
 -(void)process
 {
-	BOOL needsProcessing;
+	[self processWithForceUpdate:NO];
+}
 
-	[g_database beginTransaction];
-	needsProcessing = [self setupBundleID];
-
-	if (!needsProcessing)
+-(BOOL)processWithForceUpdate:(BOOL)forceUpdate
+{
+	if (![g_database beginTransaction])
+		return NO;
+	if (![self setupBundleIDWithForceUpdate:forceUpdate])
 	{
 		[g_database rollback];
-		return;
+		return YES;
 	}
 
 	NSDictionary<NSString*,id>* infoDict = (NSDictionary*) CFBundleGetInfoDictionary(_bundle);
@@ -388,7 +390,7 @@ static FSEventStreamRef g_eventStream;
 
 	[self processFileAssociations];
 	[self processURLTypes];
-	[g_database commit];
+	return [g_database commit];
 }
 
 +(void)initialize
@@ -429,6 +431,7 @@ static FSEventStreamRef g_eventStream;
 		}
 		g_database = [db retain];
 
+		[g_database executeUpdate:@"PRAGMA foreign_keys = ON"];
 		setupDBSchema();
 	}
 }

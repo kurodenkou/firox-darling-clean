@@ -30,6 +30,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 -(id) initWithBundle:(CFBundleRef) bundle;
 -(void)dealloc;
 -(void)process;
+-(BOOL)processWithForceUpdate:(BOOL)forceUpdate;
 
 @property (readonly) int bundleId;
 
