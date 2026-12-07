@@ -274,6 +274,33 @@ static uint32_t DarlingWebKitKeySymbol(uint32_t character)
 
 @implementation WKWebView
 
+static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t length, void *context)
+{
+    void (^completion)(NSArray<NSString *> *) = context;
+    NSString *text = length ? [[[NSString alloc] initWithBytes:bytes length:length
+        encoding:NSUTF8StringEncoding] autorelease] : nil;
+    NSArray *domains = [text hasSuffix:@"\n"] ?
+        [[text substringToIndex:text.length - 1] componentsSeparatedByString:@"\n"] : @[];
+    dispatch_async(dispatch_get_main_queue(), ^{ completion(domains); });
+    [completion release];
+}
+
+- (void)_getLoadedSubresourceDomains:(void (^)(NSArray<NSString *> *))completion
+{
+    if (_engine)
+        WebKitGTKGetSubresourceDomains(_engine, DarlingWebKitSubresourceDomainsFinished,
+            [completion copy]);
+    else
+        completion(nil);
+}
+
+- (void)_clearLoadedSubresourceDomains
+{
+    if (_engine)
+        WebKitGTKClearSubresourceDomains(_engine);
+}
+
+
 - (instancetype)initWithFrame:(NSRect)frame
 {
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];

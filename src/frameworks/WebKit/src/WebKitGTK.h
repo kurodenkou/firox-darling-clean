@@ -123,6 +123,8 @@ void WebKitGTKObserveState(WebKitGTKView *view, WebKitGTKStateObserver observer,
 WebKitGTKPageState WebKitGTKGetPageState(WebKitGTKView *view);
 unsigned long WebKitGTKPaintRevision(WebKitGTKView *view);
 typedef void (*WebKitGTKBinaryReply)(const void *png, size_t length, void *data);
+void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data);
+void WebKitGTKClearSubresourceDomains(WebKitGTKView *view);
 void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options,
     WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKFind(WebKitGTKView *view, const char *query, uint32_t options,

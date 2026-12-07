@@ -62,6 +62,9 @@ enum WebKitGTKMessageType {
     WebKitGTKEditable,
     WebKitGTKMinimumFontSize,
     WebKitGTKJavaScriptEnabled,
+    WebKitGTKSubresourceDomainsRequest,
+    WebKitGTKSubresourceDomainsResult,
+    WebKitGTKClearSubresourceDomainsRequest,
 };
 
 enum {

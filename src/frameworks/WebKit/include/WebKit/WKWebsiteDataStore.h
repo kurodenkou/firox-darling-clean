@@ -19,6 +19,12 @@
 
 #include <Foundation/Foundation.h>
 
+@class WKWebView;
+
 @interface WKWebsiteDataStore : NSObject
+
+- (void)_loadedSubresourceDomainsFor:(WKWebView *)view
+    completionHandler:(void (^)(NSArray<NSString *> *))completion;
+- (void)_clearLoadedSubresourceDomainsFor:(WKWebView *)view;
 
 @end
