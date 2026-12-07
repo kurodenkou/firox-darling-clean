@@ -66,3 +66,13 @@ add_framework(UserNotifications
 		objc
 		Foundation
 )
+
+set_source_files_properties(
+    src/UNMutableNotificationContent.m
+    src/UNNotificationAction.m
+    src/UNNotificationCategory.m
+    src/UNNotificationContent.m
+    src/UNNotificationRequest.m
+    src/UNUserNotificationCenter.m
+    PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
+)

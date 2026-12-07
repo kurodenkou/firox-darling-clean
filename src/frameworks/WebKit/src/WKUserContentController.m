@@ -56,6 +56,11 @@ NSString *const DarlingWebKitUserScriptsChanged = @"DarlingWebKitUserScriptsChan
     [[NSNotificationCenter defaultCenter] postNotificationName:DarlingWebKitUserScriptsChanged object:self];
 }
 
+- (void)removeAllContentRuleLists
+{
+    // This backend does not install compiled content rule lists.
+}
+
 - (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)handler name:(NSString *)name
 {
     [self addScriptMessageHandler:handler contentWorld:[WKContentWorld pageWorld] name:name];

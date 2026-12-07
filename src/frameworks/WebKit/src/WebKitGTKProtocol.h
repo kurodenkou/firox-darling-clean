@@ -10,6 +10,7 @@ enum WebKitGTKLoadErrorCode {
     WebKitGTKLoadErrorCancelled,
     WebKitGTKLoadErrorFileNotFound,
     WebKitGTKLoadErrorProcessTerminated,
+    WebKitGTKLoadErrorPolicyInterrupted,
 };
 
 enum WebKitGTKMessageType {
@@ -62,6 +63,27 @@ enum WebKitGTKMessageType {
     WebKitGTKEditable,
     WebKitGTKMinimumFontSize,
     WebKitGTKJavaScriptEnabled,
+    WebKitGTKCloseInspector,
+    WebKitGTKCompositingIndicators,
+    WebKitGTKSetITP,
+    WebKitGTKITPRequest,
+    WebKitGTKITPResult,
+    WebKitGTKCookiesRequest,
+    WebKitGTKCookiesResult,
+    WebKitGTKSetCookieAcceptPolicy,
+    WebKitGTKCookieAcceptPolicyApplied,
+    WebKitGTKRegisterScheme,
+    WebKitGTKSchemeRequest,
+    WebKitGTKSchemeReply,
+    WebKitGTKMediaDevicesEnabled,
+    WebKitGTKPlatformFeature,
+    WebKitGTKStorageBlockingPolicy,
+    WebKitGTKSpellCheckingEnabled,
+    WebKitGTKFullScreenEnabled,
+    WebKitGTKMediaSourceEnabled,
+    WebKitGTKBackForwardNavigationGestures,
+    WebKitGTKFontFamily,
+    WebKitGTKDefaultFontSize,
 };
 
 enum {
@@ -123,6 +145,7 @@ typedef struct {
     int32_t outputWidth;
     int32_t outputHeight;
     uint32_t afterUpdates;
+    uint32_t transparentBackground;
 } WebKitGTKSnapshotOptions;
 
 typedef struct {
@@ -142,6 +165,8 @@ typedef struct {
     uint32_t worldLength;
     uint32_t atDocumentEnd;
     uint32_t mainFrameOnly;
+    uint32_t includeLength;
+    uint32_t excludeLength;
 } WebKitGTKUserScriptInfo;
 
 enum WebKitGTKDialogKind {
@@ -160,6 +185,19 @@ enum {
 enum { WebKitGTKMaxMessageSize = 64 * 1024 * 1024 };
 
 typedef struct {
+    int64_t expires;
+    uint32_t flags;
+    uint32_t fieldLengths[4];
+    uint32_t reserved;
+} WebKitGTKCookieRecord;
+
+enum {
+    WebKitGTKCookieSecure = 1 << 0,
+    WebKitGTKCookieHTTPOnly = 1 << 1,
+    WebKitGTKCookieHasExpiration = 1 << 2,
+};
+
+typedef struct {
     uint32_t type;
     uint32_t length;
     uint32_t tag;
@@ -170,6 +208,7 @@ typedef struct {
     int32_t height;
     int32_t javaScriptEnabled;
     int32_t allowsContentJavaScript;
+    int32_t ephemeral;
 } WebKitGTKViewport;
 
 typedef struct {
@@ -179,7 +218,11 @@ typedef struct {
     int32_t canGoForward;
     uint32_t uriLength;
     uint32_t titleLength;
-    uint32_t reserved;
+    uint32_t playingAudio;
+    uint32_t cameraCaptureState;
+    uint32_t microphoneCaptureState;
+    uint32_t hasOnlySecureContent;
+    uint32_t inFullscreen;
 } WebKitGTKStateMessage;
 
 #endif

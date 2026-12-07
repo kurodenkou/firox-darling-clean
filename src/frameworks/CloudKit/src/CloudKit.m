@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+NSString * const CKErrorDomain = @"CKErrorDomain";
+
 static int verbose = 0;
 
 __attribute__((constructor))

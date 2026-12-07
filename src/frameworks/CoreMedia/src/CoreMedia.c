@@ -1363,16 +1363,6 @@ void* CMTimeCopyDescription(void) {
     return NULL;
 }
 
-void* CMTimeGetSeconds(void) {
-    if (verbose) puts("STUB: CMTimeGetSeconds called");
-    return NULL;
-}
-
-void* CMTimeMake(void) {
-    if (verbose) puts("STUB: CMTimeMake called");
-    return NULL;
-}
-
 void* CMTimeMakeFromCVBufferTimeDictionary(void) {
     if (verbose) puts("STUB: CMTimeMakeFromCVBufferTimeDictionary called");
     return NULL;
@@ -1380,16 +1370,6 @@ void* CMTimeMakeFromCVBufferTimeDictionary(void) {
 
 void* CMTimeMakeFromDictionary(void) {
     if (verbose) puts("STUB: CMTimeMakeFromDictionary called");
-    return NULL;
-}
-
-void* CMTimeMakeWithEpoch(void) {
-    if (verbose) puts("STUB: CMTimeMakeWithEpoch called");
-    return NULL;
-}
-
-void* CMTimeMakeWithSeconds(void) {
-    if (verbose) puts("STUB: CMTimeMakeWithSeconds called");
     return NULL;
 }
 

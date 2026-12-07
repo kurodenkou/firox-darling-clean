@@ -17,8 +17,18 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <QuartzCore/CALayer.h>
+#import <AVFoundation/AVAnimation.h>
 
-@interface AVPlayerLayer : NSObject
+@class AVPlayer;
 
+@interface AVPlayerLayer : CALayer {
+@private
+    AVPlayer *_player;
+    AVLayerVideoGravity _videoGravity;
+}
+
++ (instancetype)playerLayerWithPlayer:(AVPlayer *)player;
+@property(nonatomic, retain) AVPlayer *player;
+@property(nonatomic, copy) AVLayerVideoGravity videoGravity;
 @end

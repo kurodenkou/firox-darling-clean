@@ -19,6 +19,37 @@
 
 #include <Foundation/Foundation.h>
 
-@interface _WKApplicationManifest : NSObject
+#ifndef DARLING_WKAPPLICATIONMANIFEST_H
+#define DARLING_WKAPPLICATIONMANIFEST_H
+
+@interface _WKApplicationManifestIcon : NSObject <NSSecureCoding> {
+    NSURL *_src;
+    NSArray *_sizes;
+    NSString *_type;
+    NSArray *_purposes;
+}
+@property (readonly, copy) NSURL *src;
+@property (readonly, copy) NSArray<NSString *> *sizes;
+@property (readonly, copy) NSString *type;
+@property (readonly) NSArray<NSNumber *> *purposes;
+@end
+
+@interface _WKApplicationManifest : NSObject <NSSecureCoding> {
+    NSData *_data;
+    NSDictionary *_members;
+    NSURL *_manifestURL;
+    NSURL *_documentURL;
+    NSArray *_icons;
+}
+- (instancetype)initWithJSONData:(NSData *)data manifestURL:(NSURL *)manifestURL documentURL:(NSURL *)documentURL;
+@property (readonly, copy) NSString *rawJSON;
+@property (readonly, copy) NSString *name;
+@property (readonly, copy) NSString *shortName;
+@property (readonly, copy) NSString *applicationDescription;
+@property (readonly, copy) NSURL *manifestURL;
+@property (readonly, copy) NSURL *startURL;
+@property (readonly, copy) NSArray<_WKApplicationManifestIcon *> *icons;
 
 @end
+
+#endif

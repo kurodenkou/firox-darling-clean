@@ -21,12 +21,29 @@
 
 @implementation WKFrameInfo
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize mainFrame = _mainFrame, request = _request, webView = _webView;
+
+- (instancetype)_initWithRequest:(NSURLRequest *)request webView:(WKWebView *)view mainFrame:(BOOL)mainFrame
+{
+    self = [super init];
+    if (self) {
+        _request = [request copy];
+        _webView = [view retain];
+        _mainFrame = mainFrame;
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (id)copyWithZone:(NSZone *)zone
+{
+    return [self retain];
+}
+
+- (void)dealloc
+{
+    [_request release];
+    [_webView release];
+    [super dealloc];
 }
 
 @end
