@@ -19,6 +19,13 @@
 
 #include <Foundation/Foundation.h>
 
-@interface _WKVisitedLinkStore : NSObject
+@interface _WKVisitedLinkStore : NSObject {
+    NSMutableSet *_visitedLinks;
+}
+- (void)addVisitedLinkWithURL:(NSURL *)url;
+- (void)addVisitedLinkWithString:(NSString *)string;
+- (void)removeAll;
+- (BOOL)containsVisitedLinkWithURL:(NSURL *)url;
+- (void)removeVisitedLinkWithURL:(NSURL *)url;
 
 @end

@@ -19,6 +19,11 @@
 
 #include <Foundation/Foundation.h>
 
-@interface WKNavigation : NSObject
+@interface WKNavigation : NSObject {
+@private
+    NSURLRequest *_request;
+}
 
+- (NSURLRequest *)_request;
+- (void)_setRequest:(NSURLRequest *)request;
 @end

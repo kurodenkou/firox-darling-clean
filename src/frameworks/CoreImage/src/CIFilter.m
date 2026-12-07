@@ -22,6 +22,7 @@
 #import <Foundation/NSString.h>
 
 NSString * const kCIInputAngleKey = @"inputAngle";
+NSString * const kCIInputAspectRatioKey = @"inputAspectRatio";
 NSString * const kCIInputBackgroundImageKey = @"inputBackgroundImage";
 NSString * const kCIInputBrightnessKey = @"inputBrightness";
 NSString * const kCIInputColorKey = @"inputColor";
@@ -30,6 +31,7 @@ NSString * const kCIInputExtentKey = @"inputExtent";
 NSString * const kCIInputImageKey = @"inputImage";
 NSString * const kCIInputSaturationKey = @"inputSaturation";
 NSString *const kCIInputRadiusKey = @"inputRadius";
+NSString * const kCIInputScaleKey = @"inputScale";
 NSString * const kCIOutputImageKey = @"outputImage";
 NSString * const kCIApplyOptionDefinition = @"definition";
 
@@ -58,6 +60,15 @@ NSString * const kCICategoryReduction = @"kCICategoryReduction";
 NSString * const kCICategoryTransition = @"kCICategoryTransition";
 
 @implementation CIFilter
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    return [self init];
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

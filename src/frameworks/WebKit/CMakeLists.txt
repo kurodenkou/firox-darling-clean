@@ -14,6 +14,9 @@ generate_sdk_framework(WebKit
 
 set(WebKit_sources
         src/WebKit.m
+        src/WKDownload.m
+        src/WKPDFConfiguration.m
+        src/WKResourceConfiguration.m
         src/WebKitFileURL.m
         src/_WKActivatedElementInfo.m
         src/_WKApplicationManifest.m
@@ -25,6 +28,12 @@ set(WebKit_sources
         src/_WKDownload.m
         src/_WKExperimentalFeature.m
         src/_WKFrameHandle.m
+        src/_WKFrameTreeNode.m
+        src/_WKInspectorConfiguration.m
+        src/_WKMenuItemIdentifiers.m
+        src/_WKTextManipulation.m
+        src/_WKWebAuthenticationAssertionResponse.m
+        src/_WKWebExtensionDeclarativeNetRequestTranslator.m
         src/_WKHitTestResult.m
         src/_WKLinkIconParameters.m
         src/_WKProcessPoolConfiguration.m
@@ -138,6 +147,7 @@ set(WebKit_sources
         src/WKTextInputWindowController.m
         src/WKTypeRefWrapper.m
         src/WKURLSchemeTaskImpl.m
+        src/WKURLUtilities.m
         src/WKUserContentController.m
         src/WKContentWorld.m
         src/WKFindConfiguration.m
@@ -169,7 +179,7 @@ set(WebKit_sources
 
 if (COMPONENT_gui)
     list(APPEND WebKit_sources src/WebKitGTKProxy.c)
-    set(WebKit_gui_dependencies AppKit)
+    set(WebKit_gui_dependencies AppKit CoreGraphics)
     add_compile_definitions(DARLING_WEBKIT_APPKIT)
 endif()
 
@@ -204,7 +214,7 @@ if (BUILD_TARGET_ARM64)
         CFNetwork_arm64_firstpass
     )
     if (COMPONENT_gui)
-        target_link_libraries(WebKit_arm64_firstpass PRIVATE AppKit_arm64_firstpass)
+        target_link_libraries(WebKit_arm64_firstpass PRIVATE AppKit_arm64_firstpass CoreGraphics_arm64_firstpass)
         add_dependencies(WebKit_arm64_firstpass darling-webkit-gtk)
     endif ()
 endif ()

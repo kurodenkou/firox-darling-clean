@@ -21,6 +21,14 @@
 
 @implementation UNMutableNotificationContent
 
+@dynamic title, body, categoryIdentifier, userInfo, sound;
+
+- (void)setTitle:(NSString *)title { _title = [title copy]; }
+- (void)setBody:(NSString *)body { _body = [body copy]; }
+- (void)setCategoryIdentifier:(NSString *)identifier { _categoryIdentifier = [identifier copy]; }
+- (void)setUserInfo:(NSDictionary *)userInfo { _userInfo = [userInfo copy]; }
+- (void)setSound:(UNNotificationSound *)sound { _sound = sound; }
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

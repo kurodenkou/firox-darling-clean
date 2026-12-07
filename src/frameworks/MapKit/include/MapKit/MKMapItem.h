@@ -19,6 +19,9 @@
 
 #include <Foundation/Foundation.h>
 
+FOUNDATION_EXPORT NSString * const MKLaunchOptionsMapCenterKey;
+FOUNDATION_EXPORT NSString * const MKLaunchOptionsMapSpanKey;
+
 @interface MKMapItem : NSObject
 
 @end

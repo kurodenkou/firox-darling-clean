@@ -21,6 +21,59 @@
 
 @implementation AVPlayer
 
+@synthesize currentItem = _currentItem;
+
+- (instancetype)initWithPlayerItem:(AVPlayerItem *)item
+{
+    self = [super init];
+    if (self) {
+        _currentItem = [item retain];
+        _currentTime = (CMTime){0, 1, kCMTimeFlags_Valid, 0};
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [_currentItem release];
+    [super dealloc];
+}
+
+- (void)play
+{
+    // AVPlayer has no playback backend yet.
+}
+
+- (void)pause
+{
+}
+
+- (CMTime)currentTime
+{
+    return _currentTime;
+}
+
+- (void)seekToTime:(CMTime)time completionHandler:(void (^)(BOOL))completionHandler
+{
+    BOOL valid = _currentItem && (time.flags & kCMTimeFlags_Valid) &&
+        !(time.flags & kCMTimeFlags_ImpliedValueFlagsMask) && time.timescale > 0;
+    if (valid)
+        _currentTime = time;
+    if (completionHandler)
+        dispatch_async(dispatch_get_main_queue(), ^{ completionHandler(valid); });
+}
+
+- (id)addPeriodicTimeObserverForInterval:(CMTime)interval queue:(dispatch_queue_t)queue
+    usingBlock:(void (^)(CMTime))block
+{
+    // The playback clock does not advance without a backend.
+    return [[[NSObject alloc] init] autorelease];
+}
+
+- (void)removeTimeObserver:(id)observer
+{
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }

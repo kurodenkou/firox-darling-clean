@@ -19,6 +19,12 @@
 
 #include <Foundation/Foundation.h>
 
-@interface UNMutableNotificationContent : NSObject
+#import <UserNotifications/UNNotificationContent.h>
 
+@interface UNMutableNotificationContent : UNNotificationContent
+@property (readwrite, copy) NSString *title;
+@property (readwrite, copy) NSString *body;
+@property (readwrite, copy) NSString *categoryIdentifier;
+@property (readwrite, copy) NSDictionary *userInfo;
+@property (readwrite, copy) UNNotificationSound *sound;
 @end

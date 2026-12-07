@@ -18,8 +18,22 @@
 */
 
 #import <UserNotifications/UNNotificationRequest.h>
+#import <UserNotifications/UNNotificationContent.h>
 
 @implementation UNNotificationRequest
+
+@synthesize identifier = _identifier, content = _content, trigger = _trigger;
+
++ (instancetype)requestWithIdentifier:(NSString *)identifier
+                               content:(UNNotificationContent *)content
+                               trigger:(UNNotificationTrigger *)trigger
+{
+    UNNotificationRequest *request = [self new];
+    request->_identifier = [identifier copy];
+    request->_content = [content copy];
+    request->_trigger = trigger;
+    return request;
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {

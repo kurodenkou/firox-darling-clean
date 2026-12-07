@@ -21,12 +21,29 @@
 
 @implementation AVPlayerLayer
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize player = _player;
+@synthesize videoGravity = _videoGravity;
+
++ (instancetype)playerLayerWithPlayer:(AVPlayer *)player
+{
+    AVPlayerLayer *layer = [self layer];
+    layer.player = player;
+    return layer;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (instancetype)init
+{
+    self = [super init];
+    if (self)
+        _videoGravity = [AVLayerVideoGravityResizeAspect copy];
+    return self;
+}
+
+- (void)dealloc
+{
+    [_player release];
+    [_videoGravity release];
+    [super dealloc];
 }
 
 @end

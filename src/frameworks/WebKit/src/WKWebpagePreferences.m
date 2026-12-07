@@ -3,6 +3,7 @@
 @implementation WKWebpagePreferences
 
 @synthesize allowsContentJavaScript = _allowsContentJavaScript;
+@synthesize _networkConnectionIntegrityPolicy;
 
 - (instancetype)init
 {
@@ -16,6 +17,7 @@
 {
     WKWebpagePreferences *copy = [[[self class] allocWithZone:zone] init];
     copy.allowsContentJavaScript = self.allowsContentJavaScript;
+    copy._networkConnectionIntegrityPolicy = self._networkConnectionIntegrityPolicy;
     return copy;
 }
 

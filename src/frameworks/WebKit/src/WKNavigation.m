@@ -21,6 +21,24 @@
 
 @implementation WKNavigation
 
+- (NSURLRequest *)_request
+{
+    return _request;
+}
+
+- (void)_setRequest:(NSURLRequest *)request
+{
+    NSURLRequest *copy = [request copy];
+    [_request release];
+    _request = copy;
+}
+
+- (void)dealloc
+{
+    [_request release];
+    [super dealloc];
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }

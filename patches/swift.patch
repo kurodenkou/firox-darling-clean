@@ -2,6 +2,27 @@ Firox changes to src/external/swift
 Upstream: https://github.com/darlinghq/darling-swift.git @ 471514f4b4985a604b192e1facac9bbc53dedad3
 Apply inside src/external/swift (tools/firox-patches apply does it for every patch).
 
+diff --git a/AppKitDarling/Storyboard.h b/AppKitDarling/Storyboard.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e70379b1e254071cfa6b7073355c0c789374ba3
+--- /dev/null
++++ b/AppKitDarling/Storyboard.h
+@@ -0,0 +1,5 @@
++#import <AppKit/NSStoryboard.h>
++
++extern id _Nullable DarlingInstantiateStoryboardController(
++    NSStoryboard * _Nonnull storyboard, NSString * _Nonnull identifier,
++    NSStoryboardControllerCreator _Nullable creator);
+diff --git a/AppKitDarling/module.modulemap b/AppKitDarling/module.modulemap
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6f2307956d6a00a9c0021bbc298c9ac5089463b
+--- /dev/null
++++ b/AppKitDarling/module.modulemap
+@@ -0,0 +1,4 @@
++module AppKitDarling {
++    header "Storyboard.h"
++    export *
++}
 diff --git a/Availability.c b/Availability.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..ce2cc508bf0c5aad6fc14472cdd82898652bcf53
@@ -30,10 +51,10 @@ index 0000000000000000000000000000000000000000..ce2cc508bf0c5aad6fc14472cdd82898
 +    return major == 9999 || swiftMacOSVersionAtLeast(major, minor, patch);
 +}
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a85425011e6a3f90d4374b0725e8ca8eb68f9283..c94648338f0ac9684825732635262a79c266f38c 100644
+index a85425011e6a3f90d4374b0725e8ca8eb68f9283..8ea5ae8879087f2949836ae6c08f100b8c8ad7f3 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -1,3 +1,30 @@
+@@ -1,3 +1,72 @@
 -file(GLOB DYLIBS "*.dylib")
 -install(FILES ${DYLIBS} DESTINATION libexec/darling/usr/lib/swift)
 +file(GLOB DYLIBS "${CMAKE_CURRENT_SOURCE_DIR}/*.dylib")
@@ -63,15 +84,266 @@ index a85425011e6a3f90d4374b0725e8ca8eb68f9283..c94648338f0ac9684825732635262a79
 +    list(REMOVE_ITEM DYLIBS "${SWIFT_CORE}")
 +    install(TARGETS swiftCore LIBRARY DESTINATION "${SWIFT_INSTALL_DIR}")
 +    install(FILES "${SWIFT_BASE}" DESTINATION "${SWIFT_INSTALL_DIR}")
++    set(DARLING_SWIFT_COMPILER "" CACHE FILEPATH "Swift compiler for building additional Darwin overlays")
++    set(DARLING_SWIFT_DARWIN_RESOURCES "" CACHE PATH "Swift resource directory containing Darwin standard library modules")
++    set(DARLING_SWIFT_DARWIN_SDK "" CACHE PATH "macOS SDK with Clang module maps for Swift AppKit")
++    if(DARLING_SWIFT_COMPILER AND DARLING_SWIFT_DARWIN_RESOURCES AND DARLING_SWIFT_DARWIN_SDK AND APPLE_ARCH_64BIT STREQUAL "x86_64")
++        set(SWIFT_APPKIT "${CMAKE_CURRENT_SOURCE_DIR}/libswiftAppKit.dylib")
++        set(SWIFT_APPKIT_BASE "${CMAKE_CURRENT_BINARY_DIR}/libswiftAppOld.dylib")
++        set(SWIFT_APPKIT_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/SwiftAppKit.o")
++        set(SWIFT_APPKIT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/SwiftAppKitSnapshot.swift"
++                                 "${CMAKE_CURRENT_SOURCE_DIR}/SwiftAppKitCollectionView.swift"
++                                 "${CMAKE_CURRENT_SOURCE_DIR}/SwiftAppKitStoryboard.swift")
++        add_custom_command(OUTPUT "${SWIFT_APPKIT_BASE}"
++            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rename-swift-core.py"
++                    "${SWIFT_APPKIT}" "${SWIFT_APPKIT_BASE}"
++                    --old-library libswiftAppKit.dylib --new-library libswiftAppOld.dylib
++            DEPENDS "${SWIFT_APPKIT}" "${CMAKE_CURRENT_SOURCE_DIR}/rename-swift-core.py"
++            VERBATIM)
++        add_custom_target(swiftAppKitBase DEPENDS "${SWIFT_APPKIT_BASE}")
++        add_custom_command(OUTPUT "${SWIFT_APPKIT_OBJECT}"
++            COMMAND "${DARLING_SWIFT_COMPILER}" -frontend -emit-object -O -parse-as-library
++                    -target x86_64-apple-macos11 -enable-library-evolution -module-name AppKit
++                    -resource-dir "${DARLING_SWIFT_DARWIN_RESOURCES}"
++                    -I "${DARLING_SWIFT_DARWIN_RESOURCES}/macosx"
++                    -I "${CMAKE_CURRENT_SOURCE_DIR}"
++                    -sdk "${DARLING_SWIFT_DARWIN_SDK}" -import-underlying-module
++                    ${SWIFT_APPKIT_SOURCES} -o "${SWIFT_APPKIT_OBJECT}"
++            DEPENDS ${SWIFT_APPKIT_SOURCES} AppKitDarling/module.modulemap AppKitDarling/Storyboard.h
++            VERBATIM)
++        set_source_files_properties("${SWIFT_APPKIT_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
++        set(DYLIB_INSTALL_NAME /usr/lib/swift/libswiftAppKit.dylib)
++        add_darling_library(swiftAppKit "${SWIFT_APPKIT_OBJECT}")
++        set_property(TARGET swiftAppKit PROPERTY LINKER_LANGUAGE C)
++        target_link_libraries(swiftAppKit PRIVATE system objc AppKit Foundation swiftCore "${SWIFT_BASE}")
++        foreach(overlay CloudKit CoreData CoreFoundation CoreGraphics CoreImage CoreLocation Darwin
++                        Dispatch Foundation IOKit Metal ObjectiveC QuartzCore XPC)
++            target_link_libraries(swiftAppKit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/libswift${overlay}.dylib")
++        endforeach()
++        reexport(swiftAppKit swiftAppKitBase "${SWIFT_APPKIT_BASE}")
++        set_property(TARGET swiftAppKit APPEND PROPERTY LINK_DEPENDS "${SWIFT_APPKIT_BASE}")
++        list(REMOVE_ITEM DYLIBS "${SWIFT_APPKIT}")
++        install(TARGETS swiftAppKit LIBRARY DESTINATION "${SWIFT_INSTALL_DIR}")
++        install(FILES "${SWIFT_APPKIT_BASE}" DESTINATION "${SWIFT_INSTALL_DIR}")
++    endif()
 +endif()
 +
 +install(FILES ${DYLIBS} DESTINATION "${SWIFT_INSTALL_DIR}")
+diff --git a/SwiftAppKitCollectionView.swift b/SwiftAppKitCollectionView.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..c168010155345357bc0f6f27534e73431671e8a4
+--- /dev/null
++++ b/SwiftAppKitCollectionView.swift
+@@ -0,0 +1,75 @@
++import Foundation
++
++open class NSCollectionViewDiffableDataSource<SectionIdentifierType: Hashable, ItemIdentifierType: Hashable>: NSObject, NSCollectionViewDataSource {
++    public typealias ItemProvider = (NSCollectionView, IndexPath, ItemIdentifierType) -> NSCollectionViewItem?
++    public typealias SupplementaryViewProvider = (NSCollectionView, NSCollectionView.SupplementaryElementKind, IndexPath) -> (NSView & NSCollectionViewElement)?
++
++    private weak var collectionView: NSCollectionView?
++    private let itemProvider: ItemProvider
++    private var currentSnapshot = NSDiffableDataSourceSnapshot<SectionIdentifierType, ItemIdentifierType>()
++    open var supplementaryViewProvider: SupplementaryViewProvider?
++
++    public init(collectionView: NSCollectionView, itemProvider: @escaping ItemProvider) {
++        self.collectionView = collectionView
++        self.itemProvider = itemProvider
++        super.init()
++        collectionView.dataSource = self
++    }
++
++    deinit {
++        if let view = collectionView, view.dataSource === self {
++            view.dataSource = nil
++        }
++    }
++
++    open func apply(_ snapshot: NSDiffableDataSourceSnapshot<SectionIdentifierType, ItemIdentifierType>,
++                    animatingDifferences: Bool = true, completion: (() -> Void)? = nil) {
++        currentSnapshot = snapshot
++        collectionView?.reloadData()
++        completion?()
++    }
++
++    open func snapshot() -> NSDiffableDataSourceSnapshot<SectionIdentifierType, ItemIdentifierType> {
++        currentSnapshot
++    }
++
++    open func itemIdentifier(for indexPath: IndexPath) -> ItemIdentifierType? {
++        guard indexPath.count == 2 else { return nil }
++        let sections = currentSnapshot.sectionIdentifiers
++        guard sections.indices.contains(indexPath[0]) else { return nil }
++        let items = currentSnapshot.itemIdentifiers(inSection: sections[indexPath[0]])
++        guard items.indices.contains(indexPath[1]) else { return nil }
++        return items[indexPath[1]]
++    }
++
++    open func indexPath(for itemIdentifier: ItemIdentifierType) -> IndexPath? {
++        guard let section = currentSnapshot.sectionIdentifier(containingItem: itemIdentifier),
++              let sectionIndex = currentSnapshot.sectionIdentifiers.firstIndex(of: section),
++              let itemIndex = currentSnapshot.itemIdentifiers(inSection: section).firstIndex(of: itemIdentifier) else { return nil }
++        return IndexPath(indexes: [sectionIndex, itemIndex])
++    }
++
++    public func numberOfSections(in collectionView: NSCollectionView) -> Int {
++        currentSnapshot.numberOfSections
++    }
++
++    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
++        let sections = currentSnapshot.sectionIdentifiers
++        guard sections.indices.contains(section) else { return 0 }
++        return currentSnapshot.numberOfItems(inSection: sections[section])
++    }
++
++    public func collectionView(_ collectionView: NSCollectionView,
++                               itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
++        guard let identifier = itemIdentifier(for: indexPath),
++              let item = itemProvider(collectionView, indexPath, identifier) else {
++            return NSCollectionViewItem()
++        }
++        return item
++    }
++
++    public func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
++                               at indexPath: IndexPath) -> NSView {
++        supplementaryViewProvider?(collectionView, kind, indexPath) ?? NSView()
++    }
++}
+diff --git a/SwiftAppKitSnapshot.swift b/SwiftAppKitSnapshot.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f65041ce58b7c84196cd215c100e92e0f008876
+--- /dev/null
++++ b/SwiftAppKitSnapshot.swift
+@@ -0,0 +1,88 @@
++public struct NSDiffableDataSourceSnapshot<SectionIdentifierType: Hashable, ItemIdentifierType: Hashable> {
++    private var sections: [SectionIdentifierType] = []
++    private var itemsBySection: [SectionIdentifierType: [ItemIdentifierType]] = [:]
++    private var sectionsByItem: [ItemIdentifierType: SectionIdentifierType] = [:]
++
++    public init() {}
++
++    public var numberOfSections: Int { sections.count }
++    public var numberOfItems: Int { sectionsByItem.count }
++    public var sectionIdentifiers: [SectionIdentifierType] { sections }
++    public var itemIdentifiers: [ItemIdentifierType] {
++        sections.flatMap { itemsBySection[$0] ?? [] }
++    }
++
++    public func itemIdentifiers(inSection sectionIdentifier: SectionIdentifierType) -> [ItemIdentifierType] {
++        itemsBySection[sectionIdentifier] ?? []
++    }
++
++    public func numberOfItems(inSection sectionIdentifier: SectionIdentifierType) -> Int {
++        itemIdentifiers(inSection: sectionIdentifier).count
++    }
++
++    public func sectionIdentifier(containingItem itemIdentifier: ItemIdentifierType) -> SectionIdentifierType? {
++        sectionsByItem[itemIdentifier]
++    }
++
++    public mutating func appendSections(_ identifiers: [SectionIdentifierType]) {
++        insertSections(identifiers, at: sections.endIndex)
++    }
++
++    public mutating func insertSections(_ identifiers: [SectionIdentifierType], beforeSection sectionIdentifier: SectionIdentifierType) {
++        guard let position = sections.firstIndex(of: sectionIdentifier) else {
++            preconditionFailure("The destination section does not exist")
++        }
++        insertSections(identifiers, at: position)
++    }
++
++    public mutating func insertSections(_ identifiers: [SectionIdentifierType], afterSection sectionIdentifier: SectionIdentifierType) {
++        guard let position = sections.firstIndex(of: sectionIdentifier) else {
++            preconditionFailure("The destination section does not exist")
++        }
++        insertSections(identifiers, at: position + 1)
++    }
++
++    private mutating func insertSections(_ identifiers: [SectionIdentifierType], at position: Int) {
++        precondition(Set(identifiers).count == identifiers.count, "Section identifiers must be unique")
++        precondition(identifiers.allSatisfy { itemsBySection[$0] == nil }, "Section identifiers must be unique")
++        sections.insert(contentsOf: identifiers, at: position)
++        for identifier in identifiers {
++            itemsBySection[identifier] = []
++        }
++    }
++
++    public mutating func deleteSections(_ identifiers: [SectionIdentifierType]) {
++        let removed = Set(identifiers)
++        sections.removeAll { removed.contains($0) }
++        for identifier in removed {
++            for item in itemsBySection.removeValue(forKey: identifier) ?? [] {
++                sectionsByItem.removeValue(forKey: item)
++            }
++        }
++    }
++
++    public mutating func appendItems(_ identifiers: [ItemIdentifierType], toSection sectionIdentifier: SectionIdentifierType? = nil) {
++        guard !identifiers.isEmpty else { return }
++        guard let section = sectionIdentifier ?? sections.last, itemsBySection[section] != nil else {
++            preconditionFailure("The destination section does not exist")
++        }
++        precondition(Set(identifiers).count == identifiers.count, "Item identifiers must be unique")
++        precondition(identifiers.allSatisfy { sectionsByItem[$0] == nil }, "Item identifiers must be unique")
++        itemsBySection[section, default: []].append(contentsOf: identifiers)
++        for identifier in identifiers {
++            sectionsByItem[identifier] = section
++        }
++    }
++
++    public mutating func deleteItems(_ identifiers: [ItemIdentifierType]) {
++        var removals: [SectionIdentifierType: Set<ItemIdentifierType>] = [:]
++        for identifier in identifiers {
++            if let section = sectionsByItem.removeValue(forKey: identifier) {
++                removals[section, default: []].insert(identifier)
++            }
++        }
++        for (section, removed) in removals {
++            itemsBySection[section]?.removeAll { removed.contains($0) }
++        }
++    }
++}
+diff --git a/SwiftAppKitStoryboard.swift b/SwiftAppKitStoryboard.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..58ad24795d9b4d05ce673452a462430c25893862
+--- /dev/null
++++ b/SwiftAppKitStoryboard.swift
+@@ -0,0 +1,28 @@
++import AppKitDarling
++import Foundation
++
++extension NSStoryboard {
++    private func decodeController<Controller: AnyObject>(
++        identifier: NSStoryboard.SceneIdentifier,
++        creator: ((NSCoder) -> Controller?)?
++    ) -> Controller {
++        let objectCreator: ((NSCoder) -> Any?)? = creator.map { create in
++            { coder in create(coder) }
++        }
++        return DarlingInstantiateStoryboardController(self, identifier, objectCreator) as! Controller
++    }
++
++    public func instantiateController<Controller: NSWindowController>(
++        identifier: NSStoryboard.SceneIdentifier,
++        creator: ((NSCoder) -> Controller?)? = nil
++    ) -> Controller {
++        return decodeController(identifier: identifier, creator: creator)
++    }
++
++    public func instantiateController<Controller: NSViewController>(
++        identifier: NSStoryboard.SceneIdentifier,
++        creator: ((NSCoder) -> Controller?)? = nil
++    ) -> Controller {
++        return decodeController(identifier: identifier, creator: creator)
++    }
++}
 diff --git a/rename-swift-core.py b/rename-swift-core.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..b40e6b4fab882351a9aa33c75f364ec195d211e9
+index 0000000000000000000000000000000000000000..f971f192505bf70b064b78d2ff4f9ab6ce2a318d
 --- /dev/null
 +++ b/rename-swift-core.py
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,50 @@
 +"""Rename the pinned Swift runtime without moving its Mach-O load commands."""
 +
 +import argparse
@@ -79,7 +351,7 @@ index 0000000000000000000000000000000000000000..b40e6b4fab882351a9aa33c75f364ec1
 +from struct import unpack_from
 +
 +
-+def rename_runtime(source, output):
++def rename_runtime(source, output, old_library, new_library):
 +    data = bytearray(source.read_bytes())
 +    # The bundled runtime has a single x86_64 slice in a fat Mach-O.
 +    magic, count, cpu, _, offset, size, _ = unpack_from(">7I", data)
@@ -98,8 +370,10 @@ index 0000000000000000000000000000000000000000..b40e6b4fab882351a9aa33c75f364ec1
 +        if command == 0xD:  # LC_ID_DYLIB
 +            name_offset, = unpack_from("<I", data, cursor + 8)
 +            start = cursor + name_offset
-+            old_name = b"/usr/lib/swift/libswiftCore.dylib\0"
-+            new_name = b"/usr/lib/swift/libswiftBase.dylib\0"
++            old_name = f"/usr/lib/swift/{old_library}\0".encode("ascii")
++            new_name = f"/usr/lib/swift/{new_library}\0".encode("ascii")
++            if len(old_name) != len(new_name):
++                raise ValueError("replacement install name must be the same length")
 +            if name_offset < 24 or start + len(old_name) > cursor + size:
 +                raise ValueError("invalid Swift install name offset")
 +            if data[start:start + len(old_name)] != old_name:
@@ -116,5 +390,7 @@ index 0000000000000000000000000000000000000000..b40e6b4fab882351a9aa33c75f364ec1
 +    parser = argparse.ArgumentParser(description=__doc__)
 +    parser.add_argument("source", type=Path)
 +    parser.add_argument("output", type=Path)
++    parser.add_argument("--old-library", default="libswiftCore.dylib")
++    parser.add_argument("--new-library", default="libswiftBase.dylib")
 +    args = parser.parse_args()
-+    rename_runtime(args.source, args.output)
++    rename_runtime(args.source, args.output, args.old_library, args.new_library)

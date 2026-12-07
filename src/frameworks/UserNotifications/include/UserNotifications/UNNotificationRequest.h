@@ -19,6 +19,20 @@
 
 #include <Foundation/Foundation.h>
 
-@interface UNNotificationRequest : NSObject
+@class UNNotificationContent;
+@class UNNotificationTrigger;
 
+@interface UNNotificationRequest : NSObject {
+@private
+    NSString *_identifier;
+    UNNotificationContent *_content;
+    UNNotificationTrigger *_trigger;
+}
+@property (readonly, copy) NSString *identifier;
+@property (readonly, copy) UNNotificationContent *content;
+@property (readonly, retain) UNNotificationTrigger *trigger;
+
++ (instancetype)requestWithIdentifier:(NSString *)identifier
+                               content:(UNNotificationContent *)content
+                               trigger:(UNNotificationTrigger *)trigger;
 @end

@@ -154,7 +154,7 @@ diff --git a/src/ImageLoader.h b/src/ImageLoader.h
 index 60dd9a887a79567f7f35d15bbf4a4f1b8690436f..0f099cb84960ad50a2ad0b275958f4c3553f60bd 100644
 --- a/src/ImageLoader.h
 +++ b/src/ImageLoader.h
-@@ -193,4 +193,8 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
+@@ -193,6 +193,10 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
  //
  //
  class ImageLoader {
@@ -163,6 +163,8 @@ index 60dd9a887a79567f7f35d15bbf4a4f1b8690436f..0f099cb84960ad50a2ad0b275958f4c3
 +#endif
 +
  public:
+ 
+ 	typedef uint32_t DefinitionFlags;
 diff --git a/src/ImageLoaderMachO.cpp b/src/ImageLoaderMachO.cpp
 index 9242278a2285b15dc929e325d7d33f72ce9359e5..b44310f692538ad536cbf99582847ba1edaa0e2d 100644
 --- a/src/ImageLoaderMachO.cpp
@@ -216,6 +218,87 @@ index 54fb8dc4d80bca5bf25eef1f1df2aed386e4a7c8..896ebaea83f65b9ab9d6fd21624e5271
  	if ( weak_import ) {
  		// definition can't be found anywhere, ok because it is weak, just return 0
  		return 0;
+diff --git a/src/dyld2.cpp b/src/dyld2.cpp
+index 371087075e31f7d74d4c23fcc37b34b2c3f56ae9..c92fa59d2de180c913816908b45a18f4affc5fa0 100644
+--- a/src/dyld2.cpp
++++ b/src/dyld2.cpp
+@@ -3361,8 +3361,32 @@ static bool isSimulatorBinary(const uint8_t* firstPages, const char* path)
+ #endif
+ 
+ 
++#ifdef DARLING
++static bool shouldUseSystemWebKit(const mach_header* mh, const char* candidate, const char* requested)
++{
++	const char* systemWebKit = "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit";
++	const char* appServerSupport = "/System/Library/PrivateFrameworks/AppServerSupport.framework/Versions/A/AppServerSupport";
++	if ( strcmp(requested, systemWebKit) != 0
++		|| strstr(candidate, ".app/Contents/") == nullptr
++		|| strstr(candidate, "/Frameworks/WebKit.framework/") == nullptr
++		|| access(systemWebKit, R_OK) != 0 || access(appServerSupport, F_OK) == 0 )
++		return false;
++
++	__block bool requiresAppServerSupport = false;
++	((const dyld3::MachOFile*)mh)->forEachDependentDylib(
++		^(const char* loadPath, bool isWeak, bool, bool, uint32_t, uint32_t, bool& stop) {
++			if ( !isWeak && strcmp(loadPath, appServerSupport) == 0 ) {
++				requiresAppServerSupport = true;
++				stop = true;
++			}
++		});
++	return requiresAppServerSupport;
++}
++#endif
++
+ // map in file and instantiate an ImageLoader
+-static ImageLoader* loadPhase6(int fd, const struct stat& stat_buf, const char* path, const LoadContext& context)
++static ImageLoader* loadPhase6(int fd, const struct stat& stat_buf, const char* path, const LoadContext& context,
++							   const char* requestedPath = nullptr)
+ {
+ 	//dyld::log("%s(%s)\n", __func__ , path);
+ 	uint64_t fileOffset = 0;
+@@ -3446,6 +3470,15 @@ static ImageLoader* loadPhase6(int fd, const struct stat& stat_buf, const char*
+ 			throwf("mach-o, but not built for platform %s", dyld3::MachOFile::platformName((dyld3::Platform)gProcessInfo->platform));
+ 		}
+ 
++#ifdef DARLING
++		// Reject unusable bundle overrides before mapping them so normal search can reach WebKitGTK.
++		if ( requestedPath != nullptr && shouldUseSystemWebKit(mh, path, requestedPath) ) {
++			if ( vmAllocatedFirstPages != 0 )
++				::vm_deallocate(mach_task_self(), vmAllocatedFirstPages, headerAndLoadCommandsSize);
++			return nullptr;
++		}
++#endif
++
+ #if __has_feature(ptrauth_calls)
+ 		if ( !sKeysDisabled && ((sMainExecutableMachHeader->cpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E) && ((mh->cpusubtype & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64E) )
+ 			throw "arm64 dylibs cannot be loaded into arm64e processes";
+@@ -3481,7 +3514,7 @@ static ImageLoader* loadPhase6(int fd, const struct stat& stat_buf, const char*
+ }
+ 
+ 
+-static ImageLoader* loadPhase5open(const char* path, const LoadContext& context, const struct stat& stat_buf, std::vector<const char*>* exceptions)
++static ImageLoader* loadPhase5open(const char* path, const char* orgPath, const LoadContext& context, const struct stat& stat_buf, std::vector<const char*>* exceptions)
+ {
+ 	//dyld::log("%s(%s, %p)\n", __func__ , path, exceptions);
+ 
+@@ -3503,7 +3536,7 @@ static ImageLoader* loadPhase5open(const char* path, const LoadContext& context,
+ 	}
+ 
+ 	try {
+-		return loadPhase6(file.getFileDescriptor(), stat_buf, path, context);
++		return loadPhase6(file.getFileDescriptor(), stat_buf, path, context, orgPath);
+ 	}
+ 	catch (const char* msg) {
+ 		const char* newMsg = dyld::mkstringf("%s: %s", path, msg);
+@@ -3660,7 +3693,7 @@ static ImageLoader* loadPhase5load(const char* path, const char* orgPath, const
+ 		if ( context.dontLoad )
+ 			return NULL;
+ 		// try opening file
+-		imageLoader = loadPhase5open(path, context, statBuf, exceptions);
++		imageLoader = loadPhase5open(path, orgPath, context, statBuf, exceptions);
+ 		if ( imageLoader != NULL ) {
+ 			if ( shareCacheResults.image != nullptr ) {
+ 				// if image was found in cache, but is overridden by a newer file on disk, record what the image overrides
 diff --git a/src/dyldAPIsInLibSystem.cpp b/src/dyldAPIsInLibSystem.cpp
 index 48dc1ac303b98add4fd9a58aa2414eebe0666c4f..35e443a4fd7c89387fff1feb626564d585b30ca2 100644
 --- a/src/dyldAPIsInLibSystem.cpp

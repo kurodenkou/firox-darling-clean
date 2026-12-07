@@ -1,0 +1,48 @@
+#ifndef DARLING_WKMENUITEMIDENTIFIERS_H
+#define DARLING_WKMENUITEMIDENTIFIERS_H
+
+#import <Foundation/Foundation.h>
+
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierAddHighlightToCurrentQuickNote;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierAddHighlightToNewQuickNote;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCheckGrammarWithSpelling;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCheckSpelling;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCheckSpellingWhileTyping;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCopy;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCopyImage;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCopyLink;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCopyLinkToHighlight;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCopyMediaLink;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierCopySubject;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierDownloadImage;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierDownloadLinkedFile;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierDownloadMedia;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierGoBack;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierGoForward;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierInspectElement;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierLookUp;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierOpenFrameInNewWindow;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierOpenImageInNewWindow;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierOpenLink;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierOpenLinkInNewWindow;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierOpenMediaInNewWindow;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierPaste;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierPauseAllAnimations;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierPauseAnimation;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierPlayAllAnimations;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierPlayAnimation;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierReload;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierRevealImage;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierSearchWeb;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierShareMenu;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierShowHideMediaControls;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierShowHideMediaStats;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierShowSpellingPanel;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierSpeechMenu;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierSpellingMenu;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierSwapCharacters;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierToggleEnhancedFullScreen;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierToggleFullScreen;
+FOUNDATION_EXPORT NSString *const _WKMenuItemIdentifierTranslate;
+
+#endif
