@@ -8583,17 +8583,19 @@ index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87c
 +		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
 +endif ()
 diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
-index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c3681e11790 100644
+index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa428446dbd 100644
 --- a/AppKit/MacWorkspace.m
 +++ b/AppKit/MacWorkspace.m
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,8 @@
  #import "MacWorkspace.h"
  #import <AppKit/NSApplication.h>
 +#import <AppKit/NSImage.h>
  #import <AppKit/NSRaise.h>
++#import <Foundation/NSHFSFileTypes.h>
  #include <LaunchServices/LaunchServices.h>
  
-@@ -13,10 +14,78 @@
+ @implementation NSWorkspace (macos)
+@@ -13,10 +15,80 @@
  
  @implementation MacWorkspace
  
@@ -8609,28 +8611,22 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c36
 +    return [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
 +}
 +
-+static NSImage *workspaceDocumentIcon(NSString *path) {
-+    NSString *extension = [[path pathExtension] lowercaseString];
-+    if (![extension length])
++static NSImage *workspaceDocumentIcon(CFURLRef application, NSString *extension,
++                                      CFStringRef contentType, NSString *legacyType) {
++    if (!application)
 +        return nil;
-+
-+    CFURLRef url = LSCopyDefaultApplicationURLForURL(
-+            (CFURLRef) [NSURL fileURLWithPath: path], kLSRolesAll, NULL);
-+    if (!url)
-+        return nil;
-+    NSBundle *bundle = [NSBundle bundleWithURL: (NSURL *) url];
-+    CFRelease(url);
++    NSBundle *bundle = [NSBundle bundleWithURL: (NSURL *) application];
 +    NSArray *types = [bundle objectForInfoDictionaryKey: @"CFBundleDocumentTypes"];
-+    CFStringRef contentType = UTTypeCreatePreferredIdentifierForTag(
-+            kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
 +    NSImage *icon = nil;
 +    for (NSDictionary *type in types) {
 +        if (![type isKindOfClass: [NSDictionary class]])
 +            continue;
 +        BOOL matches = contentType &&
 +                [[type objectForKey: @"LSItemContentTypes"] containsObject: (NSString *) contentType];
++        matches = matches || (legacyType &&
++                [[type objectForKey: @"CFBundleTypeOSTypes"] containsObject: legacyType]);
 +        for (NSString *documentExtension in [type objectForKey: @"CFBundleTypeExtensions"]) {
-+            if ([documentExtension isKindOfClass: [NSString class]] &&
++            if (extension && [documentExtension isKindOfClass: [NSString class]] &&
 +                [documentExtension caseInsensitiveCompare: extension] == NSOrderedSame) {
 +                matches = YES;
 +                break;
@@ -8642,9 +8638,15 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c36
 +                break;
 +        }
 +    }
-+    if (contentType)
-+        CFRelease(contentType);
 +    return icon;
++}
++
++static NSImage *workspaceSizedIcon(NSImage *icon, NSString *fallbackSymbol) {
++    if (!icon)
++        icon = [NSImage imageWithSystemSymbolName: fallbackSymbol accessibilityDescription: nil];
++    NSImage *result = [[icon copy] autorelease];
++    [result setSize: NSMakeSize(32, 32)];
++    return result;
 +}
 +
  - (NSImage *) iconForFile: (NSString *) path {
@@ -8660,21 +8662,77 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c36
 +        icon = workspaceBundleIcon(bundle, [bundle objectForInfoDictionaryKey: @"CFBundleIconFile"]);
 +        if (!icon)
 +            icon = [NSImage imageNamed: NSImageNameApplicationIcon];
-+    } else if (!directory) {
-+        icon = workspaceDocumentIcon(path);
++    } else if (!directory && [[path pathExtension] length]) {
++        NSString *extension = [[path pathExtension] lowercaseString];
++        CFURLRef application = LSCopyDefaultApplicationURLForURL(
++                (CFURLRef) [NSURL fileURLWithPath: path], kLSRolesAll, NULL);
++        CFStringRef contentType = UTTypeCreatePreferredIdentifierForTag(
++                kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
++        icon = workspaceDocumentIcon(application, extension, contentType, nil);
++        if (contentType)
++            CFRelease(contentType);
++        if (application)
++            CFRelease(application);
 +    }
 +
-+    if (!icon) {
-+        NSString *symbol = directory ? @"folder" : @"doc.plaintext";
-+        icon = [NSImage imageWithSystemSymbolName: symbol accessibilityDescription: nil];
-+    }
-+
-+    NSImage *result = [[icon copy] autorelease];
-+    [result setSize: NSMakeSize(32, 32)];
-+    return result;
++    return workspaceSizedIcon(icon, directory ? @"folder" : @"doc.plaintext");
  }
  
  - (NSImage *) iconForFiles: (NSArray *) array {
+@@ -25,9 +97,50 @@
+ }
+ 
+ - (NSImage *) iconForFileType: (NSString *) type {
+-    // TODO: call GetIconRefFromTypeInfo()
+-    NSUnimplementedMethod();
+-    return NULL;
++    if (![type length])
++        return workspaceSizedIcon(nil, @"doc.plaintext");
++    if ([type isEqualToString: (NSString *)kUTTypeFolder] ||
++        [type isEqualToString: (NSString *)kUTTypeDirectory])
++        return workspaceSizedIcon(nil, @"folder");
++    if ([type isEqualToString: (NSString *)kUTTypeApplicationBundle] ||
++        [type caseInsensitiveCompare: @"app"] == NSOrderedSame)
++        return workspaceSizedIcon([NSImage imageNamed: NSImageNameApplicationIcon], @"doc.plaintext");
++
++    CFStringRef extension = UTTypeCopyPreferredTagWithClass((CFStringRef)type, kUTTagClassFilenameExtension);
++    OSType code = [type length] == 6 ? NSHFSTypeCodeFromFileType(type) : 0;
++    CFStringRef legacyType = code ? UTCreateStringForOSType(code) : NULL;
++    CFDictionaryRef declaration = !extension && !legacyType
++            ? UTTypeCopyDeclaration((CFStringRef)type) : NULL;
++    CFStringRef contentType;
++    if (extension || declaration) {
++        contentType = (CFStringRef) [type copy];
++    } else if (legacyType) {
++        contentType = UTTypeCreatePreferredIdentifierForTag(kUTTagClassOSType, legacyType, NULL);
++        if (contentType)
++            extension = UTTypeCopyPreferredTagWithClass(contentType, kUTTagClassFilenameExtension);
++    } else {
++        extension = (CFStringRef) [[type lowercaseString] copy];
++        contentType = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, extension, NULL);
++    }
++
++    CFURLRef application = contentType
++            ? LSCopyDefaultApplicationURLForContentType(contentType, kLSRolesAll, NULL) : NULL;
++    if (!application && (extension || code))
++        LSGetApplicationForInfo(code ?: kLSUnknownType, kLSUnknownCreator,
++                                extension, kLSRolesAll, NULL, &application);
++    NSImage *icon = workspaceDocumentIcon(application, (NSString *)extension,
++                                         contentType, (NSString *)legacyType);
++    if (application)
++        CFRelease(application);
++    if (contentType)
++        CFRelease(contentType);
++    if (extension)
++        CFRelease(extension);
++    if (legacyType)
++        CFRelease(legacyType);
++    if (declaration)
++        CFRelease(declaration);
++    return workspaceSizedIcon(icon, @"doc.plaintext");
+ }
+ 
+ - (NSString *) localizedDescriptionForType: (NSString *) type {
 diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
 index eb84c28df50d7f4de988df15ef58e1ae8c7c1a35..603004be6ebb42b854783b69214aaca3d6418096 100644
 --- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
