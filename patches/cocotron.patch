@@ -10453,7 +10453,7 @@ index 57312c24c63992d47d77d92432077ffa5815dbe7..3d1ce6d71a963e6c7480d4db933ea60b
 \ No newline at end of file
 +@end
 diff --git a/CoreGraphics/CGEventSource.m b/CoreGraphics/CGEventSource.m
-index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..4027396ad1b2aa4bc38d42603f0c3e2e2c2e2da5 100644
+index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d172f58324c01cd44298830d41290b65e321f0da 100644
 --- a/CoreGraphics/CGEventSource.m
 +++ b/CoreGraphics/CGEventSource.m
 @@ -19,7 +19,7 @@
@@ -10465,9 +10465,25 @@ index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..4027396ad1b2aa4bc38d42603f0c3e2e
  
  CFTypeID CGEventSourceGetTypeID(void) {
      return (CFTypeID)[CGEventSource self];
-@@ -70,7 +70,10 @@ void CGEventSourceSetPixelsPerLine(CGEventSourceRef source,
+@@ -69,8 +69,26 @@ void CGEventSourceSetPixelsPerLine(CGEventSourceRef source,
+     src.pixelsPerLine = pixelsPerLine;
  }
  
++void _CGEventSourceCopyKeyMap(CGEventSourceStateID stateID, uint32_t keyMap[8]) {
++    memset(keyMap, 0, 8 * sizeof(*keyMap));
++    if (stateID == kCGEventSourceStateCombinedSessionState ||
++        stateID == kCGEventSourceStateHIDSystemState)
++        [_CGSConnectionForID(CGSMainConnectionID()) readKeyMap: keyMap];
++}
++
++bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
++    uint32_t keyMap[8];
++    if (key >= sizeof(keyMap) * 8)
++        return false;
++    _CGEventSourceCopyKeyMap(stateID, keyMap);
++    return (keyMap[key / 32] & (UINT32_C(1) << (key % 32))) != 0;
++}
++
  CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
 -    return g_sourceStates[stateID + 1];
 +    if (stateID != kCGEventSourceStateCombinedSessionState &&
@@ -10478,13 +10494,17 @@ index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..4027396ad1b2aa4bc38d42603f0c3e2e
  
  void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {
 diff --git a/CoreGraphics/CGSConnection.m b/CoreGraphics/CGSConnection.m
-index 99826d190d4b53c5a66b5b0253314bfe78450372..15b0a604f879cc5f084024fee66efe7a7ef80529 100644
+index 99826d190d4b53c5a66b5b0253314bfe78450372..01d1ae667cc36643593ea23536d60ca39fca47d3 100644
 --- a/CoreGraphics/CGSConnection.m
 +++ b/CoreGraphics/CGSConnection.m
-@@ -64,6 +64,11 @@
+@@ -64,6 +64,15 @@
  	NSInvalidAbstractInvocation();
  }
  
++-(void) readKeyMap:(uint32_t*) keyMap
++{
++}
++
 +-(CGEventFlags) currentModifierFlags
 +{
 +	return 0;
@@ -10494,13 +10514,26 @@ index 99826d190d4b53c5a66b5b0253314bfe78450372..15b0a604f879cc5f084024fee66efe7a
  {
  	NSInvalidAbstractInvocation();
 diff --git a/CoreGraphics/X11.backend/CGSConnectionX11.m b/CoreGraphics/X11.backend/CGSConnectionX11.m
-index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..29e65ca62b48abb0d65a99bf04711fec87f984cc 100644
+index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..a31828382461ddd751488aecce1f6827f9a22f82 100644
 --- a/CoreGraphics/X11.backend/CGSConnectionX11.m
 +++ b/CoreGraphics/X11.backend/CGSConnectionX11.m
-@@ -258,6 +258,28 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
+@@ -258,6 +258,41 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
  	_keyboardLayoutGroup = state.group;
  }
  
++-(void) readKeyMap:(uint32_t*) keyMap
++{
++	char state[32] = {0};
++	XQueryKeymap(_display, state);
++
++	for (unsigned int key = 0; key < sizeof(carbonToX11); key++)
++	{
++		unsigned int x11Code = carbonToX11[key];
++		if (x11Code && ((unsigned char)state[x11Code / 8] & (1U << (x11Code % 8))))
++			keyMap[key / 32] |= UINT32_C(1) << (key % 32);
++	}
++}
++
 +-(CGEventFlags) currentModifierFlags
 +{
 +	XkbStateRec state;
@@ -10527,7 +10560,7 @@ index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..29e65ca62b48abb0d65a99bf04711fec
  {
  	Window child, root = DefaultRootWindow(_display);
 diff --git a/CoreGraphics/include/CoreGraphics/CGSConnection.h b/CoreGraphics/include/CoreGraphics/CGSConnection.h
-index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..c544ba82e2b6065f8b73b787dc4190a0fb34a495 100644
+index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..2efd62acbb817f2343915180e7fa1f616cb0e280 100644
 --- a/CoreGraphics/include/CoreGraphics/CGSConnection.h
 +++ b/CoreGraphics/include/CoreGraphics/CGSConnection.h
 @@ -21,6 +21,7 @@
@@ -10538,11 +10571,25 @@ index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..c544ba82e2b6065f8b73b787dc4190a0
  #include <stdatomic.h>
  
  @class CGSWindow;
-@@ -40,6 +41,7 @@
+@@ -40,6 +41,8 @@
  
  // Mouse location in CG coordinates, i.e. relative to the upper left corner
  -(CGPoint) mouseLocation;
++-(void) readKeyMap:(uint32_t*) keyMap;
 +-(CGEventFlags) currentModifierFlags;
  
  -(BOOL) setMode:(NSDictionary *)mode forScreen:(int)screenIndex;
  // Implementations should cache this information, because it may be accessed frequently
+diff --git a/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h b/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
+index 8e23218f58502472e2ecf4c33a1e838d7b4e7637..7a3d0d197783d5a4a6b9b5e80f6e236f5b0b4cb0 100644
+--- a/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
++++ b/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
+@@ -38,6 +38,8 @@ typedef enum {
+    kCGSBackingBuffered,
+ } CGSBackingType;
+ 
++extern void _CGEventSourceCopyKeyMap(CGEventSourceStateID stateID, uint32_t keyMap[8]);
++
+ extern void CGSInitialize(void);
+ extern CGError CGSNewConnection(_Nullable CGSDictionaryObj attribs, CGSConnectionID* connId);
+ extern CGError CGSReleaseConnection(CGSConnectionID connId);
