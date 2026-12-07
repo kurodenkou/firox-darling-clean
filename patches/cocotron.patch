@@ -4617,7 +4617,7 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..ff8c976bf141daf00c8c8d4a9279dcec
      return _title;
  }
 diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
-index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6aa927651 100644
+index d545120a4bcb18cf1bd72343564745f1d4563088..aa3d13a7027aaad840945165d1a7645132cb0517 100644
 --- a/AppKit/NSWindow.m
 +++ b/AppKit/NSWindow.m
 @@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -4681,7 +4681,68 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  @synthesize identifier = _identifier;
  @synthesize accessibilityElement = _isAccessible;
  
-@@ -328,7 +367,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -274,11 +313,58 @@ static BOOL _allowsAutomaticWindowTabbing;
+     NSUnimplementedMethod();
+ }
+ 
++static BOOL standardButtonAvailable(NSWindowButton button, NSWindowStyleMask mask) {
++    if (!(mask & NSTitledWindowMask))
++        return NO;
++    switch (button) {
++    case NSWindowCloseButton: return (mask & NSClosableWindowMask) != 0;
++    case NSWindowMiniaturizeButton: return (mask & NSMiniaturizableWindowMask) != 0;
++    case NSWindowZoomButton: return (mask & NSResizableWindowMask) != 0;
++    case NSWindowToolbarButton: return YES;
++    default: return NO;
++    }
++}
++
+ + (NSButton *) standardWindowButton: (NSWindowButton) button
+                        forStyleMask: (NSWindowStyleMask) styleMask
+ {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (!standardButtonAvailable(button, styleMask))
++        return nil;
++
++    NSString *title, *tooltip;
++    SEL action;
++    switch (button) {
++    case NSWindowCloseButton:
++        title = @"×";
++        tooltip = @"Close";
++        action = @selector(performClose:);
++        break;
++    case NSWindowMiniaturizeButton:
++        title = @"−";
++        tooltip = @"Minimize";
++        action = @selector(performMiniaturize:);
++        break;
++    case NSWindowZoomButton:
++        title = @"+";
++        tooltip = @"Zoom";
++        action = @selector(performZoom:);
++        break;
++    case NSWindowToolbarButton:
++        title = @"≡";
++        tooltip = @"Toggle Toolbar";
++        action = @selector(toggleToolbarShown:);
++        break;
++    default:
++        return nil;
++    }
++
++    NSButton *control = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 22, 20)] autorelease];
++    [control setTitle: title];
++    [control setToolTip: tooltip];
++    [control setBezelStyle: NSSmallSquareBezelStyle];
++    [control setButtonType: NSMomentaryPushInButton];
++    [control setAction: action];
++    return control;
+ }
+ 
+ + (void) menuChanged: (NSMenu *) menu {
+@@ -328,7 +414,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      _level = NSNormalWindowLevel;
      _minSize = NSZeroSize;
      // "The default maximum size of a window is {FLT_MAX, FLT_MAX}"
@@ -4690,7 +4751,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
      _title = @"";
      _miniwindowTitle = @"";
      _backgroundColor = [[NSColor windowBackgroundColor] copy];
-@@ -399,6 +438,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -399,17 +485,25 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) dealloc {
@@ -4698,7 +4759,12 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
      [[NSNotificationCenter defaultCenter] removeObserver: self];
      [_childWindows release];
      [_title release];
-@@ -409,7 +449,12 @@ static BOOL _allowsAutomaticWindowTabbing;
+     [_miniwindowTitle release];
+     [_miniwindowImage release];
+     [_backgroundView _setWindow: nil];
++    [_standardWindowButtons release];
++    [_standardWindowButtonContainer release];
+     [_backgroundView release];
      [_menu release];
      [_menuView release];
      [_contentView release];
@@ -4711,7 +4777,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
      [_sharedFieldEditor release];
      [_draggedTypes release];
      [_trackingAreas release];
-@@ -431,7 +476,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -431,7 +525,9 @@ static BOOL _allowsAutomaticWindowTabbing;
      else
          title = [self title];
  
@@ -4722,7 +4788,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
          title = [@"* " stringByAppendingString: title];
  
      [_platformWindow setTitle: title];
-@@ -577,6 +624,24 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -577,6 +673,24 @@ static BOOL _allowsAutomaticWindowTabbing;
      return _contentMaxSize;
  }
  
@@ -4747,7 +4813,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  - (BOOL) isOneShot {
      return _isOneShot;
  }
-@@ -977,10 +1042,30 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -977,10 +1091,30 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -4778,7 +4844,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
      [self setFrame: frame display: YES];
  }
  
-@@ -1001,19 +1086,24 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1001,19 +1135,24 @@ static BOOL _allowsAutomaticWindowTabbing;
  
  - (void) setMinSize: (NSSize) size {
      _minSize = size;
@@ -4804,7 +4870,15 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  }
  
  - (void) setContentBorderThickness: (CGFloat) thickness
-@@ -1160,7 +1250,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1110,6 +1249,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+     _contentView = view;
+ 
+     [_backgroundView addSubview: _contentView];
++    [self _layoutStandardWindowButtons];
+ }
+ 
+ - (void) setInitialFirstResponder: (NSView *) view {
+@@ -1160,7 +1300,9 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSRect backgroundBounds = [self _backgroundView].bounds;
      NSPoint toolbarOrigin;
      toolbarOrigin.x = backgroundBounds.origin.x;
@@ -4815,7 +4889,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
      [toolbarView setFrameOrigin: toolbarOrigin];
  
      [[self contentView] setAutoresizingMask: NSViewNotSizable];
-@@ -1169,6 +1261,197 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1169,6 +1311,197 @@ static BOOL _allowsAutomaticWindowTabbing;
      [[self contentView] setAutoresizingMask: mask];
  }
  
@@ -5013,7 +5087,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  - (void) setToolbar: (NSToolbar *) toolbar {
      if (toolbar == _toolbar) {
          return;
-@@ -1187,6 +1470,8 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1187,6 +1520,8 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      if (_toolbar != nil) {
          [_toolbar _setWindow: self];
@@ -5022,7 +5096,16 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
          [[self _backgroundView] addSubview: [_toolbar _view]];
          [[self _backgroundView] setNeedsDisplay: YES];
      }
-@@ -1388,6 +1673,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1296,7 +1631,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+ 
+ - (void) setShowsToolbarButton: (BOOL) value {
+     _showsToolbarButton = value;
+-    NSUnimplementedMethod();
++    [self _layoutStandardWindowButtons];
+ }
+ 
+ - (void) setContentResizeIncrements: (NSSize) value {
+@@ -1388,6 +1723,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSRect rect = NSRectFromString(value);
  
      if (!NSIsEmptyRect(rect)) {
@@ -5030,7 +5113,77 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
          [self setFrame: rect display: YES];
      }
  }
-@@ -1421,6 +1707,14 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1412,15 +1748,82 @@ static BOOL _allowsAutomaticWindowTabbing;
+         return _firstResponder;
+ }
+ 
++- (BOOL) _hasAppKitWindowButtons {
++    const NSWindowStyleMask titlebarMask = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
++    return (_styleMask & titlebarMask) == titlebarMask &&
++        !(_styleMask & NSWindowStyleMaskFullScreen) &&
++        [_backgroundView isKindOfClass: [NSThemeFrame class]] &&
++        [[NSDisplay currentDisplay] isKindOfClass: NSClassFromString(@"X11Display")];
++}
++
++- (void) _layoutStandardWindowButtons {
++    if (![self _hasAppKitWindowButtons]) {
++        [_standardWindowButtonContainer setHidden: YES];
++        return;
++    }
++
++    if (!_standardWindowButtonContainer) {
++        _standardWindowButtonContainer = [[NSView alloc] initWithFrame: NSZeroRect];
++        _standardWindowButtons = [NSMutableDictionary new];
++    }
++    if ([[_backgroundView subviews] lastObject] != _standardWindowButtonContainer)
++        [_backgroundView addSubview: _standardWindowButtonContainer];
++    [_standardWindowButtonContainer setHidden: NO];
++
++    CGFloat x = 0;
++    for (NSWindowButton type = NSWindowCloseButton; type <= NSWindowToolbarButton; type++) {
++        NSNumber *key = @(type);
++        NSButton *button = [_standardWindowButtons objectForKey: key];
++        BOOL available = standardButtonAvailable(type, _styleMask) &&
++            (type != NSWindowToolbarButton || _showsToolbarButton);
++        if (!available) {
++            if ([button superview] == _standardWindowButtonContainer)
++                [button removeFromSuperview];
++            continue;
++        }
++        if (!button) {
++            button = [[self class] standardWindowButton: type forStyleMask: _styleMask];
++            if (!button)
++                continue;
++            [button setTarget: self];
++            [_standardWindowButtons setObject: button forKey: key];
++            [_standardWindowButtonContainer addSubview: button];
++        } else if (![button superview]) {
++            [_standardWindowButtonContainer addSubview: button];
++        }
++        if ([button superview] == _standardWindowButtonContainer) {
++            [button setFrameOrigin: NSMakePoint(x, 0)];
++            x += NSWidth([button frame]) + 3;
++        }
++    }
++
++    NSRect bounds = [_backgroundView bounds];
++    CGFloat top = (_menuView && ![_menuView isHidden]) ? NSMinY([_menuView frame]) : NSMaxY(bounds);
++    [_standardWindowButtonContainer setFrame: NSMakeRect(NSMinX(bounds) + 5,
++        MAX(NSMinY(bounds), top - 24), MAX(0, x - 3), 20)];
++}
++
+ - (NSButton *) standardWindowButton: (NSWindowButton) value {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (![self _hasAppKitWindowButtons] || !standardButtonAvailable(value, _styleMask) ||
++        (value == NSWindowToolbarButton && !_showsToolbarButton))
++        return nil;
++    if (!_standardWindowButtonContainer)
++        [self _layoutStandardWindowButtons];
++    return [_standardWindowButtons objectForKey: @(value)];
+ }
+ 
+ - (NSButtonCell *) defaultButtonCell {
      return _defaultButtonCell;
  }
  
@@ -5045,7 +5198,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  - (NSWindow *) attachedSheet {
      return [_sheetContext sheet];
  }
-@@ -1464,12 +1758,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1464,12 +1867,13 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSColorSpace *) colorSpace {
@@ -5062,7 +5215,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  }
  
  - (BOOL) isOnActiveSpace {
-@@ -1495,6 +1790,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1495,6 +1899,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return NSEqualRects(_frame, zoomedFrame);
  }
  
@@ -5073,7 +5226,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  - (BOOL) isVisible {
      return _isVisible;
  }
-@@ -1543,6 +1842,16 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1543,6 +1951,16 @@ static BOOL _allowsAutomaticWindowTabbing;
      return 0;
  }
  
@@ -5090,7 +5243,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  - (NSPoint) convertBaseToScreen: (NSPoint) point {
      NSRect frame = [self frame];
  
-@@ -2256,6 +2565,20 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2256,6 +2674,20 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSUnimplementedMethod();
  }
  
@@ -5111,7 +5264,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  - (void) sendEvent: (NSEvent *) event {
      // Some events can cause our window to be destroyed
      // So make sure self lives at least through this current run loop...
-@@ -2307,28 +2630,34 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2307,28 +2739,34 @@ static BOOL _allowsAutomaticWindowTabbing;
              }
          }
  
@@ -5159,7 +5312,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  
      case NSMouseMoved: {
          NSView *hit = [_backgroundView hitTest: [event locationInWindow]];
-@@ -2342,13 +2671,11 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2342,13 +2780,11 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  
      case NSLeftMouseDragged:
@@ -5175,7 +5328,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
          break;
  
      case NSMouseEntered:
-@@ -3034,18 +3361,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3034,18 +3470,10 @@ static BOOL _allowsAutomaticWindowTabbing;
             frameChanged: (NSRect) frame
                  didSize: (BOOL) didSize
  {
@@ -5198,7 +5351,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..497bfc1efea9446dd5b9a48635d7a2a6
  
      // We don't want the miniaturized frame.
      if (![self isMiniaturized]) {
-@@ -3459,7 +3778,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3459,7 +3887,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
@@ -5686,7 +5839,7 @@ index 738ab45701e983fb80f930fa696fb2037fffba37..c1aca1c4dafbfef0095725403099e3e5
  
  @end
 diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
-index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f068919a7c3 100644
+index f4925b66eceb061eebc088b627f14c5b2500012c..6d14e29b5698b7ad5a94f37f44cbbeffdd9c4704 100644
 --- a/AppKit/X11.backend/X11Window.m
 +++ b/AppKit/X11.backend/X11Window.m
 @@ -38,9 +38,31 @@
@@ -5738,22 +5891,10 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
          NSLog(@"XCreateColormap failed");
          [self release];
          return nil;
-@@ -279,24 +302,35 @@ static NSData *makeWindowIcon() {
+@@ -279,22 +302,50 @@ static NSData *makeWindowIcon() {
      return _styleMask;
  }
  
--- (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
--    if (force || (mask & NSWindowStyleMaskResizable) !=
--                         (_styleMask & NSWindowStyleMaskResizable)) {
--        XSizeHints *sh = XAllocSizeHints();
--        if (mask & NSWindowStyleMaskResizable) {
--            // Make resizable
--            sh->flags = 0;
--        } else {
--            // Make non-resizable
--            sh->flags = PMinSize | PMaxSize;
--            sh->min_width = sh->max_width = _frame.size.width;
--            sh->min_height = sh->max_height = _frame.size.height;
 +- (void) updateSizeHintsForStyleMask: (NSUInteger) mask {
 +    XSizeHints hints = {0};
 +    if (!(mask & NSWindowStyleMaskResizable)) {
@@ -5772,24 +5913,49 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
 +            hints.flags |= PMaxSize;
 +            hints.max_width = (int) fmin(INT_MAX, fmax(MAX(1, hints.min_width), floor(max.width)));
 +            hints.max_height = (int) fmin(INT_MAX, fmax(MAX(1, hints.min_height), floor(max.height)));
++        }
++    }
++
++    XSetWMSizeHints(_display, _window, &hints, XA_WM_NORMAL_HINTS);
++}
++
+ - (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
+     if (force || (mask & NSWindowStyleMaskResizable) !=
+-                         (_styleMask & NSWindowStyleMaskResizable)) {
+-        XSizeHints *sh = XAllocSizeHints();
+-        if (mask & NSWindowStyleMaskResizable) {
+-            // Make resizable
+-            sh->flags = 0;
+-        } else {
+-            // Make non-resizable
+-            sh->flags = PMinSize | PMaxSize;
+-            sh->min_width = sh->max_width = _frame.size.width;
+-            sh->min_height = sh->max_height = _frame.size.height;
++                         (_styleMask & NSWindowStyleMaskResizable))
++        [self updateSizeHintsForStyleMask: mask];
++
++    const NSUInteger titlebarMask = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
++    const BOOL appKitTitlebar = (mask & titlebarMask) == titlebarMask;
++    const BOOL previouslyAppKitTitlebar = (_styleMask & titlebarMask) == titlebarMask;
++    if (force || appKitTitlebar != previouslyAppKitTitlebar ||
++        (appKitTitlebar && ((mask ^ _styleMask) & NSWindowStyleMaskResizable))) {
++        Atom property = XInternAtom(_display, "_MOTIF_WM_HINTS", False);
++        if (appKitTitlebar) {
++            // Keep the window manager's border and resize edges around the client titlebar.
++            const unsigned long decorations = 2 | ((mask & NSWindowStyleMaskResizable) ? 4 : 0);
++            const unsigned long hints[] = {2, 0, decorations, 0, 0};
++            XChangeProperty(_display, _window, property, property, 32, PropModeReplace,
++                (const unsigned char *)hints, sizeof(hints) / sizeof(*hints));
++        } else if (previouslyAppKitTitlebar) {
++            XDeleteProperty(_display, _window, property);
          }
 -
 -        XSetWMSizeHints(_display, _window, sh, XA_WM_NORMAL_HINTS);
 -        XFree(sh);
      }
  
-+    XSetWMSizeHints(_display, _window, &hints, XA_WM_NORMAL_HINTS);
-+}
-+
-+- (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
-+    if (force || (mask & NSWindowStyleMaskResizable) !=
-+                         (_styleMask & NSWindowStyleMaskResizable))
-+        [self updateSizeHintsForStyleMask: mask];
-+
      if (!_mapped) {
-         long states[2];
-         int states_cnt = 0;
-@@ -385,6 +419,7 @@ static NSData *makeWindowIcon() {
+@@ -385,6 +436,7 @@ static NSData *makeWindowIcon() {
          mask |= PointerMotionMask;
      }
      XSelectInput(_display, _window, mask);
@@ -5797,7 +5963,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  
      // TODO: background color
  }
-@@ -451,8 +486,22 @@ static NSData *makeWindowIcon() {
+@@ -451,8 +503,22 @@ static NSData *makeWindowIcon() {
  - (void) invalidateContextWithNewSize: (NSSize) size
                           forceRebuild: (BOOL) forceRebuild
  {
@@ -5821,7 +5987,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
          if (![_context resizeWithNewSize: size]) {
              [_context release];
              _context = nil;
-@@ -466,10 +515,8 @@ static NSData *makeWindowIcon() {
+@@ -466,10 +532,8 @@ static NSData *makeWindowIcon() {
  }
  
  - (void) setTitle: (NSString *) title {
@@ -5833,7 +5999,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  }
  
  - (void) setFrame: (O2Rect) frame {
-@@ -478,6 +525,8 @@ static NSData *makeWindowIcon() {
+@@ -478,6 +542,8 @@ static NSData *makeWindowIcon() {
                        frame.size.width, frame.size.height);
      [self invalidateContextWithNewSize: frame.size];
      _frame = frame;
@@ -5842,7 +6008,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  }
  
  - (void) setHasShadow: (BOOL) value {
-@@ -617,6 +666,17 @@ static NSData *makeWindowIcon() {
+@@ -617,6 +683,17 @@ static NSData *makeWindowIcon() {
  - (void) openGLFlushBuffer {
      CGLError error;
  
@@ -5860,7 +6026,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
      CGLContextObj prevContext = CGLGetCurrentContext();
  
      [self createCGLContextObjIfNeeded];
-@@ -655,6 +715,7 @@ static NSData *makeWindowIcon() {
+@@ -655,6 +732,7 @@ static NSData *makeWindowIcon() {
      return [self transformFrame: _frame];
  }
  
@@ -5868,7 +6034,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
      if (errorEvent->error_code == BadWindow)
          return 0;
-@@ -665,9 +726,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -665,9 +743,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
      return 0;
  }
  
@@ -5882,7 +6048,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
          Window root, parent;
          Window window = _window;
          int x, y;
-@@ -677,11 +742,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -677,11 +759,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
          // recursively get geometry to get absolute position
          BOOL success = YES;
          while (window && success) {
@@ -5899,7 +6065,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  
              // first iteration: save our own w, h
              if (window == _window)
-@@ -693,9 +762,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -693,9 +779,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
  
          [self invalidateContextWithNewSize: rect.size];
          _frame = rect;
@@ -7013,7 +7179,7 @@ index 7d0024691013e7b38aec3f48277444e5b2d7d1eb..2d20d5d601fd02f6281b8fdccb147b48
  - representedObject;
  
 diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
-index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365b0a12a9a 100644
+index a83c4d75cf68018a59635f03a1e6b28c82d591c5..57215c2809c839f8c204ed101434ded37f6f6404 100644
 --- a/AppKit/include/AppKit/NSWindow.h
 +++ b/AppKit/include/AppKit/NSWindow.h
 @@ -28,11 +28,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -7082,7 +7248,16 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
  
      id<NSWindowDelegate> _delegate;
      NSResponder *_firstResponder;
-@@ -239,6 +264,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -215,6 +240,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+     BOOL _hasShadow;
+     BOOL _showsResizeIndicator;
+     BOOL _showsToolbarButton;
++    NSView *_standardWindowButtonContainer;
++    NSMutableDictionary *_standardWindowButtons;
+     BOOL _ignoresMouseEvents;
+     BOOL _isMovableByWindowBackground;
+     BOOL _allowsToolTipsWhenApplicationIsInactive;
+@@ -239,6 +266,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSWindowController *_windowController;
      NSMutableArray *_drawers;
      NSToolbar *_toolbar;
@@ -7091,7 +7266,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
      NSWindowAnimationContext *_animationContext;
  
      NSRect _savedFrame;
-@@ -247,8 +274,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -247,8 +276,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSUserInterfaceItemIdentifier _identifier;
  
      BOOL _isAccessible;
@@ -7120,7 +7295,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
  @property(class) BOOL allowsAutomaticWindowTabbing;
  
  + (NSWindowDepth) defaultDepthLimit;
-@@ -307,6 +354,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -307,6 +356,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSSize) maxSize;
  - (NSSize) contentMinSize;
  - (NSSize) contentMaxSize;
@@ -7129,7 +7304,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
  
  - (BOOL) isOneShot;
  - (BOOL) isOpaque;
-@@ -347,6 +396,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -347,6 +398,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSSize) resizeIncrements;
  - (NSSize) contentResizeIncrements;
  - (BOOL) preservesContentDuringLiveResize;
@@ -7139,7 +7314,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
  - (NSToolbar *) toolbar;
  - (NSView *) initialFirstResponder;
  
-@@ -425,6 +477,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -425,6 +479,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSButton *) standardWindowButton: (NSWindowButton) value;
  - (NSButtonCell *) defaultButtonCell;
  - (NSWindow *) attachedSheet;
@@ -7147,7 +7322,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
  
  - (id) windowController;
  - (NSArray *) drawers;
-@@ -446,6 +499,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -446,6 +501,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (BOOL) isDocumentEdited;
  - (BOOL) isZoomed;
  - (BOOL) isVisible;
@@ -7155,7 +7330,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..7baf05b6faf4996258443dbccee9e365
  - (BOOL) isKeyWindow;
  - (BOOL) isMainWindow;
  - (BOOL) isMiniaturized;
-@@ -458,6 +512,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -458,6 +514,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point;
  - (NSPoint) convertScreenToBase: (NSPoint) point;
@@ -10671,3 +10846,38 @@ index 0677f2e7838fa993697af75a7ac970135ffcdb54..2679805ce0eaf29dbc4b153af91d1fa3
  + (NSEventModifierFlags) modifierFlags;
  
  - (instancetype) initWithType: (NSEventType) type
+diff --git a/AppKit/NSThemeFrame.m b/AppKit/NSThemeFrame.m
+index 0ec827c0b44c300a36343a900c65b8cf79811ba2..672927379e0b5832264c61f225e30c486e595523 100644
+--- a/AppKit/NSThemeFrame.m
++++ b/AppKit/NSThemeFrame.m
+@@ -121,6 +121,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     menuFrame.size.width = contentFrame.size.width;
+     [menuView setFrame: menuFrame];
+ 
++    // Leave the toolbar's own controls clear of the client titlebar buttons.
++    if (toolbarFrame.size.height > 0 && [[self window] _hasAppKitWindowButtons])
++        contentFrame.size.height = MAX(0, contentFrame.size.height - 24);
+     toolbarFrame.origin.y = NSMaxY(contentFrame) - toolbarFrame.size.height;
+     toolbarFrame.origin.x = contentFrame.origin.x;
+     toolbarFrame.size.width = contentFrame.size.width;
+@@ -130,6 +133,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+     contentFrame.size.height -= toolbarFrame.size.height;
+     [contentView setFrame: contentFrame];
++    [[self window] _layoutStandardWindowButtons];
+ }
+ 
+ - (void) mouseDown: (NSEvent *) event {
+diff --git a/AppKit/NSWindow-Private.h b/AppKit/NSWindow-Private.h
+index 9a4e8efa36b06a3c101259103a6b09ffa922efbc..d8dd74d1d383a7699915a60f72e3d502b3ba5912 100644
+--- a/AppKit/NSWindow-Private.h
++++ b/AppKit/NSWindow-Private.h
+@@ -56,6 +56,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ - (void) _attachDrawer: (NSDrawer *) drawer;
+ - (void) _detachDrawer: (NSDrawer *) drawer;
+ - (NSView *) _backgroundView;
++- (BOOL) _hasAppKitWindowButtons;
++- (void) _layoutStandardWindowButtons;
+ - (void) _hideMenuViewIfNeeded;
+ - (void) _showMenuViewIfNeeded;
+ - (void) _updateTrackingAreas;
