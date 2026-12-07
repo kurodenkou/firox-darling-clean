@@ -16,7 +16,6 @@ kAEShowPreferences = 'pref',
 
 enum : DescType {
     kCoreEventClass = 'aevt',
-    typeWildCard = '****',
 };
 
 #ifdef __cplusplus

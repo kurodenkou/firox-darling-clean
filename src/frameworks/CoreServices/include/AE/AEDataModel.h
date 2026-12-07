@@ -11,7 +11,14 @@ typedef SInt32 AESendMode;
 
 typedef ResType DescType;
 
-enum { typeNull = 'null' };
+enum {
+    typeNull = 'null',
+    typeAppleEvent = 'aevt',
+    typeType = 'type',
+    typeSInt16 = 'shor',
+    typeSInt32 = 'long',
+    typeWildCard = '****',
+};
 typedef FourCharCode                    AEKeyword;
 
 #if OPAQUE_TOOLBOX_STRUCTS
@@ -49,6 +56,17 @@ typedef FourCharCode                    AEEventClass;
 typedef FourCharCode                    AEEventID;
 typedef SInt8                           AEArrayType;
 
+enum {
+    keyAddressAttr = 'addr',
+    keyEventClassAttr = 'evcl',
+    keyEventIDAttr = 'evid',
+    keyReturnIDAttr = 'rtid',
+    keyTransactionIDAttr = 'tran',
+    keyDirectObject = '----',
+    kAutoGenerateReturnID = -1,
+    kAnyTransactionID = 0,
+};
+
 typedef OSErr (*AEEventHandlerProcPtr)(
 	const AppleEvent* theAppleEvent,
 	AppleEvent* reply,
@@ -64,6 +82,14 @@ OSErr AECreateDesc(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc
 OSErr AEDisposeDesc(AEDesc *theAEDesc);
 Size AEGetDescDataSize(const AEDesc *theAEDesc);
 OSErr AEGetDescData(const AEDesc *theAEDesc, void *dataPtr, Size maximumSize);
+OSErr AEDuplicateDesc(const AEDesc *source, AEDesc *result);
+OSErr AECreateAppleEvent(AEEventClass eventClass, AEEventID eventID, const AEAddressDesc *target,
+                         AEReturnID returnID, AETransactionID transactionID, AppleEvent *result);
+OSErr AEPutAttributeDesc(AppleEvent *event, AEKeyword keyword, const AEDesc *value);
+OSErr AEGetAttributeDesc(const AppleEvent *event, AEKeyword keyword, DescType desiredType, AEDesc *result);
+OSErr AEPutParamDesc(AppleEvent *event, AEKeyword keyword, const AEDesc *value);
+OSErr AEGetParamDesc(const AppleEvent *event, AEKeyword keyword, DescType desiredType, AEDesc *result);
+OSErr AEDeleteParam(AppleEvent *event, AEKeyword keyword);
 
 #ifdef __cplusplus
 }
