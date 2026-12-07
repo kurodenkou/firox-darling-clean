@@ -603,10 +603,21 @@ index 1b7406ffaee732719ce17dfeee27b9c05850fb51..b75a4be3adfbbe01664694289e0d4644
                         forKey: @"unemphasizedSelectedTextColor"];
      [systemColorList setColor: [NSColor selectedContentBackgroundColor]
 diff --git a/AppKit/NSColorSpace.m b/AppKit/NSColorSpace.m
-index 6e5dace769678f742008216815e2ec4f64ed5468..7ca6688c1f19753232c8634c881f75d2c3d3c356 100644
+index 6e5dace769678f742008216815e2ec4f64ed5468..14dbff22e7ae2fa873872869c9a683b188a2811f 100644
 --- a/AppKit/NSColorSpace.m
 +++ b/AppKit/NSColorSpace.m
-@@ -32,6 +32,7 @@ NSString *const _NSColorCoreUICatalogNamePrefix =
+@@ -28,10 +28,18 @@ NSString *const _NSColorCoreUICatalogNamePrefix =
+ 
+ @implementation NSColorSpace
+ 
+++ (NSColorSpace *) genericRGBColorSpace {
++    CGColorSpaceRef generic = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);
++    NSColorSpace *space = [[[self alloc] initWithCGColorSpace: generic] autorelease];
++    CGColorSpaceRelease(generic);
++    return space;
++}
++
+ + (NSColorSpace *) sRGBColorSpace {
      CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
      NSColorSpace *colorSpace =
              [[[self alloc] initWithCGColorSpace: srgb] autorelease];
@@ -8585,3 +8596,53 @@ index 39464b916dec0741a89dbaa6fe16dd173434e31f..50835ab3407d080eeee4c0cc1597ab51
 +- (void) replaceObject: (id) original withObject: (id) replacement;
 +- (void) establishConnection;
  @end
+diff --git a/AppKit/include/AppKit/NSColorSpace.h b/AppKit/include/AppKit/NSColorSpace.h
+index 88f250c95fb012115402f5225522e575b9442413..824e678eb6ce7bc9a0e5dca166a61ed8e9134b07 100644
+--- a/AppKit/include/AppKit/NSColorSpace.h
++++ b/AppKit/include/AppKit/NSColorSpace.h
+@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ @property(class, strong, readonly) NSColorSpace *deviceRGBColorSpace;
+ @property(class, strong, readonly) NSColorSpace *sRGBColorSpace;
++@property(class, strong, readonly) NSColorSpace *genericRGBColorSpace;
+ 
+ + (NSColorSpace *) deviceRGBColorSpace;
+ 
+diff --git a/Onyx2D/O2ColorSpace.m b/Onyx2D/O2ColorSpace.m
+index d1b260cc5ad5e5c95cc59acae3e0934b58627c9d..d191d44881780359dab05659442c136e34598f88 100644
+--- a/Onyx2D/O2ColorSpace.m
++++ b/Onyx2D/O2ColorSpace.m
+@@ -134,6 +134,11 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names,
+ 
+ O2ColorSpaceRef O2ColorSpaceCreateWithName(CFStringRef name) {
+     printf("CALLED: O2ColorSpaceCreateWithName\n");
++    if (CFEqual(name, kO2ColorSpaceGenericRGB)) {
++        O2ColorSpaceRef space = [[O2ColorSpace alloc] initWithDeviceRGB];
++        space->_name = kO2ColorSpaceGenericRGB;
++        return space;
++    }
+     if (CFStringCompare(name, kO2ColorSpaceSRGB, 0) == kCFCompareEqualTo) {
+         O2ColorSpaceRef cs = [[O2ColorSpace alloc] initWithDeviceRGB];
+         cs->_name = kO2ColorSpaceSRGB;
+diff --git a/Onyx2D/O2Context.m b/Onyx2D/O2Context.m
+index 6a9c926ea48a60c08a9fd9c33b99ae6ac2707fa1..20b49f50a56c57d03c5674360b1b207670553db7 100644
+--- a/Onyx2D/O2Context.m
++++ b/Onyx2D/O2Context.m
+@@ -764,7 +764,7 @@ void O2ContextSetStrokeColor(O2ContextRef self, const O2Float *components) {
+ }
+ 
+ void O2ContextSetStrokeColorWithColor(O2ContextRef self, O2ColorRef color) {
+-    if (self == nil)
++    if (self == nil || color == NULL)
+         return;
+ 
+     O2GStateSetStrokeColor(O2ContextCurrentGState(self), color);
+@@ -830,7 +830,7 @@ void O2ContextSetFillColor(O2ContextRef self, const O2Float *components) {
+ }
+ 
+ void O2ContextSetFillColorWithColor(O2ContextRef self, O2ColorRef color) {
+-    if (self == nil)
++    if (self == nil || color == NULL)
+         return;
+ 
+     O2GStateSetFillColor(O2ContextCurrentGState(self), color);
