@@ -451,25 +451,39 @@ static FSEventStreamRef g_eventStream;
 {
 	@autoreleasepool
 	{
-		NSURL* url = [NSURL fileURLWithPath:dir isDirectory:YES];
-		NSArray* bundles = (NSArray*) CFBundleCreateBundlesFromDirectory(NULL, (CFURLRef) url, NULL);
-
-		for (id bundle in bundles)
+		NSMutableArray<NSString*>* missingPaths = [NSMutableArray array];
+		NSFileManager* files = [NSFileManager defaultManager];
+		FMResultSet* registered = [g_database executeQuery:
+			@"select path from bundle where substr(path, 1, length(?) + 1) = ? || '/'", dir, dir];
+		while ([registered next])
 		{
-			// CFBundle is not exactly clever and gives us CFBundles of empty directories
-			if (CFBundleGetIdentifier((CFBundleRef) bundle) == NULL)
-				continue;
+			NSString* path = [registered stringForColumn:@"path"];
+			if ([[path stringByDeletingLastPathComponent] isEqualToString:dir] &&
+				![files fileExistsAtPath:path])
+				[missingPaths addObject:path];
+		}
+		[registered close];
 
+		for (NSString* path in missingPaths)
+			[g_database executeUpdate:@"delete from bundle where path = ?", path];
+
+		for (NSString* name in [files contentsOfDirectoryAtPath:dir error:nil])
+		{
 			@autoreleasepool
 			{
-				LSBundle* b = [[[LSBundle alloc] initWithBundle: (CFBundleRef) bundle] autorelease];
-				[b process];
+				NSString* path = [dir stringByAppendingPathComponent:name];
+				NSURL* url = [NSURL fileURLWithPath:path];
+				CFBundleRef bundle = CFBundleCreate(NULL, (CFURLRef)url);
+				if (!bundle)
+					continue;
+				if (CFBundleGetIdentifier(bundle))
+				{
+					LSBundle* entry = [[[LSBundle alloc] initWithBundle:bundle] autorelease];
+					[entry process];
+				}
+				CFRelease(bundle);
 			}
-
-			CFRelease((CFBundleRef) bundle);
 		}
-
-		[bundles release];
 	}
 }
 
@@ -487,14 +501,6 @@ static FSEventStreamRef g_eventStream;
 
 	FSEventStreamSetDispatchQueue(g_eventStream, g_serverQueue);
 	FSEventStreamStart(g_eventStream);
-}
-
-+(void)deleteBundleAtPath:(NSString*) path
-{
-	// Delete DB entries referring to path
-	[g_database beginTransaction];
-	[g_database executeQuery: @"delete from bundle where path = ?", path];
-	[g_database commit];
 }
 
 @end
@@ -540,35 +546,14 @@ static void setupDBSchema(void)
 static void fsEventCallback(ConstFSEventStreamRef streamRef, void *clientCallBackInfo, size_t numEvents,
 	void *eventPaths, const FSEventStreamEventFlags *eventFlags, const FSEventStreamEventId *eventIds)
 {
-	NSArray<NSString*>* changes = (NSArray*) eventPaths;
-	int index = 0;
-	for (NSString* change in changes)
+	@autoreleasepool
 	{
-		@autoreleasepool
+		// Directory events do not distinguish the source and destination of a rename.
+		NSSet<NSString*>* changedDirectories = [NSSet setWithArray:(NSArray*)eventPaths];
+		for (NSString* directory in changedDirectories)
 		{
-			if (eventFlags[index] & kFSEventStreamEventFlagItemIsFile)
-			{
-				if ([[change lastPathComponent] caseInsensitiveCompare: @"Info.plist"] == NSOrderedSame)
-				{
-					NSString* bundlePath = [[change stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
-					CFBundleRef bundle = CFBundleCreate(NULL, (CFURLRef) [NSURL fileURLWithPath:bundlePath isDirectory:YES]);
-
-					if (bundle != NULL)
-					{
-						LSBundle* lsb = [[[LSBundle alloc] initWithBundle: bundle] autorelease];
-						[lsb process];
-
-						CFRelease(bundle);
-					}
-					else
-					{
-						[LSBundle deleteBundleAtPath:bundlePath];
-					}
-				}
-
-				// TODO: If somebody renames the bundle's directory, we still need to pick it up
-			}
+			if ([MONITORED_DIRECTORIES containsObject:directory])
+				[LSBundle scanForBundles:directory];
 		}
-		index++;
 	}
 }
