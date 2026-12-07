@@ -19,6 +19,9 @@
 
 
 #include <QuickLook/QuickLook.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/CGImageSource.h>
+#include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -1519,9 +1522,72 @@ void* QLThumbnailGetTypeID(void) {
     return NULL;
 }
 
-void* QLThumbnailImageCreate(void) {
-    if (verbose) puts("STUB: QLThumbnailImageCreate called");
-    return NULL;
+CGImageRef QLThumbnailImageCreate(CFAllocatorRef allocator, CFURLRef url,
+                                  CGSize maxThumbnailSize, CFDictionaryRef options) {
+    if (!url || ![(NSURL *)url isFileURL] ||
+        !isfinite(maxThumbnailSize.width) || !isfinite(maxThumbnailSize.height) ||
+        maxThumbnailSize.width <= 0 || maxThumbnailSize.height <= 0)
+        return NULL;
+
+    double scale = 1;
+    BOOL iconMode = NO;
+    if (options) {
+        CFTypeRef value = CFDictionaryGetValue(options, kQLThumbnailOptionScaleFactorKey);
+        if (value && CFGetTypeID(value) == CFNumberGetTypeID())
+            CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, &scale);
+        value = CFDictionaryGetValue(options, kQLThumbnailOptionIconModeKey);
+        iconMode = value && CFEqual(value, kCFBooleanTrue);
+    }
+    if (!isfinite(scale) || scale <= 0)
+        return NULL;
+
+    double maxWidth = floor(maxThumbnailSize.width * scale);
+    double maxHeight = floor(maxThumbnailSize.height * scale);
+    if (maxWidth < 1 || maxHeight < 1 || !isfinite(maxWidth * maxHeight))
+        return NULL;
+
+    CGImageSourceRef source = CGImageSourceCreateWithURL(url, NULL);
+    if (!source)
+        return NULL;
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    if (!image)
+        return NULL;
+
+    size_t sourceWidth = CGImageGetWidth(image), sourceHeight = CGImageGetHeight(image);
+    if (!sourceWidth || !sourceHeight) {
+        CGImageRelease(image);
+        return NULL;
+    }
+
+    double fit = fmin(1, fmin(maxWidth / sourceWidth, maxHeight / sourceHeight));
+    size_t width = fmax(1, floor(sourceWidth * fit));
+    size_t height = fmax(1, floor(sourceHeight * fit));
+    size_t canvasWidth = width, canvasHeight = height;
+    if (iconMode) {
+        double side = fmin(fmax(width, height), fmin(maxWidth, maxHeight));
+        double iconFit = fmin(side / width, side / height);
+        canvasWidth = canvasHeight = side;
+        width = fmax(1, floor(width * iconFit));
+        height = fmax(1, floor(height * iconFit));
+    } else if (width == sourceWidth && height == sourceHeight) {
+        return image;
+    }
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, canvasWidth, canvasHeight,
+            8, 0, colorSpace, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    CGImageRef thumbnail = NULL;
+    if (context) {
+        CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+        CGContextDrawImage(context, CGRectMake((canvasWidth - width) / 2,
+                (canvasHeight - height) / 2, width, height), image);
+        thumbnail = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+    }
+    CGImageRelease(image);
+    return thumbnail;
 }
 
 void* QLThumbnailInvalidateCacheForURL(void) {

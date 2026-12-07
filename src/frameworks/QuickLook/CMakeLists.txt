@@ -31,5 +31,7 @@ add_framework(QuickLook
         system
         objc
         Foundation
+	ImageIO
+	CoreGraphics
 	CoreFoundation
 )
