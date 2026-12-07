@@ -22,6 +22,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <CarbonCore/MacErrors.h>
 #include <stdio.h>
 #include <sqlite3.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #import <fmdb/FMDatabaseQueue.h>
 
@@ -306,15 +307,51 @@ CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef inURL, LSRolesMask inRoleMas
 
 OSStatus LSGetApplicationForURL(CFURLRef inURL, LSRolesMask inRoleMask, FSRef *outAppRef, CFURLRef *outAppURL)
 {
-	NSString* extension = [(NSURL*) inURL pathExtension];
+	NSURL* url = (NSURL*) inURL;
+	if (outAppURL)
+		*outAppURL = NULL;
+	if (!url)
+		return paramErr;
+
+	NSString* scheme = [url scheme];
+	if (scheme && ![url isFileURL]) {
+		CFStringRef handler = LSCopyDefaultHandlerForURLScheme((CFStringRef) scheme);
+		if (!handler)
+			return kLSApplicationNotFoundErr;
+		OSStatus status = LSFindApplicationForInfo(kLSUnknownCreator, handler, NULL, outAppRef, outAppURL);
+		CFRelease(handler);
+		return status;
+	}
+
+	NSString* extension = [url pathExtension];
 	return LSGetApplicationForInfo(kLSUnknownType, kLSUnknownCreator, (CFStringRef) extension, inRoleMask, outAppRef, outAppURL);
 }
 
 CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme)
 {
-	puts("LSCopyAllHandlersForURLScheme STUB");
-	// NULL is a safe assumption to fall back on in the stub, since it means none were found.
-	return NULL;
+	if (!inURLScheme || !CFStringGetLength(inURLScheme))
+		return NULL;
+
+	FMDatabaseQueue* queue = getDatabaseQueue();
+	if (!queue)
+		return NULL;
+
+	NSMutableArray* handlers = [[NSMutableArray alloc] init];
+	[queue inDatabase:^(FMDatabase* db) {
+		FMResultSet* rows = [db executeQuery:
+			@"SELECT DISTINCT b.bundle_id FROM bundle b "
+			 "JOIN bundle_url_type t ON t.bundle = b.id "
+			 "JOIN bundle_url_type_scheme s ON s.type = t.id "
+			 "WHERE s.scheme = ? AND b.package_type = 'APPL' "
+			 "ORDER BY b.bundle_id COLLATE NOCASE",
+			(NSString*) inURLScheme];
+		while ([rows next])
+			[handlers addObject: [rows stringForColumn: @"bundle_id"]];
+		[rows close];
+	}];
+	CFArrayRef result = [handlers count] ? (CFArrayRef) [handlers copy] : NULL;
+	[handlers release];
+	return result;
 }
 
 CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef inContentType, LSRolesMask inRole)
@@ -326,8 +363,42 @@ CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef inContentType, LSRole
 
 CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme)
 {
-	puts("LSCopyDefaultHandlerForURLScheme STUB");
-	return NULL; // (could also return "" I guess)
+	CFArrayRef handlers = LSCopyAllHandlersForURLScheme(inURLScheme);
+	if (!handlers)
+		return NULL;
+
+	NSString* key = [@"URLSchemeHandler." stringByAppendingString: [(NSString*) inURLScheme lowercaseString]];
+	CFPropertyListRef preferred = CFPreferencesCopyAppValue((CFStringRef) key, CFSTR("com.apple.LaunchServices"));
+	CFStringRef result = NULL;
+	if (preferred && CFGetTypeID(preferred) == CFStringGetTypeID() &&
+		CFArrayContainsValue(handlers, CFRangeMake(0, CFArrayGetCount(handlers)), preferred))
+		result = (CFStringRef) CFRetain(preferred);
+	else
+		result = (CFStringRef) CFRetain(CFArrayGetValueAtIndex(handlers, 0));
+	if (preferred)
+		CFRelease(preferred);
+	CFRelease(handlers);
+	return result;
+}
+
+OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme, CFStringRef inHandlerBundleID)
+{
+	if (!inURLScheme || !CFStringGetLength(inURLScheme) ||
+		!inHandlerBundleID || !CFStringGetLength(inHandlerBundleID))
+		return paramErr;
+
+	CFArrayRef handlers = LSCopyAllHandlersForURLScheme(inURLScheme);
+	if (!handlers)
+		return kLSApplicationNotFoundErr;
+	Boolean registered = CFArrayContainsValue(handlers,
+		CFRangeMake(0, CFArrayGetCount(handlers)), inHandlerBundleID);
+	CFRelease(handlers);
+	if (!registered)
+		return kLSApplicationNotFoundErr;
+
+	NSString* key = [@"URLSchemeHandler." stringByAppendingString: [(NSString*) inURLScheme lowercaseString]];
+	CFPreferencesSetAppValue((CFStringRef) key, inHandlerBundleID, CFSTR("com.apple.LaunchServices"));
+	return CFPreferencesAppSynchronize(CFSTR("com.apple.LaunchServices")) ? noErr : kLSUnknownErr;
 }
 
 CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType, LSRolesMask inRole)
