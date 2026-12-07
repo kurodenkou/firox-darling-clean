@@ -94,3 +94,31 @@ index 482ffb29d4ddc2c7bd7e3eb74bc5be4e79af052a..b0d8d15994179b5afb531652b3ad858a
          filt = &kq->kq_filt[~(kn->kev.filter)];
          rv = filt->kf_copyout(event, kn, ev);
          if (slowpath(rv < 0)) {
+diff --git a/src/linux/write.c b/src/linux/write.c
+index e029a6de00ca7ed5520244c048bfc92e0f9786f7..63f57a4409aeb88454dc498501254834766821cc 100644
+--- a/src/linux/write.c
++++ b/src/linux/write.c
+@@ -49,11 +49,18 @@ evfilt_socket_copyout(struct kevent64_s *dst, struct knote *src, void *ptr)
+     if (ev->events & EPOLLERR)
+         dst->fflags = 1; /* FIXME: Return the actual socket error */
+           
+-    /* On return, data contains the the amount of space remaining in the write buffer */
+-    if (ioctl(dst->ident, TIOCOUTQ, &dst->data) < 0) {
+-            /* race condition with socket close, so ignore this error */
+-            dbg_puts("ioctl(2) of socket failed");
+-            dst->data = 0;
++    dst->data = 0;
++    if ((ev->events & EPOLLOUT) && !(dst->flags & EV_EOF) && !(ev->events & EPOLLERR)) {
++        int queued;
++        int capacity;
++        socklen_t length = sizeof(capacity);
++        if (ioctl(dst->ident, TIOCOUTQ, &queued) == 0 &&
++            getsockopt(dst->ident, SOL_SOCKET, SO_SNDBUF, (char *)&capacity, &length) == 0) {
++            /* Linux doubles SO_SNDBUF for accounting overhead. */
++            capacity /= 2;
++            if (queued >= 0 && queued < capacity)
++                dst->data = capacity - queued;
++        }
+     }
+ 
+     return (0);
