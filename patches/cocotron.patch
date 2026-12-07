@@ -2216,32 +2216,96 @@ index 61e2d40bc42d26ed09e6dbcfcdca57f0bf946200..780d54c67367f69d8e0771427403cd45
      } else {
          [super setTitle: title];
 diff --git a/AppKit/NSRunningApplication.m b/AppKit/NSRunningApplication.m
-index 6c3d268801f738c27f499d0a58fe2017c38bc6b8..78df5a11f6a3bdaedaa5249355eddc64ad618c78 100644
+index 6c3d268801f738c27f499d0a58fe2017c38bc6b8..a1c99f30b3bc9810e395bfcf5c53b123b56a5bd6 100644
 --- a/AppKit/NSRunningApplication.m
 +++ b/AppKit/NSRunningApplication.m
-@@ -1,4 +1,7 @@
+@@ -1,27 +1,138 @@
  #import <AppKit/NSRunningApplication.h>
+-
+-// DUMMY
+-
+-// Implementation notes:
+-// _LSCopyApplicationInformationItem(-2, ...) is used to fetch properties, such
+-// as _kLSExecutablePathKey Applications (processes) are referred to by an
+-// opaque void* asn (application serial number). ASNs can be compared with
+-// _LSCompareASNs().
+-//
+-// lsd provides notifications when processes change. This is registered via:
+-// _LSScheduleNotificationFunction(-2, callback, eventMask, context,
+-// CFRunLoopRef, kCFRunLoopCommonModes) and _LSModifyNotification(). The
+-// properties are updated via KVO.
+-//
+-// Current application is also observed via LS - _LSGetCurrentApplicationASN().
+-// All apps: _LSCopyRunningApplicationArray() - returns an array of ASNs.
+-// Running apps: _LSCopyRunningApplicationArray() - ditto.
 +#import <AppKit/NSApplication.h>
 +#import <Foundation/NSBundle.h>
 +#import <dispatch/dispatch.h>
- 
- // DUMMY
- 
-@@ -19,6 +22,27 @@
++#include <errno.h>
++#include <libproc.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/sysctl.h>
++#include <sys/user.h>
++#include <unistd.h>
  
  @implementation NSRunningApplication
  
++@synthesize processIdentifier = _processIdentifier;
++
++- (instancetype) _initWithProcessIdentifier: (pid_t) pid bundle: (NSBundle *) bundle {
++    self = [super init];
++    if (self) {
++        _processIdentifier = pid;
++        _bundle = [bundle retain];
++    }
++    return self;
++}
++
++- (void) dealloc {
++    [_bundle release];
++    [super dealloc];
++}
++
++static NSBundle *bundleForApplicationProcess(pid_t pid) {
++    char path[PROC_PIDPATHINFO_MAXSIZE];
++    if (proc_pidpath(pid, path, sizeof(path)) <= 0)
++        return nil;
++
++    NSString *executable = [[NSFileManager defaultManager]
++            stringWithFileSystemRepresentation: path length: strlen(path)];
++    NSString *directory = [executable stringByDeletingLastPathComponent];
++    while ([directory length] > 1) {
++        if ([[directory pathExtension] caseInsensitiveCompare: @"app"] == NSOrderedSame) {
++            NSBundle *bundle = [NSBundle bundleWithPath: directory];
++            NSString *bundleExecutable = [[bundle executablePath] stringByResolvingSymlinksInPath];
++            return [bundleExecutable isEqual: [executable stringByResolvingSymlinksInPath]] ? bundle : nil;
++        }
++        directory = [directory stringByDeletingLastPathComponent];
++    }
++    return nil;
++}
++
 ++ (NSRunningApplication *) currentApplication {
 +    static NSRunningApplication *application;
 +    static dispatch_once_t once;
 +    dispatch_once(&once, ^{
-+        application = [NSRunningApplication new];
++        application = [[NSRunningApplication alloc] _initWithProcessIdentifier: getpid()
++                                                                         bundle: [NSBundle mainBundle]];
 +    });
 +    return application;
 +}
 +
 +- (NSString *) bundleIdentifier {
-+    return self == [NSRunningApplication currentApplication] ? [[NSBundle mainBundle] bundleIdentifier] : nil;
++    return [_bundle bundleIdentifier];
++}
++
++- (NSURL *) bundleURL {
++    return [_bundle bundleURL];
++}
++
++- (NSURL *) executableURL {
++    return [_bundle executableURL];
 +}
 +
 +- (BOOL) activateWithOptions: (NSApplicationActivationOptions) options {
@@ -2252,9 +2316,67 @@ index 6c3d268801f738c27f499d0a58fe2017c38bc6b8..78df5a11f6a3bdaedaa5249355eddc64
 +    return YES;
 +}
 +
+++ (NSArray<NSRunningApplication *> *) _runningApplications {
++    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
++    struct kinfo_proc *processes = NULL;
++    size_t length = 0;
++    BOOL gotSnapshot = NO;
++
++    // The process table can grow between the size query and the read.
++    for (int attempt = 0; attempt < 3; ++attempt) {
++        if (sysctl(mib, 4, NULL, &length, NULL, 0) != 0 || !length)
++            break;
++        processes = malloc(length);
++        if (!processes)
++            break;
++        if (sysctl(mib, 4, processes, &length, NULL, 0) == 0) {
++            gotSnapshot = YES;
++            break;
++        }
++        int error = errno;
++        free(processes);
++        processes = NULL;
++        if (error != ENOMEM && error != ENOSPC)
++            break;
++    }
++    if (!gotSnapshot)
++        return @[];
++
++    NSMutableArray *applications = [NSMutableArray array];
++    pid_t currentPID = getpid();
++    for (size_t index = 0; index < length / sizeof(*processes); ++index) {
++        struct extern_proc *process = &processes[index].kp_proc;
++        if (process->p_pid <= 0 || process->p_stat == SZOMB)
++            continue;
++        NSBundle *bundle = process->p_pid == currentPID ? [NSBundle mainBundle]
++                : bundleForApplicationProcess(process->p_pid);
++        if (process->p_pid == currentPID && [[[bundle bundlePath] pathExtension] caseInsensitiveCompare: @"app"] != NSOrderedSame)
++            continue;
++        if (bundle) {
++            NSRunningApplication *application = process->p_pid == currentPID ? [self currentApplication]
++                    : [[[NSRunningApplication alloc] _initWithProcessIdentifier: process->p_pid
++                                                                          bundle: bundle] autorelease];
++            [applications addObject: application];
++        }
++    }
++    free(processes);
++    return [[applications copy] autorelease];
++}
++
  + (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier {
-     printf("STUB %s\n", __PRETTY_FUNCTION__);
-     return [NSArray array];
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return [NSArray array];
++    if (![bundleIdentifier length])
++        return @[];
++    NSMutableArray *matches = [NSMutableArray array];
++    for (NSRunningApplication *application in [self _runningApplications]) {
++        if ([[application bundleIdentifier] isEqualToString: bundleIdentifier])
++            [matches addObject: application];
++    }
++    return [[matches copy] autorelease];
+ }
+ 
+ @end
 diff --git a/AppKit/NSScreen.m b/AppKit/NSScreen.m
 index 5ca5877229c4b58537a334bba571a17f17f34274..c21e73215510d405116e7d6357e5064f0a039f08 100644
 --- a/AppKit/NSScreen.m
@@ -6089,27 +6211,45 @@ index 7c64380206243f4b8b0369a6cccb6a5a32889146..c5621a566cc9423d56972512b6fe3bf8
  
  @interface NSObject (NSOutlineView_notifications)
 diff --git a/AppKit/include/AppKit/NSRunningApplication.h b/AppKit/include/AppKit/NSRunningApplication.h
-index c577764b2a7593be8e787f564151ac4c64e6ac29..299c9b59cb935416af80a58976bf12d419d48d64 100644
+index c577764b2a7593be8e787f564151ac4c64e6ac29..2d3fb7109e4af58641b2d7750fc249804a491f6b 100644
 --- a/AppKit/include/AppKit/NSRunningApplication.h
 +++ b/AppKit/include/AppKit/NSRunningApplication.h
-@@ -25,8 +25,17 @@ typedef enum {
+@@ -18,6 +18,10 @@
+ */
+ 
+ #import <Foundation/NSObject.h>
++#include <sys/types.h>
++
++@class NSURL;
++@class NSBundle;
+ 
+ typedef enum {
+     NSApplicationActivationPolicyRegular,
+@@ -25,7 +29,23 @@ typedef enum {
      NSApplicationActivationPolicyProhibited
  } NSApplicationActivationPolicy;
  
+-@interface NSRunningApplication : NSObject
 +typedef NS_OPTIONS(NSUInteger, NSApplicationActivationOptions) {
 +    NSApplicationActivateAllWindows = 1 << 0,
 +    NSApplicationActivateIgnoringOtherApps = 1 << 1,
 +};
 +
- @interface NSRunningApplication : NSObject
- 
++@interface NSRunningApplication : NSObject {
++  @private
++    pid_t _processIdentifier;
++    NSBundle *_bundle;
++}
++
 ++ (NSRunningApplication *) currentApplication;
 +- (BOOL) activateWithOptions: (NSApplicationActivationOptions) options;
 +@property(nonatomic, readonly) NSString *bundleIdentifier;
-+
++@property(nonatomic, readonly) pid_t processIdentifier;
++@property(nonatomic, readonly) NSURL *bundleURL;
++@property(nonatomic, readonly) NSURL *executableURL;
+ 
  + (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
  
- @end
 diff --git a/AppKit/include/AppKit/NSScreen.h b/AppKit/include/AppKit/NSScreen.h
 index 82bd905fc7796c3c13652fe32e1edc813b41374c..3839509f2d341b138439f47a18d857aee178b7a9 100644
 --- a/AppKit/include/AppKit/NSScreen.h
@@ -8819,19 +8959,26 @@ index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87c
 +		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
 +endif ()
 diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
-index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa428446dbd 100644
+index ba52cd3b766627f961afc5f5e446018bb558bf06..e6d567ec55d5715f2108cce6026be293ada94069 100644
 --- a/AppKit/MacWorkspace.m
 +++ b/AppKit/MacWorkspace.m
-@@ -1,6 +1,8 @@
+@@ -1,8 +1,15 @@
  #import "MacWorkspace.h"
  #import <AppKit/NSApplication.h>
 +#import <AppKit/NSImage.h>
  #import <AppKit/NSRaise.h>
++#import <AppKit/NSRunningApplication.h>
 +#import <Foundation/NSHFSFileTypes.h>
  #include <LaunchServices/LaunchServices.h>
  
++@interface NSRunningApplication (Workspace)
+++ (NSArray<NSRunningApplication *> *) _runningApplications;
++@end
++
  @implementation NSWorkspace (macos)
-@@ -13,10 +15,80 @@
+ 
+ + allocWithZone: (NSZone *) zone {
+@@ -13,10 +20,80 @@
  
  @implementation MacWorkspace
  
@@ -8915,7 +9062,7 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa4
  }
  
  - (NSImage *) iconForFiles: (NSArray *) array {
-@@ -25,9 +97,50 @@
+@@ -25,9 +102,50 @@
  }
  
  - (NSImage *) iconForFileType: (NSString *) type {
@@ -8969,6 +9116,16 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa4
  }
  
  - (NSString *) localizedDescriptionForType: (NSString *) type {
+@@ -217,8 +335,7 @@
+ }
+ 
+ - (NSArray *) runningApplications {
+-    NSUnimplementedMethod();
+-    return @[];
++    return [NSRunningApplication _runningApplications];
+ }
+ 
+ - (BOOL) launchApplication: (NSString *) application {
 diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
 index eb84c28df50d7f4de988df15ef58e1ae8c7c1a35..603004be6ebb42b854783b69214aaca3d6418096 100644
 --- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
