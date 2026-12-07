@@ -1,5 +1,6 @@
 #include "WebKitGTK.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,8 @@ typedef struct _GAsyncResult GAsyncResult;
 typedef struct _GCancellable GCancellable;
 typedef struct _GObject GObject;
 typedef struct _GBytes GBytes;
+typedef struct _GUri GUri;
+typedef struct _WebKitWebResource WebKitWebResource;
 typedef struct _GDateTime GDateTime;
 typedef struct _WebKitFeatureList WebKitFeatureList;
 typedef struct _WebKitFeature WebKitFeature;
@@ -215,6 +218,15 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(GBytes *, g_bytes_new, (const void *, size_t)) \
     X(void, g_bytes_unref, (GBytes *)) \
     X(void, g_free, (void *)) \
+    X(unsigned long, g_signal_connect_object, (void *, const char *, void (*)(void), void *, int)) \
+    X(GList *, g_list_prepend, (GList *, void *)) \
+    X(GUri *, g_uri_parse, (const char *, unsigned, GError **)) \
+    X(const char *, g_uri_get_host, (GUri *)) \
+    X(void, g_uri_unref, (GUri *)) \
+    X(char *, g_ascii_strdown, (const char *, intptr_t)) \
+    X(const char *, soup_tld_get_base_domain, (const char *, GError **)) \
+    X(WebKitWebResource *, webkit_web_view_get_main_resource, (WebKitWebView *)) \
+    X(const char *, webkit_web_resource_get_uri, (WebKitWebResource *)) \
     X(GInputStream *, g_memory_input_stream_new_from_data, (const void *, long, void (*)(void *))) \
     X(uint32_t, g_quark_from_static_string, (const char *)) \
     X(GError *, g_error_new_literal, (uint32_t, int, const char *)) \
@@ -409,6 +421,7 @@ struct WebKitGTKView {
     int insecureContent;
     int inFullscreen;
     unsigned mouseButtons;
+    GList *subresourceDomains;
     unsigned storageBlockingPolicy;
     unsigned cookieAcceptPolicy;
     uint32_t enabledStorageFeatures;
@@ -471,6 +484,67 @@ static void loadChanged(WebKitWebView *webView, int event, void *data)
     }
     if (view->loadObserver && event >= 0 && event <= 3 && !(event == 3 && view->loadFailed))
         view->loadObserver((WebKitGTKLoadEvent)event, 0, NULL, view->loadObserverData);
+}
+
+static const char resourceViewKey[] = "darling-resource-view";
+static const char resourceFailedKey[] = "darling-resource-failed";
+
+static char *registrableDomain(const char *address)
+{
+    GUri *uri = address ? api.g_uri_parse(address, 0, NULL) : NULL;
+    if (!uri)
+        return NULL;
+    const char *host = api.g_uri_get_host(uri);
+    char *domain = host && *host ? api.g_ascii_strdown(host, -1) : NULL;
+    api.g_uri_unref(uri);
+    if (!domain)
+        return NULL;
+    size_t length = strlen(domain);
+    if (domain[length - 1] == '.')
+        domain[length - 1] = 0;
+    const char *base = api.soup_tld_get_base_domain(domain, NULL);
+    if (base && base != domain)
+        memmove(domain, base, strlen(base) + 1);
+    if (!*domain || strpbrk(domain, "\r\n")) {
+        api.g_free(domain);
+        return NULL;
+    }
+    return domain;
+}
+
+static void resourceLoadFailed(WebKitWebResource *resource, GError *error, void *data)
+{
+    (void)error;
+    api.g_object_set_data(resource, resourceFailedKey, data);
+}
+
+static void resourceLoadFinished(WebKitWebResource *resource, WebKitWebView *webView)
+{
+    WebKitGTKView *view = api.g_object_get_data(webView, resourceViewKey);
+    if (!view || api.g_object_get_data(resource, resourceFailedKey) ||
+        resource == api.webkit_web_view_get_main_resource(webView))
+        return;
+    char *domain = registrableDomain(api.webkit_web_resource_get_uri(resource));
+    if (!domain)
+        return;
+    char *mainDomain = registrableDomain(api.webkit_web_view_get_uri(webView));
+    bool includeDomain = mainDomain && strcmp(domain, mainDomain) != 0;
+    api.g_free(mainDomain);
+    for (GList *entry = view->subresourceDomains; includeDomain && entry; entry = entry->next)
+        includeDomain = strcmp(domain, entry->data) != 0;
+    if (includeDomain)
+        view->subresourceDomains = api.g_list_prepend(view->subresourceDomains, domain);
+    else
+        api.g_free(domain);
+}
+
+static void resourceLoadStarted(WebKitWebView *webView, WebKitWebResource *resource,
+    WebKitURIRequest *request, void *data)
+{
+    (void)request;
+    (void)data;
+    api.g_signal_connect_object(resource, "failed", (void (*)(void))resourceLoadFailed, webView, 0);
+    api.g_signal_connect_object(resource, "finished", (void (*)(void))resourceLoadFinished, webView, 0);
 }
 
 static void insecureContentDetected(WebKitWebView *webView, int event, void *data)
@@ -789,6 +863,9 @@ WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int
     view->window = api.gtk_offscreen_window_new();
     view->cookieAcceptPolicy = 2;
     view->webView = (WebKitWebView *)widget;
+    api.g_object_set_data(widget, resourceViewKey, view);
+    api.g_signal_connect_data(widget, "resource-load-started",
+        (void (*)(void))resourceLoadStarted, NULL, NULL, 0);
     WebKitFindController *find = api.webkit_web_view_get_find_controller(view->webView);
     api.g_signal_connect_data(find, "found-text", (void (*)(void))textFound, view, NULL, 0);
     api.g_signal_connect_data(find, "failed-to-find-text", (void (*)(void))textNotFound, view, NULL, 0);
@@ -857,9 +934,26 @@ void WebKitGTKFinishNativeScheme(void *request, const char *mime, const void *by
 
 void WebKitGTKDestroy(WebKitGTKView *view)
 {
+    api.g_object_set_data(view->webView, resourceViewKey, NULL);
+    WebKitGTKClearSubresourceDomains(view);
     WebKitGTKSetMessageHandlers(view, NULL, 0);
     api.gtk_widget_destroy(view->window);
     free(view);
+}
+
+void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
+{
+    GString *domains = api.g_string_new("");
+    for (GList *entry = view->subresourceDomains; entry; entry = entry->next)
+        api.g_string_append_printf(domains, "%s\n", (char *)entry->data);
+    reply(domains->str, domains->len, data);
+    api.g_string_free(domains, 1);
+}
+
+void WebKitGTKClearSubresourceDomains(WebKitGTKView *view)
+{
+    api.g_list_free_full(view->subresourceDomains, api.g_free);
+    view->subresourceDomains = NULL;
 }
 
 void WebKitGTKResize(WebKitGTKView *view, int width, int height)

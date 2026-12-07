@@ -203,6 +203,14 @@ static void snapshotReply(const void *png, size_t length, void *data)
         sendPart(png, length);
 }
 
+static void subresourceDomainsReply(const void *text, size_t length, void *data)
+{
+    if (length > WebKitGTKMaxMessageSize)
+        length = 0;
+    if (sendHeader(WebKitGTKSubresourceDomainsResult, (uintptr_t)data, length))
+        sendPart(text, length);
+}
+
 static void itpReply(const void *text, size_t length, void *data)
 {
     if (length > WebKitGTKMaxMessageSize)
@@ -775,6 +783,16 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
         return true;
     case WebKitGTKUserScripts:
         WebKitGTKSetUserScripts(view, payload, header.length);
+        return true;
+    case WebKitGTKSubresourceDomainsRequest:
+        if (header.length)
+            return false;
+        WebKitGTKGetSubresourceDomains(view, subresourceDomainsReply, (void *)(uintptr_t)header.tag);
+        return true;
+    case WebKitGTKClearSubresourceDomainsRequest:
+        if (header.length)
+            return false;
+        WebKitGTKClearSubresourceDomains(view);
         return true;
     case WebKitGTKSnapshotRequest: {
         WebKitGTKSnapshotOptions options;

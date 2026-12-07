@@ -19,6 +19,7 @@
 
 #include <Foundation/Foundation.h>
 
+@class WKWebView;
 FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeCookies;
 FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeDiskCache;
 FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeFetchCache;
@@ -50,5 +51,9 @@ FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeWebSQLDatabases;
 - (_WKWebsiteDataStoreConfiguration *)_configuration;
 - (void)_setResourceLoadStatisticsEnabled:(BOOL)enabled;
 - (void)_getResourceLoadStatisticsDataSummary:(void (^)(NSArray<_WKResourceLoadStatisticsThirdParty *> *summary))completion;
+
+- (void)_loadedSubresourceDomainsFor:(WKWebView *)view
+    completionHandler:(void (^)(NSArray<NSString *> *))completion;
+- (void)_clearLoadedSubresourceDomainsFor:(WKWebView *)view;
 
 @end

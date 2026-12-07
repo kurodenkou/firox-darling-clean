@@ -31,6 +31,7 @@ add_framework(HIToolbox
 
 	DEPENDENCIES
 		CoreFoundation
+		CoreGraphics
 		Foundation
 		system
 )
@@ -38,6 +39,6 @@ add_framework(HIToolbox
 if (BUILD_TARGET_ARM64)
     set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/${SUBFRAMEWORK_VERSION}/HIToolbox")
     add_darling_arm64_library(HIToolbox_arm64 ${HIToolbox_sources})
-    target_link_libraries(HIToolbox_arm64 PRIVATE system_arm64 CoreFoundation_arm64_firstpass)
+    target_link_libraries(HIToolbox_arm64 PRIVATE system_arm64 CoreFoundation_arm64_firstpass CoreGraphics_arm64_firstpass)
     target_link_options(HIToolbox_arm64 PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 endif ()

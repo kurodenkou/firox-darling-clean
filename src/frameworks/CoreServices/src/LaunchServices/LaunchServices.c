@@ -21,21 +21,80 @@
 #include <LaunchServices/LaunchServicesPriv.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <crt_externs.h>
+#include <limits.h>
+#include <spawn.h>
 #include <launch_priv.h>
+#include <xpc/xpc.h>
 
 static void get_main_executable_info(CFURLRef appURL, CFStringRef *exec, CFStringRef *bundleName);
 
-static int verbose = 0;
-
-__attribute__((constructor)) static void initme(void) {
-	verbose = getenv("STUB_VERBOSE") != NULL;
-}
-
 OSStatus LSRegisterURL(CFURLRef inURL, Boolean inUpdate)
 {
-	if (verbose)
-		printf("STUB: LSRegisterURL\n");
-	return 0;
+	if (!inURL)
+		return paramErr;
+	CFStringRef scheme = CFURLCopyScheme(inURL);
+	Boolean fileURL = scheme && CFStringCompare(scheme, CFSTR("file"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+	if (scheme)
+		CFRelease(scheme);
+
+	char path[PATH_MAX];
+	if (!fileURL || !CFURLGetFileSystemRepresentation(inURL, true, (UInt8 *)path, sizeof(path)))
+		return paramErr;
+
+	xpc_connection_t connection = xpc_connection_create_mach_service("com.apple.coreservices.launchservicesd", NULL, 0);
+	xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {});
+	xpc_connection_resume(connection);
+
+	xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_dictionary_set_string(request, "register-bundle-path", path);
+	xpc_dictionary_set_bool(request, "force-update", inUpdate);
+	xpc_object_t reply = xpc_connection_send_message_with_reply_sync(connection, request);
+	OSStatus status = kLSUnknownErr;
+	if (reply) {
+		if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY &&
+			xpc_dictionary_get_value(reply, "registration-status"))
+			status = (OSStatus)xpc_dictionary_get_int64(reply, "registration-status");
+		xpc_release(reply);
+	}
+	xpc_release(request);
+	xpc_connection_cancel(connection);
+	xpc_release(connection);
+	return status;
+}
+
+static OSStatus launchURLHandler(CFURLRef application, CFURLRef resource)
+{
+	CFBundleRef bundle = CFBundleCreate(NULL, application);
+	if (!bundle)
+		return kLSApplicationNotFoundErr;
+	CFURLRef executable = CFBundleCopyExecutableURL(bundle);
+	CFRelease(bundle);
+	if (!executable)
+		return kLSNoExecutableErr;
+
+	char path[PATH_MAX];
+	Boolean gotPath = CFURLGetFileSystemRepresentation(executable, true, (UInt8 *)path, sizeof(path));
+	CFRelease(executable);
+	if (!gotPath)
+		return kLSNoExecutableErr;
+
+	CFStringRef URLString = CFURLGetString(resource);
+	CFIndex length = CFStringGetMaximumSizeForEncoding(CFStringGetLength(URLString), kCFStringEncodingUTF8);
+	if (length < 0 || length == LONG_MAX)
+		return paramErr;
+	char *argument = malloc((size_t)length + 1);
+	if (!argument)
+		return memFullErr;
+
+	OSStatus status = paramErr;
+	if (CFStringGetCString(URLString, argument, length + 1, kCFStringEncodingUTF8)) {
+		char *argv[] = {path, "-NSOpen", argument, NULL};
+		status = posix_spawn(NULL, path, NULL, NULL, argv, *_NSGetEnviron()) == 0
+			? noErr : kLSNoExecutableErr;
+	}
+	free(argument);
+	return status;
 }
 
 OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLaunchedURL)
@@ -46,12 +105,21 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLau
 	CFRange range;
 	OSStatus ret = 0, temp;
 
+	if (outLaunchedURL)
+		*outLaunchedURL = NULL;
+	if (!inLaunchSpec || !inLaunchSpec->itemURLs)
+		return paramErr;
+
 	/* Inspect scheme of URL */
 	count = CFArrayGetCount(inLaunchSpec->itemURLs);
 	for (i = 0; i < count; i++)
 	{
 		url = CFArrayGetValueAtIndex(inLaunchSpec->itemURLs, i);
 		scheme = CFURLCopyScheme(url);
+		if (!scheme) {
+			ret = paramErr;
+			continue;
+		}
 		range = CFRangeMake(0, CFStringGetLength(scheme));
 
 		if (CFStringCompareWithOptions(scheme, CFSTR("file"), range, kCFCompareCaseInsensitive) == kCFCompareEqualTo)
@@ -79,8 +147,16 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLau
 		}
 		else
 		{
-			printf("We can't handle this scheme yet\n");
-			ret = kLSApplicationNotFoundErr;
+			CFURLRef application = inLaunchSpec->appURL
+				? CFRetain(inLaunchSpec->appURL)
+				: LSCopyDefaultApplicationURLForURL(url, kLSRolesAll, NULL);
+			temp = application ? launchURLHandler(application, url) : kLSApplicationNotFoundErr;
+			if (temp)
+				ret = temp;
+			else if (outLaunchedURL && !*outLaunchedURL)
+				*outLaunchedURL = CFRetain(application);
+			if (application)
+				CFRelease(application);
 		}
 		CFRelease(scheme);
 	}

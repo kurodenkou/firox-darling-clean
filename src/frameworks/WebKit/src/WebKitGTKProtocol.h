@@ -84,6 +84,9 @@ enum WebKitGTKMessageType {
     WebKitGTKBackForwardNavigationGestures,
     WebKitGTKFontFamily,
     WebKitGTKDefaultFontSize,
+    WebKitGTKSubresourceDomainsRequest,
+    WebKitGTKSubresourceDomainsResult,
+    WebKitGTKClearSubresourceDomainsRequest,
 };
 
 enum {

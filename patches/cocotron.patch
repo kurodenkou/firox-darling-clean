@@ -718,7 +718,7 @@ index acb1985858d02a9a9e680a7831c284c0a52711ec..369d1f8c8343dc6ea118f46358ec0a69
  }
  
 diff --git a/AppKit/NSApplication.m b/AppKit/NSApplication.m
-index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc4863890dcc1ba 100644
+index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..7d9263704250f95c0c15c844ee14370cc3acee41 100644
 --- a/AppKit/NSApplication.m
 +++ b/AppKit/NSApplication.m
 @@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -729,15 +729,17 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
  #import <AppKit/NSNibLoading.h>
  #import <AppKit/NSPageLayout.h>
  #import <AppKit/NSPanel.h>
-@@ -40,6 +41,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -39,7 +40,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSSystemInfoPanel.h>
  #import <AppKit/NSWindow-Private.h>
  #import <AppKit/NSWorkspace.h>
++#import <Foundation/NSAppleEventManager.h>
  #import <CoreGraphics/CGWindow.h>
 +#import <Foundation/NSLocale.h>
  #import <objc/message.h>
  #import <pthread.h>
  
-@@ -89,6 +91,10 @@ const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
+@@ -89,6 +92,10 @@ const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
  
  NSApplication *NSApp = nil;
  
@@ -748,7 +750,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
  @interface NSDocumentController (forward)
  - (void) _updateRecentDocumentsMenu;
  @end
-@@ -103,6 +109,20 @@ NSApplication *NSApp = nil;
+@@ -103,6 +110,20 @@ NSApplication *NSApp = nil;
  
  @implementation NSApplication
  
@@ -769,7 +771,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
  + (NSApplication *) sharedApplication {
      if (NSApp == nil) {
          [[self alloc] init]; // NSApp must be nil inside init
-@@ -195,6 +215,46 @@ NSApplication *NSApp = nil;
+@@ -195,6 +216,46 @@ NSApplication *NSApp = nil;
      return _windows;
  }
  
@@ -816,11 +818,46 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
  - (NSWindow *) windowWithWindowNumber: (NSInteger) number {
      for (NSWindow *window in _windows) {
          if ([window windowNumber] == number) {
-@@ -528,7 +588,19 @@ NSApplication *NSApp = nil;
+@@ -528,9 +589,56 @@ NSApplication *NSApp = nil;
          return NO;
      }
  
 -    if ([openFiles count] == 1 &&
++    // Consume launch arguments before invoking application code, which may reenter.
++    openFiles = [[openFiles copy] autorelease];
++    NSMutableDictionary *arguments = [[[defaults volatileDomainForName: NSArgumentDomain] mutableCopy] autorelease];
++    if ([arguments objectForKey: @"NSOpen"]) {
++        [arguments removeObjectForKey: @"NSOpen"];
++        [defaults removeVolatileDomainForName: NSArgumentDomain];
++        [defaults setVolatileDomain: arguments forName: NSArgumentDomain];
++    }
++    [defaults removeObjectForKey: @"NSOpen"];
++
++    if (![_delegate respondsToSelector: @selector(application:openURLs:)]) {
++        NSMutableArray *remaining = [NSMutableArray arrayWithCapacity: [openFiles count]];
++        for (id resource in openFiles) {
++            if (![resource isKindOfClass: [NSString class]] || ![resource length])
++                continue;
++            NSURL *url = [NSURL URLWithString: resource];
++            if ([url scheme] && ![url isFileURL]) {
++                NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass: 'GURL'
++                    eventID: 'GURL' targetDescriptor: nil returnID: kAutoGenerateReturnID
++                    transactionID: kAnyTransactionID];
++                [event setParamDescriptor: [NSAppleEventDescriptor descriptorWithString: [url absoluteString]]
++                               forKeyword: keyDirectObject];
++                if (event && ![[NSAppleEventManager sharedAppleEventManager] dispatchRawAppleEvent: [event aeDesc]
++                    withRawReply: NULL handlerRefCon: 0]) {
++                    opened = YES;
++                    continue;
++                }
++            }
++            [remaining addObject: resource];
++        }
++        openFiles = remaining;
++        if (![openFiles count])
++            return opened;
++    }
++
 +    if ([_delegate respondsToSelector: @selector(application:openURLs:)]) {
 +        NSMutableArray *urls = [NSMutableArray arrayWithCapacity: [openFiles count]];
 +        for (NSString *file in openFiles) {
@@ -835,9 +872,21 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
 +        }
 +    } else if ([openFiles count] == 1 &&
          [_delegate respondsToSelector: @selector(application:openFile:)]) {
-         opened = [_delegate application: self openFile: [openFiles lastObject]];
+-        opened = [_delegate application: self openFile: [openFiles lastObject]];
++        opened |= [_delegate application: self openFile: [openFiles lastObject]];
      } else if ([_delegate respondsToSelector: @selector(application:
-@@ -716,6 +788,9 @@ NSApplication *NSApp = nil;
+                                                           openFiles:)]) {
+         [_delegate application: self openFiles: openFiles];
+@@ -544,8 +652,6 @@ NSApplication *NSApp = nil;
+             opened |= [target application: self openFile: aFile];
+         }
+     }
+-    [defaults removeObjectForKey: @"NSOpen"];
+-
+     return opened;
+ }
+ 
+@@ -716,6 +822,9 @@ NSApplication *NSApp = nil;
  }
  
  - (void) sendEvent: (NSEvent *) event {
@@ -847,7 +896,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
      if ([event type] == NSKeyDown) {
          unsigned modifierFlags = [event modifierFlags];
  
-@@ -926,7 +1001,32 @@ NSApplication *NSApp = nil;
+@@ -926,7 +1035,32 @@ NSApplication *NSApp = nil;
  }
  
  - (void) activateIgnoringOtherApps: (BOOL) flag {
@@ -881,7 +930,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
  }
  
  - (void) deactivate {
-@@ -1032,8 +1132,11 @@ NSApplication *NSApp = nil;
+@@ -1032,8 +1166,11 @@ NSApplication *NSApp = nil;
      NSModalResponse result;
  
      while ((result = [NSApp runModalSession: session]) ==
@@ -895,7 +944,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
      [self endModalSession: session];
  
      [values setObject: [NSNumber numberWithInteger: result] forKey: @"result"];
-@@ -1110,13 +1213,14 @@ NSApplication *NSApp = nil;
+@@ -1110,13 +1247,14 @@ NSApplication *NSApp = nil;
  }
  
  - (void) endSheet: (NSWindow *) sheet returnCode: (NSModalResponse) returnCode {
@@ -911,7 +960,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
                  methodForSelector: [context didEndSelector]];
          if (function != NULL) {
              function([context modalDelegate], [context didEndSelector], sheet,
-@@ -1129,14 +1233,14 @@ NSApplication *NSApp = nil;
+@@ -1129,14 +1267,14 @@ NSApplication *NSApp = nil;
          while (--count >= 0) {
              NSWindow *check = _windows[count];
              NSSheetContext *context = [check _sheetContext];
@@ -928,7 +977,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
                          methodForSelector: [context didEndSelector]];
                  if (function != NULL)
                      function([context modalDelegate], [context didEndSelector],
-@@ -1153,6 +1257,12 @@ NSApplication *NSApp = nil;
+@@ -1153,6 +1291,12 @@ NSApplication *NSApp = nil;
  }
  
  - (void) reportException: (NSException *) exception {
@@ -941,7 +990,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
      NSLog(@"NSApplication got exception: %@", exception);
  }
  
-@@ -1542,9 +1652,19 @@ NSApplication *NSApp = nil;
+@@ -1542,9 +1686,19 @@ NSApplication *NSApp = nil;
  - (void) _reopen {
      BOOL doReopen = YES;
      if ([_delegate respondsToSelector: @selector
@@ -963,7 +1012,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
      if (!doReopen)
          return;
      if (_isHidden)
-@@ -1631,7 +1751,9 @@ int NSApplicationMain(int argc, const char *argv[]) {
+@@ -1631,7 +1785,9 @@ int NSApplicationMain(int argc, const char *argv[]) {
      NSAutoreleasePool *pool = [NSAutoreleasePool new];
      NSBundle *bundle = [NSBundle mainBundle];
      Class class = [bundle principalClass];
@@ -974,7 +1023,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..986849f3219caeb4a8f112efcdc48638
  
  #ifndef DARLING
      if (argc > 1) {
-@@ -1662,10 +1784,26 @@ int NSApplicationMain(int argc, const char *argv[]) {
+@@ -1662,10 +1818,26 @@ int NSApplicationMain(int argc, const char *argv[]) {
  
      [class sharedApplication];
  
@@ -3336,12 +3385,14 @@ index 70a33ff032038533b2e82d96c6ff035f2471fbfe..a3547ee870d3b883835bb2fe9d64c042
      return nil;
  }
 diff --git a/AppKit/NSEvent.subproj/NSEvent.m b/AppKit/NSEvent.subproj/NSEvent.m
-index d0bad9862095f10147de9e63c7b0509ecd5895a1..81d4ab30fdf57c6ea81a429477085b6efead5467 100644
+index d0bad9862095f10147de9e63c7b0509ecd5895a1..8c23f2956e5df0c3b38b1ce1a082539e08e70b0e 100644
 --- a/AppKit/NSEvent.subproj/NSEvent.m
 +++ b/AppKit/NSEvent.subproj/NSEvent.m
-@@ -27,11 +27,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -26,16 +26,42 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSEvent_other.h>
  #import <AppKit/NSEvent_periodic.h>
  #import <AppKit/NSWindow.h>
++#import <CoreGraphics/CoreGraphicsPrivate.h>
  #import <Foundation/NSDate.h>
 +#import <Foundation/NSArray.h>
  #import <Foundation/NSException.h>
@@ -3372,7 +3423,15 @@ index d0bad9862095f10147de9e63c7b0509ecd5895a1..81d4ab30fdf57c6ea81a429477085b6e
  + (NSPoint) mouseLocation {
      return [[NSDisplay currentDisplay] mouseLocation];
  }
-@@ -352,16 +373,43 @@ static NSTimer *_periodicTimer = nil;
+ 
+++ (NSUInteger) pressedMouseButtons {
++    return _CGEventSourceMouseButtons(kCGEventSourceStateCombinedSessionState);
++}
++
+ + (NSEventModifierFlags) modifierFlags {
+     return [[NSDisplay currentDisplay] currentModifierFlags];
+ }
+@@ -352,16 +378,43 @@ static NSTimer *_periodicTimer = nil;
  + (id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                      handler: (NSEvent * (^)(NSEvent *event)) block
  {
@@ -5479,10 +5538,10 @@ index 083962756b66fa3b59292becb3086e9be911710d..b542bd96da8fac7aabc52bb416d78229
      [self update];
  }
 diff --git a/AppKit/NSOutlineView.m b/AppKit/NSOutlineView.m
-index de801524613b198796414060b3d025232f859b32..ce22ecd929437bd3a33804fc967b0b0403222609 100644
+index de801524613b198796414060b3d025232f859b32..1472a9d13456c6dbdbd2efa71b31aede7fc7ca94 100644
 --- a/AppKit/NSOutlineView.m
 +++ b/AppKit/NSOutlineView.m
-@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+@@ -17,10 +17,12 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
  IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  
@@ -5490,7 +5549,28 @@ index de801524613b198796414060b3d025232f859b32..ce22ecd929437bd3a33804fc967b0b04
  #import <AppKit/NSButtonCell.h>
  #import <AppKit/NSColor.h>
  #import <AppKit/NSGraphicsContextFunctions.h>
-@@ -78,8 +79,35 @@ NSString *const NSOutlineViewDisclosureButtonKey =
+ #import <AppKit/NSGraphicsStyle.h>
++#import <AppKit/NSGraphics.h>
+ #import <AppKit/NSImage.h>
+ #import <AppKit/NSImageCell.h>
+ #import <AppKit/NSInterfaceStyle.h>
+@@ -52,6 +54,7 @@ NSString *const NSOutlineViewSelectionIsChangingNotification =
+ 
+ NSString *const NSOutlineViewDisclosureButtonKey =
+         @"NSOutlineViewDisclosureButtonKey";
++const NSInteger NSOutlineViewDropOnItemIndex = -1;
+ 
+ // We probably don't want this public, but NSOutlineView needs it, and it would
+ // prove invaluable to other subclasses of NSTableView.
+@@ -65,6 +68,7 @@ NSString *const NSOutlineViewDisclosureButtonKey =
+ - (void) noteSelectionIsChanging;
+ - (void) noteSelectionDidChange;
+ - (void) noteColumnDidResizeWithOldWidth: (CGFloat) oldWidth;
++- (NSDragOperation) _validateDraggedRow: (id<NSDraggingInfo>) info;
+ - (id) dataSourceObjectValueForTableColumn: (NSTableColumn *) tableColumn
+                                        row: (NSInteger) row;
+ - (BOOL) dataSourceCanSetObjectValue;
+@@ -78,8 +82,35 @@ NSString *const NSOutlineViewDisclosureButtonKey =
  
  @end
  
@@ -5526,7 +5606,15 @@ index de801524613b198796414060b3d025232f859b32..ce22ecd929437bd3a33804fc967b0b04
  static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
      return (BOOL)((unsigned) NSMapGet(self->_itemToExpansionState, item));
  }
-@@ -463,6 +491,24 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+@@ -216,6 +247,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+ 
+     [_markerCell release];
+     [_outlineTableColumn release];
++    [_dropItem release];
+ 
+     [super dealloc];
+ }
+@@ -463,6 +495,24 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
      NSResetMapTable(_itemToNumberOfChildren);
  }
  
@@ -5551,7 +5639,127 @@ index de801524613b198796414060b3d025232f859b32..ce22ecd929437bd3a33804fc967b0b04
  - (void) reloadData {
      [self _resetMapTables];
      [self invalidateRowCache];
-@@ -498,8 +544,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+@@ -481,7 +531,118 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+ }
+ 
+ - (void) setDropItem: (id) item dropChildIndex: (NSInteger) index {
+-    NSUnimplementedMethod();
++    if (index < NSOutlineViewDropOnItemIndex)
++        [NSException raise: NSInvalidArgumentException format: @"Invalid outline drop child index"];
++    item = [item retain];
++    [_dropItem release];
++    _dropItem = item;
++    _dropChildIndex = index;
++}
++
++- (NSDragOperation) _validateDraggedRow: (id<NSDraggingInfo>) info {
++    if (![_dataSource respondsToSelector: @selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
++        return [super _validateDraggedRow: info];
++
++    NSInteger count = [self numberOfRows];
++    NSPoint point = [self convertPoint: [info draggingLocation] fromView: nil];
++    NSInteger row = [self rowAtPoint: point];
++    id target = nil;
++    NSInteger index = [_dataSource outlineView: self numberOfChildrenOfItem: nil];
++    if (row >= 0 && row < count) {
++        id item = [self itemAtRow: row];
++        NSRect frame = [self rectOfRow: row];
++        CGFloat position = point.y - NSMinY(frame);
++        if (position >= frame.size.height / 4 && position <= frame.size.height * 3 / 4) {
++            target = item;
++            index = NSOutlineViewDropOnItemIndex;
++        } else {
++            target = [self parentForItem: item];
++            NSInteger children = [_dataSource outlineView: self numberOfChildrenOfItem: target];
++            index = 0;
++            while (index < children && childOfItemAtIndex(self, target, index) != item)
++                ++index;
++            if (index < children && position > frame.size.height / 2)
++                ++index;
++        }
++    } else if (count && point.y < NSMinY([self rectOfRow: 0])) {
++        index = 0;
++    }
++
++    [self setDropItem: target dropChildIndex: index];
++    NSDragOperation operation = [_dataSource outlineView: self validateDrop: info
++                                             proposedItem: target proposedChildIndex: index];
++    if (operation && _dropChildIndex != NSOutlineViewDropOnItemIndex &&
++        _dropChildIndex > [_dataSource outlineView: self numberOfChildrenOfItem: _dropItem])
++        operation = NSDragOperationNone;
++    _outlineDropAccepted = _outlineDropVisible = operation != NSDragOperationNone;
++    _draggingRow = -1;
++    if (_outlineDropVisible && _dropChildIndex != NSOutlineViewDropOnItemIndex) {
++        NSInteger children = [_dataSource outlineView: self numberOfChildrenOfItem: _dropItem];
++        if (!_dropItem || [self isItemExpanded: _dropItem]) {
++            if (_dropChildIndex < children) {
++                id child = childOfItemAtIndex(self, _dropItem, _dropChildIndex);
++                NSInteger childRow = [self rowForItem: child];
++                if ([self itemAtRow: childRow] == child)
++                    _draggingRow = childRow;
++            } else if (!_dropItem) {
++                _draggingRow = count;
++            } else {
++                NSInteger itemRow = [self rowForItem: _dropItem];
++                if ([self itemAtRow: itemRow] == _dropItem) {
++                    NSInteger level = [self levelForRow: itemRow];
++                    _draggingRow = itemRow + 1;
++                    while (_draggingRow < count && [self levelForRow: _draggingRow] > level)
++                        ++_draggingRow;
++                }
++            }
++        }
++    }
++    [self setNeedsDisplay: YES];
++    return operation;
++}
++
++- (void) drawRect: (NSRect) rect {
++    [super drawRect: rect];
++    if (!_outlineDropVisible || _draggingRow >= 0)
++        return;
++    NSRect target = [self visibleRect];
++    if (_dropItem) {
++        NSInteger row = [self rowForItem: _dropItem];
++        if ([self itemAtRow: row] != _dropItem)
++            return;
++        target = [self rectOfRow: row];
++    }
++    [[NSColor selectedControlColor] set];
++    NSFrameRectWithWidth(target, 2.0);
++}
++
++- (void) draggingExited: (id<NSDraggingInfo>) sender {
++    _outlineDropAccepted = _outlineDropVisible = NO;
++    [self setDropItem: nil dropChildIndex: NSOutlineViewDropOnItemIndex];
++    [super draggingExited: sender];
++}
++
++- (BOOL) prepareForDragOperation: (id<NSDraggingInfo>) sender {
++    if (![_dataSource respondsToSelector: @selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
++        return [super prepareForDragOperation: sender];
++    _outlineDropVisible = NO;
++    [super prepareForDragOperation: sender];
++    return _outlineDropAccepted;
++}
++
++- (BOOL) performDragOperation: (id<NSDraggingInfo>) sender {
++    if (![_dataSource respondsToSelector: @selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
++        return [_dataSource respondsToSelector: @selector(tableView:acceptDrop:row:dropOperation:)] &&
++               [super performDragOperation: sender];
++    BOOL accepted = _outlineDropAccepted;
++    id item = [[_dropItem retain] autorelease];
++    NSInteger index = _dropChildIndex;
++    _outlineDropAccepted = _outlineDropVisible = NO;
++    [self setDropItem: nil dropChildIndex: NSOutlineViewDropOnItemIndex];
++    [super draggingExited: sender];
++    if (!accepted || ![_dataSource respondsToSelector: @selector(outlineView:acceptDrop:item:childIndex:)])
++        return NO;
++    return [_dataSource outlineView: self acceptDrop: sender item: item childIndex: index];
+ }
+ 
+ - (BOOL) shouldCollapseAutoExpandedItemsForDeposited: (BOOL) collapse {
+@@ -498,8 +659,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
      SEL requiredSelectors[] = {@selector(outlineView:child:ofItem:),
                                 @selector(outlineView:isItemExpandable:),
                                 @selector(outlineView:numberOfChildrenOfItem:),
@@ -5560,7 +5768,7 @@ index de801524613b198796414060b3d025232f859b32..ce22ecd929437bd3a33804fc967b0b04
                                 NULL};
      NSInteger i;
  
-@@ -797,6 +841,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+@@ -797,6 +956,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
      return result;
  }
  
@@ -5585,7 +5793,7 @@ index de801524613b198796414060b3d025232f859b32..ce22ecd929437bd3a33804fc967b0b04
  - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect {
      // FIXME: This should be changed to just call super, then draw the markers
      // But there are some fine differences with _adjustedFrame in NSTableView
-@@ -819,7 +881,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+@@ -819,7 +996,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
                  [[NSColor keyboardFocusIndicatorColor] setStroke];
                  NSFrameRectWithWidth(_editingBorder, 2.0);
              }
@@ -6027,32 +6235,96 @@ index a08e430a793ba5123d0a79d1b43c84f88314db9c..3850b72bea1bf2d189908bcfa565fde7
  
  @end
 diff --git a/AppKit/NSRunningApplication.m b/AppKit/NSRunningApplication.m
-index 6c3d268801f738c27f499d0a58fe2017c38bc6b8..78df5a11f6a3bdaedaa5249355eddc64ad618c78 100644
+index 6c3d268801f738c27f499d0a58fe2017c38bc6b8..a1c99f30b3bc9810e395bfcf5c53b123b56a5bd6 100644
 --- a/AppKit/NSRunningApplication.m
 +++ b/AppKit/NSRunningApplication.m
-@@ -1,4 +1,7 @@
+@@ -1,27 +1,138 @@
  #import <AppKit/NSRunningApplication.h>
+-
+-// DUMMY
+-
+-// Implementation notes:
+-// _LSCopyApplicationInformationItem(-2, ...) is used to fetch properties, such
+-// as _kLSExecutablePathKey Applications (processes) are referred to by an
+-// opaque void* asn (application serial number). ASNs can be compared with
+-// _LSCompareASNs().
+-//
+-// lsd provides notifications when processes change. This is registered via:
+-// _LSScheduleNotificationFunction(-2, callback, eventMask, context,
+-// CFRunLoopRef, kCFRunLoopCommonModes) and _LSModifyNotification(). The
+-// properties are updated via KVO.
+-//
+-// Current application is also observed via LS - _LSGetCurrentApplicationASN().
+-// All apps: _LSCopyRunningApplicationArray() - returns an array of ASNs.
+-// Running apps: _LSCopyRunningApplicationArray() - ditto.
 +#import <AppKit/NSApplication.h>
 +#import <Foundation/NSBundle.h>
 +#import <dispatch/dispatch.h>
- 
- // DUMMY
- 
-@@ -19,6 +22,27 @@
++#include <errno.h>
++#include <libproc.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/sysctl.h>
++#include <sys/user.h>
++#include <unistd.h>
  
  @implementation NSRunningApplication
  
++@synthesize processIdentifier = _processIdentifier;
++
++- (instancetype) _initWithProcessIdentifier: (pid_t) pid bundle: (NSBundle *) bundle {
++    self = [super init];
++    if (self) {
++        _processIdentifier = pid;
++        _bundle = [bundle retain];
++    }
++    return self;
++}
++
++- (void) dealloc {
++    [_bundle release];
++    [super dealloc];
++}
++
++static NSBundle *bundleForApplicationProcess(pid_t pid) {
++    char path[PROC_PIDPATHINFO_MAXSIZE];
++    if (proc_pidpath(pid, path, sizeof(path)) <= 0)
++        return nil;
++
++    NSString *executable = [[NSFileManager defaultManager]
++            stringWithFileSystemRepresentation: path length: strlen(path)];
++    NSString *directory = [executable stringByDeletingLastPathComponent];
++    while ([directory length] > 1) {
++        if ([[directory pathExtension] caseInsensitiveCompare: @"app"] == NSOrderedSame) {
++            NSBundle *bundle = [NSBundle bundleWithPath: directory];
++            NSString *bundleExecutable = [[bundle executablePath] stringByResolvingSymlinksInPath];
++            return [bundleExecutable isEqual: [executable stringByResolvingSymlinksInPath]] ? bundle : nil;
++        }
++        directory = [directory stringByDeletingLastPathComponent];
++    }
++    return nil;
++}
++
 ++ (NSRunningApplication *) currentApplication {
 +    static NSRunningApplication *application;
 +    static dispatch_once_t once;
 +    dispatch_once(&once, ^{
-+        application = [NSRunningApplication new];
++        application = [[NSRunningApplication alloc] _initWithProcessIdentifier: getpid()
++                                                                         bundle: [NSBundle mainBundle]];
 +    });
 +    return application;
 +}
 +
 +- (NSString *) bundleIdentifier {
-+    return self == [NSRunningApplication currentApplication] ? [[NSBundle mainBundle] bundleIdentifier] : nil;
++    return [_bundle bundleIdentifier];
++}
++
++- (NSURL *) bundleURL {
++    return [_bundle bundleURL];
++}
++
++- (NSURL *) executableURL {
++    return [_bundle executableURL];
 +}
 +
 +- (BOOL) activateWithOptions: (NSApplicationActivationOptions) options {
@@ -6063,9 +6335,67 @@ index 6c3d268801f738c27f499d0a58fe2017c38bc6b8..78df5a11f6a3bdaedaa5249355eddc64
 +    return YES;
 +}
 +
+++ (NSArray<NSRunningApplication *> *) _runningApplications {
++    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
++    struct kinfo_proc *processes = NULL;
++    size_t length = 0;
++    BOOL gotSnapshot = NO;
++
++    // The process table can grow between the size query and the read.
++    for (int attempt = 0; attempt < 3; ++attempt) {
++        if (sysctl(mib, 4, NULL, &length, NULL, 0) != 0 || !length)
++            break;
++        processes = malloc(length);
++        if (!processes)
++            break;
++        if (sysctl(mib, 4, processes, &length, NULL, 0) == 0) {
++            gotSnapshot = YES;
++            break;
++        }
++        int error = errno;
++        free(processes);
++        processes = NULL;
++        if (error != ENOMEM && error != ENOSPC)
++            break;
++    }
++    if (!gotSnapshot)
++        return @[];
++
++    NSMutableArray *applications = [NSMutableArray array];
++    pid_t currentPID = getpid();
++    for (size_t index = 0; index < length / sizeof(*processes); ++index) {
++        struct extern_proc *process = &processes[index].kp_proc;
++        if (process->p_pid <= 0 || process->p_stat == SZOMB)
++            continue;
++        NSBundle *bundle = process->p_pid == currentPID ? [NSBundle mainBundle]
++                : bundleForApplicationProcess(process->p_pid);
++        if (process->p_pid == currentPID && [[[bundle bundlePath] pathExtension] caseInsensitiveCompare: @"app"] != NSOrderedSame)
++            continue;
++        if (bundle) {
++            NSRunningApplication *application = process->p_pid == currentPID ? [self currentApplication]
++                    : [[[NSRunningApplication alloc] _initWithProcessIdentifier: process->p_pid
++                                                                          bundle: bundle] autorelease];
++            [applications addObject: application];
++        }
++    }
++    free(processes);
++    return [[applications copy] autorelease];
++}
++
  + (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier {
-     printf("STUB %s\n", __PRETTY_FUNCTION__);
-     return [NSArray array];
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return [NSArray array];
++    if (![bundleIdentifier length])
++        return @[];
++    NSMutableArray *matches = [NSMutableArray array];
++    for (NSRunningApplication *application in [self _runningApplications]) {
++        if ([[application bundleIdentifier] isEqualToString: bundleIdentifier])
++            [matches addObject: application];
++    }
++    return [[matches copy] autorelease];
+ }
+ 
+ @end
 diff --git a/AppKit/NSSavePanel.subproj/NSSavePanel.m b/AppKit/NSSavePanel.subproj/NSSavePanel.m
 index 50c3d59ee04c855af1c75c124209cfc3bfc628b0..747aaf000f8c1ac8ad5a1a780d71aaef9c9b6101 100644
 --- a/AppKit/NSSavePanel.subproj/NSSavePanel.m
@@ -7713,7 +8043,7 @@ index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca3130
  
  @end
 diff --git a/AppKit/NSTableView.m b/AppKit/NSTableView.m
-index 48f16b3d087734dba20eaa38749de639a74d1e62..5afad6564dfe1c7d1a5d0dc74a79356c411b90ed 100644
+index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7f3856943 100644
 --- a/AppKit/NSTableView.m
 +++ b/AppKit/NSTableView.m
 @@ -55,8 +55,30 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
@@ -7972,6 +8302,17 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..5afad6564dfe1c7d1a5d0dc74a79356c
      [self drawBackgroundInClipRect: clipRect];
  
      if (numberOfRows > 0) {
+@@ -1974,8 +2156,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+     return draggedRow;
+ }
+ 
+-- (unsigned) _validateDraggedRow: (id<NSDraggingInfo>) info {
+-    BOOL result;
++- (NSDragOperation) _validateDraggedRow: (id<NSDraggingInfo>) info {
++    NSDragOperation result = NSDragOperationNone;
+     NSInteger proposedRow = [self _getDraggedRow: info];
+ 
+     if ([_dataSource
 diff --git a/AppKit/NSTextField.m b/AppKit/NSTextField.m
 index 9d1674648f28e9d247529274dd3b8414d7fa79e6..5cb80c070a0ec9871fa9f4dd3996645ba0e0244c 100644
 --- a/AppKit/NSTextField.m
@@ -8812,7 +9153,7 @@ index d983aefbc392238a236911fa80e59522ca29428a..ca0dc93e1cb1a0d469e417552a3a5739
  - (void) setWindowBorderType: (NSWindowBorderType) borderType;
  
 diff --git a/AppKit/NSThemeFrame.m b/AppKit/NSThemeFrame.m
-index 0ec827c0b44c300a36343a900c65b8cf79811ba2..069166af4489e166b8ecd985ab00bf5c6a10723f 100644
+index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b1e019c5415978fa7bb318edb334209c57e1c737 100644
 --- a/AppKit/NSThemeFrame.m
 +++ b/AppKit/NSThemeFrame.m
 @@ -31,8 +31,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -8870,7 +9211,7 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..069166af4489e166b8ecd985ab00bf5c
      }
  
      // subtracts menu height but not toolbar height
-@@ -113,8 +134,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -113,23 +134,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      }
  
      NSRect menuFrame = (menuView != nil) ? [menuView frame] : NSZeroRect;
@@ -8880,7 +9221,13 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..069166af4489e166b8ecd985ab00bf5c
  
      menuFrame.origin.y = NSMaxY(contentFrame);
      menuFrame.origin.x = contentFrame.origin.x;
-@@ -125,8 +145,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     menuFrame.size.width = contentFrame.size.width;
+     [menuView setFrame: menuFrame];
+ 
++    // Leave the toolbar's own controls clear of the client titlebar buttons.
++    if (toolbarFrame.size.height > 0 && [[self window] _hasAppKitWindowButtons])
++        contentFrame.size.height = MAX(0, contentFrame.size.height - 24);
+     toolbarFrame.origin.y = NSMaxY(contentFrame) - toolbarFrame.size.height;
      toolbarFrame.origin.x = contentFrame.origin.x;
      toolbarFrame.size.width = contentFrame.size.width;
  
@@ -8894,6 +9241,10 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..069166af4489e166b8ecd985ab00bf5c
  
      contentFrame.size.height -= toolbarFrame.size.height;
      [contentView setFrame: contentFrame];
++    [[self window] _layoutStandardWindowButtons];
+ }
+ 
+ - (void) mouseDown: (NSEvent *) event {
 diff --git a/AppKit/NSTintConfiguration.m b/AppKit/NSTintConfiguration.m
 new file mode 100644
 index 0000000000000000000000000000000000000000..9327973ad0479d57dd5e6980cb3dc9c5b2bfe6e2
@@ -11114,7 +11465,7 @@ index c48382a390063923b2b8b36ec0129488b27c5ff2..f7e5cb90826bf8c3bac90bb8c292d8ab
  
  @end
 diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
-index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839fb9ca729c 100644
+index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29872c0927 100644
 --- a/AppKit/NSWindow.m
 +++ b/AppKit/NSWindow.m
 @@ -19,7 +19,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -11208,7 +11559,68 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  @synthesize identifier = _identifier;
  @synthesize accessibilityElement = _isAccessible;
  
-@@ -328,7 +392,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -274,11 +338,58 @@ static BOOL _allowsAutomaticWindowTabbing;
+     NSUnimplementedMethod();
+ }
+ 
++static BOOL standardButtonAvailable(NSWindowButton button, NSWindowStyleMask mask) {
++    if (!(mask & NSTitledWindowMask))
++        return NO;
++    switch (button) {
++    case NSWindowCloseButton: return (mask & NSClosableWindowMask) != 0;
++    case NSWindowMiniaturizeButton: return (mask & NSMiniaturizableWindowMask) != 0;
++    case NSWindowZoomButton: return (mask & NSResizableWindowMask) != 0;
++    case NSWindowToolbarButton: return YES;
++    default: return NO;
++    }
++}
++
+ + (NSButton *) standardWindowButton: (NSWindowButton) button
+                        forStyleMask: (NSWindowStyleMask) styleMask
+ {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (!standardButtonAvailable(button, styleMask))
++        return nil;
++
++    NSString *title, *tooltip;
++    SEL action;
++    switch (button) {
++    case NSWindowCloseButton:
++        title = @"×";
++        tooltip = @"Close";
++        action = @selector(performClose:);
++        break;
++    case NSWindowMiniaturizeButton:
++        title = @"−";
++        tooltip = @"Minimize";
++        action = @selector(performMiniaturize:);
++        break;
++    case NSWindowZoomButton:
++        title = @"+";
++        tooltip = @"Zoom";
++        action = @selector(performZoom:);
++        break;
++    case NSWindowToolbarButton:
++        title = @"≡";
++        tooltip = @"Toggle Toolbar";
++        action = @selector(toggleToolbarShown:);
++        break;
++    default:
++        return nil;
++    }
++
++    NSButton *control = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 22, 20)] autorelease];
++    [control setTitle: title];
++    [control setToolTip: tooltip];
++    [control setBezelStyle: NSSmallSquareBezelStyle];
++    [control setButtonType: NSMomentaryPushInButton];
++    [control setAction: action];
++    return control;
+ }
+ 
+ + (void) menuChanged: (NSMenu *) menu {
+@@ -328,7 +439,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      _level = NSNormalWindowLevel;
      _minSize = NSZeroSize;
      // "The default maximum size of a window is {FLT_MAX, FLT_MAX}"
@@ -11217,7 +11629,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      _title = @"";
      _miniwindowTitle = @"";
      _backgroundColor = [[NSColor windowBackgroundColor] copy];
-@@ -399,6 +463,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -399,17 +510,26 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) dealloc {
@@ -11225,7 +11637,12 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      [[NSNotificationCenter defaultCenter] removeObserver: self];
      [_childWindows release];
      [_title release];
-@@ -409,7 +474,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+     [_miniwindowTitle release];
+     [_miniwindowImage release];
+     [_backgroundView _setWindow: nil];
++    [_standardWindowButtons release];
++    [_standardWindowButtonContainer release];
+     [_backgroundView release];
      [_menu release];
      [_menuView release];
      [_contentView release];
@@ -11239,7 +11656,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      [_sharedFieldEditor release];
      [_draggedTypes release];
      [_trackingAreas release];
-@@ -431,7 +502,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -431,7 +551,9 @@ static BOOL _allowsAutomaticWindowTabbing;
      else
          title = [self title];
  
@@ -11250,7 +11667,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
          title = [@"* " stringByAppendingString: title];
  
      [_platformWindow setTitle: title];
-@@ -577,6 +650,24 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -577,6 +699,24 @@ static BOOL _allowsAutomaticWindowTabbing;
      return _contentMaxSize;
  }
  
@@ -11275,7 +11692,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (BOOL) isOneShot {
      return _isOneShot;
  }
-@@ -977,10 +1068,30 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -977,10 +1117,30 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -11306,7 +11723,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      [self setFrame: frame display: YES];
  }
  
-@@ -1001,19 +1112,24 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1001,19 +1161,24 @@ static BOOL _allowsAutomaticWindowTabbing;
  
  - (void) setMinSize: (NSSize) size {
      _minSize = size;
@@ -11332,7 +11749,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  }
  
  - (void) setContentBorderThickness: (CGFloat) thickness
-@@ -1101,15 +1217,31 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1101,15 +1266,32 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) setContentView: (NSView *) view {
@@ -11350,6 +11767,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
 -    [_backgroundView addSubview: _contentView];
 +    if (_contentView)
 +        [_backgroundView addSubview: _contentView];
++    [self _layoutStandardWindowButtons];
 +}
 +
 +- (NSViewController *) contentViewController {
@@ -11366,7 +11784,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  }
  
  - (void) setInitialFirstResponder: (NSView *) view {
-@@ -1145,7 +1277,6 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1145,7 +1327,6 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) _toolbarSizeDidChangeFromOldHeight: (CGFloat) oldHeight {
@@ -11374,7 +11792,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      NSAutoresizingMaskOptions mask = [[self contentView] autoresizingMask];
      NSRect frame = [self frame];
  
-@@ -1157,18 +1288,203 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1157,18 +1338,203 @@ static BOOL _allowsAutomaticWindowTabbing;
      frame.size.height += contentHeightDelta;
      frame.origin.y -= contentHeightDelta;
  
@@ -11584,7 +12002,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (void) setToolbar: (NSToolbar *) toolbar {
      if (toolbar == _toolbar) {
          return;
-@@ -1177,7 +1493,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1177,7 +1543,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      CGFloat oldHeight = [_toolbar visibleHeight];
      [_toolbar _setWindow: nil];
@@ -11593,7 +12011,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      [_toolbar release];
      if (_toolbar != nil) {
          [[self _backgroundView] setNeedsDisplay: YES];
-@@ -1187,7 +1503,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1187,7 +1553,9 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      if (_toolbar != nil) {
          [_toolbar _setWindow: self];
@@ -11604,7 +12022,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
          [[self _backgroundView] setNeedsDisplay: YES];
      }
      [self _toolbarSizeDidChangeFromOldHeight: oldHeight];
-@@ -1254,7 +1572,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1254,7 +1622,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) setCollectionBehavior: (NSWindowCollectionBehavior) behavior {
@@ -11613,7 +12031,16 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  }
  
  - (void) setLevel: (NSInteger) value {
-@@ -1388,6 +1706,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1296,7 +1664,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+ 
+ - (void) setShowsToolbarButton: (BOOL) value {
+     _showsToolbarButton = value;
+-    NSUnimplementedMethod();
++    [self _layoutStandardWindowButtons];
+ }
+ 
+ - (void) setContentResizeIncrements: (NSSize) value {
+@@ -1388,6 +1756,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSRect rect = NSRectFromString(value);
  
      if (!NSIsEmptyRect(rect)) {
@@ -11621,7 +12048,77 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
          [self setFrame: rect display: YES];
      }
  }
-@@ -1421,10 +1740,23 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1412,19 +1781,91 @@ static BOOL _allowsAutomaticWindowTabbing;
+         return _firstResponder;
+ }
+ 
++- (BOOL) _hasAppKitWindowButtons {
++    const NSWindowStyleMask titlebarMask = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
++    return (_styleMask & titlebarMask) == titlebarMask &&
++        !(_styleMask & NSWindowStyleMaskFullScreen) &&
++        [_backgroundView isKindOfClass: [NSThemeFrame class]] &&
++        [[NSDisplay currentDisplay] isKindOfClass: NSClassFromString(@"X11Display")];
++}
++
++- (void) _layoutStandardWindowButtons {
++    if (![self _hasAppKitWindowButtons]) {
++        [_standardWindowButtonContainer setHidden: YES];
++        return;
++    }
++
++    if (!_standardWindowButtonContainer) {
++        _standardWindowButtonContainer = [[NSView alloc] initWithFrame: NSZeroRect];
++        _standardWindowButtons = [NSMutableDictionary new];
++    }
++    if ([[_backgroundView subviews] lastObject] != _standardWindowButtonContainer)
++        [_backgroundView addSubview: _standardWindowButtonContainer];
++    [_standardWindowButtonContainer setHidden: NO];
++
++    CGFloat x = 0;
++    for (NSWindowButton type = NSWindowCloseButton; type <= NSWindowToolbarButton; type++) {
++        NSNumber *key = @(type);
++        NSButton *button = [_standardWindowButtons objectForKey: key];
++        BOOL available = standardButtonAvailable(type, _styleMask) &&
++            (type != NSWindowToolbarButton || _showsToolbarButton);
++        if (!available) {
++            if ([button superview] == _standardWindowButtonContainer)
++                [button removeFromSuperview];
++            continue;
++        }
++        if (!button) {
++            button = [[self class] standardWindowButton: type forStyleMask: _styleMask];
++            if (!button)
++                continue;
++            [button setTarget: self];
++            [_standardWindowButtons setObject: button forKey: key];
++            [_standardWindowButtonContainer addSubview: button];
++        } else if (![button superview]) {
++            [_standardWindowButtonContainer addSubview: button];
++        }
++        if ([button superview] == _standardWindowButtonContainer) {
++            [button setFrameOrigin: NSMakePoint(x, 0)];
++            x += NSWidth([button frame]) + 3;
++        }
++    }
++
++    NSRect bounds = [_backgroundView bounds];
++    CGFloat top = (_menuView && ![_menuView isHidden]) ? NSMinY([_menuView frame]) : NSMaxY(bounds);
++    [_standardWindowButtonContainer setFrame: NSMakeRect(NSMinX(bounds) + 5,
++        MAX(NSMinY(bounds), top - 24), MAX(0, x - 3), 20)];
++}
++
+ - (NSButton *) standardWindowButton: (NSWindowButton) value {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (![self _hasAppKitWindowButtons] || !standardButtonAvailable(value, _styleMask) ||
++        (value == NSWindowToolbarButton && !_showsToolbarButton))
++        return nil;
++    if (!_standardWindowButtonContainer)
++        [self _layoutStandardWindowButtons];
++    return [_standardWindowButtons objectForKey: @(value)];
+ }
+ 
+ - (NSButtonCell *) defaultButtonCell {
      return _defaultButtonCell;
  }
  
@@ -11645,7 +12142,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (id) windowController {
      return _windowController;
  }
-@@ -1464,12 +1796,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1464,12 +1905,13 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSColorSpace *) colorSpace {
@@ -11662,7 +12159,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  }
  
  - (BOOL) isOnActiveSpace {
-@@ -1495,6 +1828,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1495,6 +1937,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return NSEqualRects(_frame, zoomedFrame);
  }
  
@@ -11673,7 +12170,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (BOOL) isVisible {
      return _isVisible;
  }
-@@ -1539,8 +1876,17 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1539,8 +1985,17 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSWindowCollectionBehavior) collectionBehavior {
@@ -11693,7 +12190,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  }
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point {
-@@ -1594,6 +1940,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1594,6 +2049,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return result;
  }
  
@@ -11704,7 +12201,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (NSRect) constrainFrameRect: (NSRect) rect toScreen: (NSScreen *) screen {
      if (!screen) {
          return rect;
-@@ -1948,6 +2298,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1948,6 +2407,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -11715,7 +12212,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (void) displayIfNeeded {
      if (![self isVisible] || [self isMiniaturized] ||
          ![self viewsNeedDisplay]) {
-@@ -2152,6 +2506,23 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2152,6 +2615,23 @@ static BOOL _allowsAutomaticWindowTabbing;
      [self setFrame: frame display: YES];
  }
  
@@ -11739,7 +12236,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (void) orderWindow: (NSWindowOrderingMode) place
            relativeTo: (NSInteger) relativeTo
  {
-@@ -2162,6 +2533,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2162,6 +2642,10 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      [self postNotificationName: NSWindowWillMoveNotification];
  
@@ -11750,7 +12247,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      switch (place) {
      case NSWindowAbove:
          [self update];
-@@ -2208,6 +2583,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2208,6 +2692,7 @@ static BOOL _allowsAutomaticWindowTabbing;
          break;
      }
  
@@ -11758,7 +12255,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
      [self postNotificationName: NSWindowDidMoveNotification];
  }
  
-@@ -2245,7 +2621,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2245,7 +2730,7 @@ static BOOL _allowsAutomaticWindowTabbing;
                                     untilDate: untilDate
                                        inMode: mode
                                       dequeue: dequeue];
@@ -11767,7 +12264,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  
      return event;
  }
-@@ -2256,6 +2632,44 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2256,6 +2741,44 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSUnimplementedMethod();
  }
  
@@ -11812,7 +12309,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  - (void) sendEvent: (NSEvent *) event {
      // Some events can cause our window to be destroyed
      // So make sure self lives at least through this current run loop...
-@@ -2300,35 +2714,48 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2300,35 +2823,48 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      case NSLeftMouseDown: {
          NSView *view = [_backgroundView hitTest: [event locationInWindow]];
@@ -11875,7 +12372,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  
      case NSMouseMoved: {
          NSView *hit = [_backgroundView hitTest: [event locationInWindow]];
-@@ -2342,13 +2769,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2342,13 +2878,13 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  
      case NSLeftMouseDragged:
@@ -11893,7 +12390,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
          break;
  
      case NSMouseEntered:
-@@ -2530,12 +2957,15 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2530,12 +3066,15 @@ static BOOL _allowsAutomaticWindowTabbing;
      if (_isVisible == visible) {
          return;
      }
@@ -11909,7 +12406,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  }
  
  - (void) orderFront: (id) sender {
-@@ -3034,18 +3464,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3034,18 +3573,10 @@ static BOOL _allowsAutomaticWindowTabbing;
             frameChanged: (NSRect) frame
                  didSize: (BOOL) didSize
  {
@@ -11932,7 +12429,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..5e0b607a36986650e4ee8324ac24839f
  
      // We don't want the miniaturized frame.
      if (![self isMiniaturized]) {
-@@ -3459,7 +3881,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3459,7 +3990,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
@@ -12712,7 +13209,7 @@ index 738ab45701e983fb80f930fa696fb2037fffba37..c1aca1c4dafbfef0095725403099e3e5
  
  @end
 diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
-index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f068919a7c3 100644
+index f4925b66eceb061eebc088b627f14c5b2500012c..6d14e29b5698b7ad5a94f37f44cbbeffdd9c4704 100644
 --- a/AppKit/X11.backend/X11Window.m
 +++ b/AppKit/X11.backend/X11Window.m
 @@ -38,9 +38,31 @@
@@ -12764,22 +13261,10 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
          NSLog(@"XCreateColormap failed");
          [self release];
          return nil;
-@@ -279,24 +302,35 @@ static NSData *makeWindowIcon() {
+@@ -279,22 +302,50 @@ static NSData *makeWindowIcon() {
      return _styleMask;
  }
  
--- (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
--    if (force || (mask & NSWindowStyleMaskResizable) !=
--                         (_styleMask & NSWindowStyleMaskResizable)) {
--        XSizeHints *sh = XAllocSizeHints();
--        if (mask & NSWindowStyleMaskResizable) {
--            // Make resizable
--            sh->flags = 0;
--        } else {
--            // Make non-resizable
--            sh->flags = PMinSize | PMaxSize;
--            sh->min_width = sh->max_width = _frame.size.width;
--            sh->min_height = sh->max_height = _frame.size.height;
 +- (void) updateSizeHintsForStyleMask: (NSUInteger) mask {
 +    XSizeHints hints = {0};
 +    if (!(mask & NSWindowStyleMaskResizable)) {
@@ -12798,24 +13283,49 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
 +            hints.flags |= PMaxSize;
 +            hints.max_width = (int) fmin(INT_MAX, fmax(MAX(1, hints.min_width), floor(max.width)));
 +            hints.max_height = (int) fmin(INT_MAX, fmax(MAX(1, hints.min_height), floor(max.height)));
++        }
++    }
++
++    XSetWMSizeHints(_display, _window, &hints, XA_WM_NORMAL_HINTS);
++}
++
+ - (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
+     if (force || (mask & NSWindowStyleMaskResizable) !=
+-                         (_styleMask & NSWindowStyleMaskResizable)) {
+-        XSizeHints *sh = XAllocSizeHints();
+-        if (mask & NSWindowStyleMaskResizable) {
+-            // Make resizable
+-            sh->flags = 0;
+-        } else {
+-            // Make non-resizable
+-            sh->flags = PMinSize | PMaxSize;
+-            sh->min_width = sh->max_width = _frame.size.width;
+-            sh->min_height = sh->max_height = _frame.size.height;
++                         (_styleMask & NSWindowStyleMaskResizable))
++        [self updateSizeHintsForStyleMask: mask];
++
++    const NSUInteger titlebarMask = NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView;
++    const BOOL appKitTitlebar = (mask & titlebarMask) == titlebarMask;
++    const BOOL previouslyAppKitTitlebar = (_styleMask & titlebarMask) == titlebarMask;
++    if (force || appKitTitlebar != previouslyAppKitTitlebar ||
++        (appKitTitlebar && ((mask ^ _styleMask) & NSWindowStyleMaskResizable))) {
++        Atom property = XInternAtom(_display, "_MOTIF_WM_HINTS", False);
++        if (appKitTitlebar) {
++            // Keep the window manager's border and resize edges around the client titlebar.
++            const unsigned long decorations = 2 | ((mask & NSWindowStyleMaskResizable) ? 4 : 0);
++            const unsigned long hints[] = {2, 0, decorations, 0, 0};
++            XChangeProperty(_display, _window, property, property, 32, PropModeReplace,
++                (const unsigned char *)hints, sizeof(hints) / sizeof(*hints));
++        } else if (previouslyAppKitTitlebar) {
++            XDeleteProperty(_display, _window, property);
          }
 -
 -        XSetWMSizeHints(_display, _window, sh, XA_WM_NORMAL_HINTS);
 -        XFree(sh);
      }
  
-+    XSetWMSizeHints(_display, _window, &hints, XA_WM_NORMAL_HINTS);
-+}
-+
-+- (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
-+    if (force || (mask & NSWindowStyleMaskResizable) !=
-+                         (_styleMask & NSWindowStyleMaskResizable))
-+        [self updateSizeHintsForStyleMask: mask];
-+
      if (!_mapped) {
-         long states[2];
-         int states_cnt = 0;
-@@ -385,6 +419,7 @@ static NSData *makeWindowIcon() {
+@@ -385,6 +436,7 @@ static NSData *makeWindowIcon() {
          mask |= PointerMotionMask;
      }
      XSelectInput(_display, _window, mask);
@@ -12823,7 +13333,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  
      // TODO: background color
  }
-@@ -451,8 +486,22 @@ static NSData *makeWindowIcon() {
+@@ -451,8 +503,22 @@ static NSData *makeWindowIcon() {
  - (void) invalidateContextWithNewSize: (NSSize) size
                           forceRebuild: (BOOL) forceRebuild
  {
@@ -12847,7 +13357,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
          if (![_context resizeWithNewSize: size]) {
              [_context release];
              _context = nil;
-@@ -466,10 +515,8 @@ static NSData *makeWindowIcon() {
+@@ -466,10 +532,8 @@ static NSData *makeWindowIcon() {
  }
  
  - (void) setTitle: (NSString *) title {
@@ -12859,7 +13369,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  }
  
  - (void) setFrame: (O2Rect) frame {
-@@ -478,6 +525,8 @@ static NSData *makeWindowIcon() {
+@@ -478,6 +542,8 @@ static NSData *makeWindowIcon() {
                        frame.size.width, frame.size.height);
      [self invalidateContextWithNewSize: frame.size];
      _frame = frame;
@@ -12868,7 +13378,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  }
  
  - (void) setHasShadow: (BOOL) value {
-@@ -617,6 +666,17 @@ static NSData *makeWindowIcon() {
+@@ -617,6 +683,17 @@ static NSData *makeWindowIcon() {
  - (void) openGLFlushBuffer {
      CGLError error;
  
@@ -12886,7 +13396,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
      CGLContextObj prevContext = CGLGetCurrentContext();
  
      [self createCGLContextObjIfNeeded];
-@@ -655,6 +715,7 @@ static NSData *makeWindowIcon() {
+@@ -655,6 +732,7 @@ static NSData *makeWindowIcon() {
      return [self transformFrame: _frame];
  }
  
@@ -12894,7 +13404,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
      if (errorEvent->error_code == BadWindow)
          return 0;
-@@ -665,9 +726,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -665,9 +743,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
      return 0;
  }
  
@@ -12908,7 +13418,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
          Window root, parent;
          Window window = _window;
          int x, y;
-@@ -677,11 +742,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -677,11 +759,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
          // recursively get geometry to get absolute position
          BOOL success = YES;
          while (window && success) {
@@ -12925,7 +13435,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..f30810070f61a3b2edb6878a0c770f06
  
              // first iteration: save our own w, h
              if (window == _window)
-@@ -693,9 +762,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -693,9 +779,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
  
          [self invalidateContextWithNewSize: rect.size];
          _frame = rect;
@@ -13901,10 +14411,18 @@ index 440e176b0cd854a0bf873ea7e06e32270ef1c3c6..5ef904204cea9bcb3feb0b564b7c917d
  + (NSArray *) writableTypes;
  
 diff --git a/AppKit/include/AppKit/NSEvent.h b/AppKit/include/AppKit/NSEvent.h
-index 0677f2e7838fa993697af75a7ac970135ffcdb54..ac086a2d421f37aa55c96c874c02a20cf013b1ab 100644
+index 0677f2e7838fa993697af75a7ac970135ffcdb54..747f00ebc9ee9f86dcc05d843ab0d6f8b0286a91 100644
 --- a/AppKit/include/AppKit/NSEvent.h
 +++ b/AppKit/include/AppKit/NSEvent.h
-@@ -283,6 +283,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+@@ -211,6 +211,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+ }
+ 
+ + (NSPoint) mouseLocation;
+++ (NSUInteger) pressedMouseButtons;
+ + (NSEventModifierFlags) modifierFlags;
+ 
+ - (instancetype) initWithType: (NSEventType) type
+@@ -283,6 +284,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  - (NSInteger) windowNumber;
  
  - (NSInteger) clickCount;
@@ -14365,10 +14883,37 @@ index 83b8fb8fd933d72eee802753c7b55a01859f6b94..ef5f343938fe7173dd2b41b8efda3dc7
  
  - (id) initWithFrame: (NSRect) frame
 diff --git a/AppKit/include/AppKit/NSOutlineView.h b/AppKit/include/AppKit/NSOutlineView.h
-index 7c64380206243f4b8b0369a6cccb6a5a32889146..ba92c77456da07b43d4241967fa16f8206f89635 100644
+index 7c64380206243f4b8b0369a6cccb6a5a32889146..7709508ccd9c380bf4a94cc3d7b9dba32215ff5e 100644
 --- a/AppKit/include/AppKit/NSOutlineView.h
 +++ b/AppKit/include/AppKit/NSOutlineView.h
-@@ -88,6 +88,12 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSDragging.h>
+ #import <AppKit/NSTableView.h>
+ #import <AppKit/NSControl.h>
++#import <AppKit/NSDragging.h>
+ 
+ @class NSTableColumn, NSButtonCell;
+ 
+@@ -36,6 +37,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionDidChangeNotification;
+ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
+ 
+ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
++APPKIT_EXPORT const NSInteger NSOutlineViewDropOnItemIndex;
+ 
+ @interface NSOutlineView : NSTableView {
+     NSTableColumn *_outlineTableColumn;
+@@ -57,6 +59,10 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+     BOOL _autoresizesOutlineColumn;
+     BOOL _autosaveExpandedItems;
+     CGFloat _editingCellPadding;
++    id _dropItem;
++    NSInteger _dropChildIndex;
++    BOOL _outlineDropAccepted;
++    BOOL _outlineDropVisible;
+ }
+ 
+ - (NSTableColumn *) outlineTableColumn;
+@@ -88,6 +94,12 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
  - (void) collapseItem: item;
  - (void) reloadItem: item reloadChildren: (BOOL) reloadChildren;
  - (void) reloadItem: item;
@@ -14381,7 +14926,23 @@ index 7c64380206243f4b8b0369a6cccb6a5a32889146..ba92c77456da07b43d4241967fa16f82
  
  - (void) setDropItem: item dropChildIndex: (NSInteger) index;
  - (BOOL) shouldCollapseAutoExpandedItemsForDeposited: (BOOL) collapse;
-@@ -130,6 +136,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+@@ -110,6 +122,15 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+         setObjectValue: object
+         forTableColumn: (NSTableColumn *) tableColumn
+                 byItem: item;
++@optional
++- (NSDragOperation) outlineView: (NSOutlineView *) outlineView
++                   validateDrop: (id<NSDraggingInfo>) info
++                   proposedItem: (id) item
++             proposedChildIndex: (NSInteger) index;
++- (BOOL) outlineView: (NSOutlineView *) outlineView
++          acceptDrop: (id<NSDraggingInfo>) info
++                item: (id) item
++          childIndex: (NSInteger) index;
+ @end
+ 
+ @protocol NSOutlineViewDelegate <NSControlTextEditingDelegate>
+@@ -130,6 +151,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
          willDisplayOutlineCell: cell
                  forTableColumn: (NSTableColumn *) tableColumn
                            item: item;
@@ -14516,27 +15077,45 @@ index 19ff682e8686116e1db896321ffebf4aa07a40fb..ea066748c84f6e4ba749a578a85a7240
 +@property CGFloat allowableMovement;
  @end
 diff --git a/AppKit/include/AppKit/NSRunningApplication.h b/AppKit/include/AppKit/NSRunningApplication.h
-index c577764b2a7593be8e787f564151ac4c64e6ac29..299c9b59cb935416af80a58976bf12d419d48d64 100644
+index c577764b2a7593be8e787f564151ac4c64e6ac29..2d3fb7109e4af58641b2d7750fc249804a491f6b 100644
 --- a/AppKit/include/AppKit/NSRunningApplication.h
 +++ b/AppKit/include/AppKit/NSRunningApplication.h
-@@ -25,8 +25,17 @@ typedef enum {
+@@ -18,6 +18,10 @@
+ */
+ 
+ #import <Foundation/NSObject.h>
++#include <sys/types.h>
++
++@class NSURL;
++@class NSBundle;
+ 
+ typedef enum {
+     NSApplicationActivationPolicyRegular,
+@@ -25,7 +29,23 @@ typedef enum {
      NSApplicationActivationPolicyProhibited
  } NSApplicationActivationPolicy;
  
+-@interface NSRunningApplication : NSObject
 +typedef NS_OPTIONS(NSUInteger, NSApplicationActivationOptions) {
 +    NSApplicationActivateAllWindows = 1 << 0,
 +    NSApplicationActivateIgnoringOtherApps = 1 << 1,
 +};
 +
- @interface NSRunningApplication : NSObject
- 
++@interface NSRunningApplication : NSObject {
++  @private
++    pid_t _processIdentifier;
++    NSBundle *_bundle;
++}
++
 ++ (NSRunningApplication *) currentApplication;
 +- (BOOL) activateWithOptions: (NSApplicationActivationOptions) options;
 +@property(nonatomic, readonly) NSString *bundleIdentifier;
-+
++@property(nonatomic, readonly) pid_t processIdentifier;
++@property(nonatomic, readonly) NSURL *bundleURL;
++@property(nonatomic, readonly) NSURL *executableURL;
+ 
  + (NSArray<NSRunningApplication *> *) runningApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
  
- @end
 diff --git a/AppKit/include/AppKit/NSSavePanel.h b/AppKit/include/AppKit/NSSavePanel.h
 index 53bacc46e6e8f6d6e5e60ca01d8661daab9fc60e..94055a6ec720ea34476c0b7596637e4b544cd12d 100644
 --- a/AppKit/include/AppKit/NSSavePanel.h
@@ -15631,7 +16210,7 @@ index 6de23f2174532913b732aaa36cdc6c4982b16610..729bb7faac553f802f5e7aceaf17df56
 +@property(retain) NSImage *maskImage;
  @end
 diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
-index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4cde153dda 100644
+index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af1e493c74 100644
 --- a/AppKit/include/AppKit/NSWindow.h
 +++ b/AppKit/include/AppKit/NSWindow.h
 @@ -28,11 +28,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -15719,7 +16298,16 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  
      id<NSWindowDelegate> _delegate;
      NSResponder *_firstResponder;
-@@ -239,6 +272,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -215,6 +248,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+     BOOL _hasShadow;
+     BOOL _showsResizeIndicator;
+     BOOL _showsToolbarButton;
++    NSView *_standardWindowButtonContainer;
++    NSMutableDictionary *_standardWindowButtons;
+     BOOL _ignoresMouseEvents;
+     BOOL _isMovableByWindowBackground;
+     BOOL _allowsToolTipsWhenApplicationIsInactive;
+@@ -239,6 +274,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSWindowController *_windowController;
      NSMutableArray *_drawers;
      NSToolbar *_toolbar;
@@ -15728,7 +16316,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
      NSWindowAnimationContext *_animationContext;
  
      NSRect _savedFrame;
-@@ -247,8 +282,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -247,8 +284,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSUserInterfaceItemIdentifier _identifier;
  
      BOOL _isAccessible;
@@ -15757,7 +16345,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  @property(class) BOOL allowsAutomaticWindowTabbing;
  
  + (NSWindowDepth) defaultDepthLimit;
-@@ -307,6 +362,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -307,6 +364,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSSize) maxSize;
  - (NSSize) contentMinSize;
  - (NSSize) contentMaxSize;
@@ -15766,7 +16354,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  
  - (BOOL) isOneShot;
  - (BOOL) isOpaque;
-@@ -347,6 +404,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -347,6 +406,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSSize) resizeIncrements;
  - (NSSize) contentResizeIncrements;
  - (BOOL) preservesContentDuringLiveResize;
@@ -15776,7 +16364,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  - (NSToolbar *) toolbar;
  - (NSView *) initialFirstResponder;
  
-@@ -378,6 +438,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -378,6 +440,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (void) setTitle: (NSString *) title;
  - (void) setTitleWithRepresentedFilename: (NSString *) filename;
  - (void) setContentView: (NSView *) view;
@@ -15786,7 +16374,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  
  - (void) setInitialFirstResponder: (NSView *) view;
  - (void) setMiniwindowImage: (NSImage *) image;
-@@ -425,6 +488,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -425,6 +490,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSButton *) standardWindowButton: (NSWindowButton) value;
  - (NSButtonCell *) defaultButtonCell;
  - (NSWindow *) attachedSheet;
@@ -15795,7 +16383,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  
  - (id) windowController;
  - (NSArray *) drawers;
-@@ -446,6 +511,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -446,6 +513,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (BOOL) isDocumentEdited;
  - (BOOL) isZoomed;
  - (BOOL) isVisible;
@@ -15803,7 +16391,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  - (BOOL) isKeyWindow;
  - (BOOL) isMainWindow;
  - (BOOL) isMiniaturized;
-@@ -458,6 +524,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -458,6 +526,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point;
  - (NSPoint) convertScreenToBase: (NSPoint) point;
@@ -15812,7 +16400,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..929ab7cea08adbb50983e67f8de98b4c
  
  - (NSRect) frameRectForContentRect: (NSRect) rect;
  - (NSRect) contentRectForFrameRect: (NSRect) rect;
-@@ -503,6 +571,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -503,6 +573,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (void) flushWindow;
  - (void) flushWindowIfNeeded;
  - (void) displayIfNeeded;
@@ -16763,13 +17351,24 @@ index 64809c376afbe86562bc48e5a0240f162e818545..39e3547e9bf3b7644d880b31addfab4c
                     CGPathRef other)
  {
 diff --git a/CoreGraphics/CMakeLists.txt b/CoreGraphics/CMakeLists.txt
-index e702dfb37df39956ea80e289901812d751a78d6f..164fc98e61af570ec2a9422b444e53444195ba23 100644
+index e702dfb37df39956ea80e289901812d751a78d6f..dd8341b38f0157215e3bea7809c3a0e6cd8aad6b 100644
 --- a/CoreGraphics/CMakeLists.txt
 +++ b/CoreGraphics/CMakeLists.txt
-@@ -169,3 +169,10 @@ function(add_backend name)
+@@ -140,7 +140,7 @@ add_framework(CoreGraphics
+ 
+ function(add_backend name)
+ 	cmake_parse_arguments(BACKEND "" "INFO_PLIST" "SOURCES;DEPENDENCIES;RESOURCES" ${ARGN})
+-	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/C/Resources/Backends/${name}.backend/Contents")
++	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources/Backends/${name}.backend/Contents")
+ 	set(DYLIB_INSTALL_NAME "${path}/MacOS/${name}")
+ 
+ 	add_darling_library(${name}_cgbackend SHARED ${BACKEND_SOURCES})
+@@ -169,3 +169,12 @@ function(add_backend name)
  endfunction(add_backend)
  
  add_subdirectory(X11.backend)
++InstallSymlink("Versions/Current/Resources"
++    "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
 +
 +if (BUILD_TARGET_ARM64)
 +	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/CoreGraphics")
@@ -19684,19 +20283,26 @@ index 29df93bba449117a12b71b06d70065d25b19313d..11fc7cc428e04dd94af44543bfa6b0ba
 +CA_EXPORT CATransform3D CATransform3DTranslate(CATransform3D transform, CGFloat tx, CGFloat ty, CGFloat tz);
 +CA_EXPORT CATransform3D CATransform3DScale(CATransform3D transform, CGFloat sx, CGFloat sy, CGFloat sz);
 diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
-index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa428446dbd 100644
+index ba52cd3b766627f961afc5f5e446018bb558bf06..e6d567ec55d5715f2108cce6026be293ada94069 100644
 --- a/AppKit/MacWorkspace.m
 +++ b/AppKit/MacWorkspace.m
-@@ -1,6 +1,8 @@
+@@ -1,8 +1,15 @@
  #import "MacWorkspace.h"
  #import <AppKit/NSApplication.h>
 +#import <AppKit/NSImage.h>
  #import <AppKit/NSRaise.h>
++#import <AppKit/NSRunningApplication.h>
 +#import <Foundation/NSHFSFileTypes.h>
  #include <LaunchServices/LaunchServices.h>
  
++@interface NSRunningApplication (Workspace)
+++ (NSArray<NSRunningApplication *> *) _runningApplications;
++@end
++
  @implementation NSWorkspace (macos)
-@@ -13,10 +15,80 @@
+ 
+ + allocWithZone: (NSZone *) zone {
+@@ -13,10 +20,80 @@
  
  @implementation MacWorkspace
  
@@ -19780,7 +20386,7 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa4
  }
  
  - (NSImage *) iconForFiles: (NSArray *) array {
-@@ -25,9 +97,50 @@
+@@ -25,9 +102,50 @@
  }
  
  - (NSImage *) iconForFileType: (NSString *) type {
@@ -19834,6 +20440,16 @@ index ba52cd3b766627f961afc5f5e446018bb558bf06..c8047ab7c38191bd25493d160ceb6aa4
  }
  
  - (NSString *) localizedDescriptionForType: (NSString *) type {
+@@ -217,8 +335,7 @@
+ }
+ 
+ - (NSArray *) runningApplications {
+-    NSUnimplementedMethod();
+-    return @[];
++    return [NSRunningApplication _runningApplications];
+ }
+ 
+ - (BOOL) launchApplication: (NSString *) application {
 diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
 index eb84c28df50d7f4de988df15ef58e1ae8c7c1a35..603004be6ebb42b854783b69214aaca3d6418096 100644
 --- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
@@ -19978,3 +20594,200 @@ index 6a9c926ea48a60c08a9fd9c33b99ae6ac2707fa1..20b49f50a56c57d03c5674360b1b2076
          return;
  
      O2GStateSetFillColor(O2ContextCurrentGState(self), color);
+diff --git a/AppKit/NSWindow-Private.h b/AppKit/NSWindow-Private.h
+index 9a4e8efa36b06a3c101259103a6b09ffa922efbc..d8dd74d1d383a7699915a60f72e3d502b3ba5912 100644
+--- a/AppKit/NSWindow-Private.h
++++ b/AppKit/NSWindow-Private.h
+@@ -56,6 +56,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ - (void) _attachDrawer: (NSDrawer *) drawer;
+ - (void) _detachDrawer: (NSDrawer *) drawer;
+ - (NSView *) _backgroundView;
++- (BOOL) _hasAppKitWindowButtons;
++- (void) _layoutStandardWindowButtons;
+ - (void) _hideMenuViewIfNeeded;
+ - (void) _showMenuViewIfNeeded;
+ - (void) _updateTrackingAreas;
+diff --git a/CoreGraphics/CGEventSource.m b/CoreGraphics/CGEventSource.m
+index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d87735c9afe81bff3716146d6dc0afd4b162e579 100644
+--- a/CoreGraphics/CGEventSource.m
++++ b/CoreGraphics/CGEventSource.m
+@@ -19,7 +19,7 @@
+ #include "CGEventObjC.h"
+ #include <CoreGraphics/CGEventSource.h>
+ 
+-static CGEventFlags g_sourceStates[3];
++#import <CoreGraphics/CGSConnection.h>
+ 
+ CFTypeID CGEventSourceGetTypeID(void) {
+     return (CFTypeID)[CGEventSource self];
+@@ -69,8 +69,39 @@ void CGEventSourceSetPixelsPerLine(CGEventSourceRef source,
+     src.pixelsPerLine = pixelsPerLine;
+ }
+ 
++void _CGEventSourceCopyKeyMap(CGEventSourceStateID stateID, uint32_t keyMap[8]) {
++    memset(keyMap, 0, 8 * sizeof(*keyMap));
++    if (stateID == kCGEventSourceStateCombinedSessionState ||
++        stateID == kCGEventSourceStateHIDSystemState)
++        [_CGSConnectionForID(CGSMainConnectionID()) readKeyMap: keyMap];
++}
++
++uint32_t _CGEventSourceMouseButtons(CGEventSourceStateID stateID) {
++    if (stateID != kCGEventSourceStateCombinedSessionState &&
++        stateID != kCGEventSourceStateHIDSystemState)
++        return 0;
++    return [_CGSConnectionForID(CGSMainConnectionID()) currentMouseButtons];
++}
++
++bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
++    if (button > kCGMouseButtonCenter)
++        return false;
++    return (_CGEventSourceMouseButtons(stateID) & (UINT32_C(1) << button)) != 0;
++}
++
++bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
++    uint32_t keyMap[8];
++    if (key >= sizeof(keyMap) * 8)
++        return false;
++    _CGEventSourceCopyKeyMap(stateID, keyMap);
++    return (keyMap[key / 32] & (UINT32_C(1) << (key % 32))) != 0;
++}
++
+ CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
+-    return g_sourceStates[stateID + 1];
++    if (stateID != kCGEventSourceStateCombinedSessionState &&
++        stateID != kCGEventSourceStateHIDSystemState)
++        return 0;
++    return [_CGSConnectionForID(CGSMainConnectionID()) currentModifierFlags];
+ }
+ 
+ void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {
+diff --git a/CoreGraphics/CGSConnection.m b/CoreGraphics/CGSConnection.m
+index 99826d190d4b53c5a66b5b0253314bfe78450372..4c3e3c4de7fac74f231f71e01bad0b1631047359 100644
+--- a/CoreGraphics/CGSConnection.m
++++ b/CoreGraphics/CGSConnection.m
+@@ -64,6 +64,20 @@
+ 	NSInvalidAbstractInvocation();
+ }
+ 
++-(uint32_t) currentMouseButtons
++{
++	return 0;
++}
++
++-(void) readKeyMap:(uint32_t*) keyMap
++{
++}
++
++-(CGEventFlags) currentModifierFlags
++{
++	return 0;
++}
++
+ -(CGPoint) mouseLocation
+ {
+ 	NSInvalidAbstractInvocation();
+diff --git a/CoreGraphics/X11.backend/CGSConnectionX11.m b/CoreGraphics/X11.backend/CGSConnectionX11.m
+index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..bc962557189e2897f6b5b6516f9af40006824014 100644
+--- a/CoreGraphics/X11.backend/CGSConnectionX11.m
++++ b/CoreGraphics/X11.backend/CGSConnectionX11.m
+@@ -258,6 +258,64 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
+ 	_keyboardLayoutGroup = state.group;
+ }
+ 
++-(uint32_t) currentMouseButtons
++{
++	for (int screen = 0; screen < ScreenCount(_display); screen++)
++	{
++		Window root, child;
++		int rootX, rootY, windowX, windowY;
++		unsigned int state;
++		if (XQueryPointer(_display, RootWindow(_display, screen), &root, &child,
++			&rootX, &rootY, &windowX, &windowY, &state))
++		{
++			uint32_t buttons = 0;
++			if (state & Button1Mask)
++				buttons |= UINT32_C(1) << kCGMouseButtonLeft;
++			if (state & Button3Mask)
++				buttons |= UINT32_C(1) << kCGMouseButtonRight;
++			if (state & Button2Mask)
++				buttons |= UINT32_C(1) << kCGMouseButtonCenter;
++			return buttons;
++		}
++	}
++	return 0;
++}
++
++-(void) readKeyMap:(uint32_t*) keyMap
++{
++	char state[32] = {0};
++	XQueryKeymap(_display, state);
++
++	for (unsigned int key = 0; key < sizeof(carbonToX11); key++)
++	{
++		unsigned int x11Code = carbonToX11[key];
++		if (x11Code && ((unsigned char)state[x11Code / 8] & (1U << (x11Code % 8))))
++			keyMap[key / 32] |= UINT32_C(1) << (key % 32);
++	}
++}
++
++-(CGEventFlags) currentModifierFlags
++{
++	XkbStateRec state;
++	if (XkbGetState(_display, XkbUseCoreKbd, &state) != Success)
++		return 0;
++
++	CGEventFlags flags = 0;
++	if (state.mods & ShiftMask)
++		flags |= kCGEventFlagMaskShift;
++	if (state.mods & ControlMask)
++		flags |= kCGEventFlagMaskControl;
++	if (state.mods & LockMask)
++		flags |= kCGEventFlagMaskAlphaShift;
++	if (state.mods & Mod4Mask)
++		flags |= kCGEventFlagMaskCommand;
++	if (state.mods & Mod1Mask)
++		flags |= kCGEventFlagMaskAlternate;
++	if (state.mods & Mod5Mask)
++		flags |= kCGEventFlagMaskSecondaryFn;
++	return flags;
++}
++
+ -(CGPoint) mouseLocation
+ {
+ 	Window child, root = DefaultRootWindow(_display);
+diff --git a/CoreGraphics/include/CoreGraphics/CGSConnection.h b/CoreGraphics/include/CoreGraphics/CGSConnection.h
+index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..37f256546125437f2ff11805e294f872f930f9ed 100644
+--- a/CoreGraphics/include/CoreGraphics/CGSConnection.h
++++ b/CoreGraphics/include/CoreGraphics/CGSConnection.h
+@@ -21,6 +21,7 @@
+ #import <Foundation/NSObject.h>
+ #import <Foundation/NSDictionary.h>
+ #include <CoreGraphics/CoreGraphicsPrivate.h>
++#include <CoreGraphics/CGEventTypes.h>
+ #include <stdatomic.h>
+ 
+ @class CGSWindow;
+@@ -40,6 +41,9 @@
+ 
+ // Mouse location in CG coordinates, i.e. relative to the upper left corner
+ -(CGPoint) mouseLocation;
++-(uint32_t) currentMouseButtons;
++-(void) readKeyMap:(uint32_t*) keyMap;
++-(CGEventFlags) currentModifierFlags;
+ 
+ -(BOOL) setMode:(NSDictionary *)mode forScreen:(int)screenIndex;
+ // Implementations should cache this information, because it may be accessed frequently
+diff --git a/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h b/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
+index 8e23218f58502472e2ecf4c33a1e838d7b4e7637..4a34aa5c69af2db32574d84a21b08123fc800491 100644
+--- a/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
++++ b/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
+@@ -38,6 +38,9 @@ typedef enum {
+    kCGSBackingBuffered,
+ } CGSBackingType;
+ 
++extern uint32_t _CGEventSourceMouseButtons(CGEventSourceStateID stateID);
++extern void _CGEventSourceCopyKeyMap(CGEventSourceStateID stateID, uint32_t keyMap[8]);
++
+ extern void CGSInitialize(void);
+ extern CGError CGSNewConnection(_Nullable CGSDictionaryObj attribs, CGSConnectionID* connId);
+ extern CGError CGSReleaseConnection(CGSConnectionID connId);

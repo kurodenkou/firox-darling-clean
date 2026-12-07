@@ -399,6 +399,7 @@ static bool handleMessage(WebKitGTKView *view)
         else
             WebKitGTKReplyToScheme(view, header.tag, NULL, NULL, 0);
         return true;
+    case WebKitGTKSubresourceDomainsResult:
     case WebKitGTKFindResult:
     case WebKitGTKITPResult:
     case WebKitGTKCookieAcceptPolicyApplied:
@@ -822,6 +823,17 @@ static void queueBinaryRequest(WebKitGTKView *view, uint32_t command,
     }
     *request = (struct BinaryRequest){ view->binaryRequests, reply, data, tag };
     view->binaryRequests = request;
+}
+
+void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
+{
+    queueBinaryRequest(view, WebKitGTKSubresourceDomainsRequest, NULL, 0, NULL, 0, reply, data);
+}
+
+void WebKitGTKClearSubresourceDomains(WebKitGTKView *view)
+{
+    if (!queueMessage(view, WebKitGTKClearSubresourceDomainsRequest, 0, NULL, 0, NULL, 0))
+        disconnect(view);
 }
 
 void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options,

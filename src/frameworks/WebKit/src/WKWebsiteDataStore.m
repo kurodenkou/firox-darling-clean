@@ -112,7 +112,36 @@ NSString *const WKWebsiteDataTypeOfflineWebApplicationCache = @"WKWebsiteDataTyp
 NSString *const WKWebsiteDataTypeServiceWorkerRegistrations = @"WKWebsiteDataTypeServiceWorkerRegistrations";
 NSString *const WKWebsiteDataTypeWebSQLDatabases = @"WKWebsiteDataTypeWebSQLDatabases";
 
+#import <WebKit/WKWebView.h>
+
+#ifdef DARLING_WEBKIT_APPKIT
+@interface WKWebView (DarlingSubresourceDomains)
+- (void)_getLoadedSubresourceDomains:(void (^)(NSArray<NSString *> *))completion;
+- (void)_clearLoadedSubresourceDomains;
+@end
+#endif
 @implementation WKWebsiteDataStore
+
+- (void)_loadedSubresourceDomainsFor:(WKWebView *)view
+    completionHandler:(void (^)(NSArray<NSString *> *))completion
+{
+    if (!completion)
+        return;
+#ifdef DARLING_WEBKIT_APPKIT
+    if (view) {
+        [view _getLoadedSubresourceDomains:completion];
+        return;
+    }
+#endif
+    completion(nil);
+}
+
+- (void)_clearLoadedSubresourceDomainsFor:(WKWebView *)view
+{
+#ifdef DARLING_WEBKIT_APPKIT
+    [view _clearLoadedSubresourceDomains];
+#endif
+}
 
 @synthesize persistent = _persistent;
 

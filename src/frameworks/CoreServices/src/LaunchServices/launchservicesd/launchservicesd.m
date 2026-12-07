@@ -19,12 +19,40 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <xpc/xpc.h>
 #include <dispatch/dispatch.h>
+#include <LaunchServices/LaunchServices.h>
+#import <Foundation/Foundation.h>
 #include "LSBundle.h"
 
 static void connectionCallback(xpc_connection_t connection);
 static void handleMessage(xpc_connection_t connection, xpc_object_t msg);
 
 dispatch_queue_t g_serverQueue;
+
+static OSStatus registerBundle(const char* path, BOOL forceUpdate)
+{
+	@autoreleasepool
+	{
+		NSString* bundlePath = [NSString stringWithUTF8String:path];
+		if (![bundlePath isAbsolutePath])
+			return paramErr;
+		if (![[NSFileManager defaultManager] fileExistsAtPath:bundlePath])
+			return fnfErr;
+		NSURL* url = [NSURL fileURLWithPath:bundlePath];
+		CFBundleRef bundle = CFBundleCreate(NULL, (CFURLRef)url);
+		if (!bundle)
+			return kLSNotAnApplicationErr;
+		UInt32 packageType = 0;
+		CFBundleGetPackageInfo(bundle, &packageType, NULL);
+		OSStatus status = kLSNotAnApplicationErr;
+		if (packageType == 'APPL' && CFBundleGetIdentifier(bundle))
+		{
+			LSBundle* entry = [[[LSBundle alloc] initWithBundle:bundle] autorelease];
+			status = [entry processWithForceUpdate:forceUpdate] ? noErr : kLSUnknownErr;
+		}
+		CFRelease(bundle);
+		return status;
+	}
+}
 
 int main(int argc, const char** argv)
 {
@@ -51,7 +79,7 @@ int main(int argc, const char** argv)
 
 static void connectionCallback(xpc_connection_t connection)
 {
-	pid_t pid = xpc_connection_get_pid(connection);
+	xpc_connection_set_target_queue(connection, g_serverQueue);
 	xpc_connection_set_event_handler(connection, ^(xpc_object_t msg) {
 		handleMessage(connection, msg);
 	});
@@ -65,7 +93,14 @@ static void handleMessage(xpc_connection_t connection, xpc_object_t msg)
 	if (type == XPC_TYPE_DICTIONARY)
 	{
 		xpc_object_t reply = xpc_dictionary_create_reply(msg);
-
-		xpc_connection_send_message(connection, reply);
+		if (reply)
+		{
+			const char* path = xpc_dictionary_get_string(msg, "register-bundle-path");
+			if (path)
+				xpc_dictionary_set_int64(reply, "registration-status",
+					registerBundle(path, xpc_dictionary_get_bool(msg, "force-update")));
+			xpc_connection_send_message(connection, reply);
+			xpc_release(reply);
+		}
 	}
 }
