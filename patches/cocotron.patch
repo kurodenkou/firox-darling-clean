@@ -3528,17 +3528,10 @@ index 50961015d71b34482da11835dc1f5c653fd10cd5..e78200553255f7a4a3ea1d23b74ef949
      return _focusStack;
  }
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
-<<<<<<< HEAD
-index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..3eeafdd663c8831c5faa5c4be7dc73b76e0ccff0 100644
+index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..6bdc16ec65c92dabb1b3326f358aebe545dbd706 100644
 --- a/AppKit/NSImage.m
 +++ b/AppKit/NSImage.m
-@@ -23,11 +23,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-=======
-index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3ae1117788 100644
---- a/AppKit/NSImage.m
-+++ b/AppKit/NSImage.m
-@@ -23,12 +23,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
->>>>>>> origin/main
+@@ -23,12 +23,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <AppKit/NSCustomImageRep.h>
  #import <AppKit/NSEPSImageRep.h>
  #import <AppKit/NSGraphicsContextFunctions.h>
@@ -3548,21 +3541,14 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
  #import <AppKit/NSPDFImageRep.h>
  #import <AppKit/NSPasteboard.h>
  #import <AppKit/NSRaise.h>
-<<<<<<< HEAD
 +#import <Foundation/NSAffineTransform.h>
- #import <Foundation/NSKeyedArchiver.h>
- 
- NSImageName const NSImageNameActionTemplate = @"NSActionTemplate";
-@@ -280,8 +282,166 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
-=======
  #import <Foundation/NSKeyedArchiver.h>
 +#import "NSAssetCatalog.h"
 +#include <lzfse.h>
  
  NSImageName const NSImageNameActionTemplate = @"NSActionTemplate";
  NSImageName const NSImageNameAddTemplate = @"NSAddTemplate";
-@@ -280,8 +283,560 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
->>>>>>> origin/main
+@@ -280,8 +284,560 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  }
  @end
  
@@ -4123,10 +4109,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
  + (NSArray *) imageFileTypes {
      return [self imageUnfilteredFileTypes];
  }
-<<<<<<< HEAD
-@@ -366,6 +526,11 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
-=======
-@@ -342,6 +897,97 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -342,6 +898,97 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      return result;
  }
  
@@ -4224,7 +4207,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
  + imageNamed: (NSString *) name {
      if (name == nil)
          return nil;
-@@ -358,14 +1004,45 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -358,14 +1005,45 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
              if (path != nil) {
                  image = [[[NSImage alloc] initWithContentsOfFile: path]
                          autorelease];
@@ -4262,7 +4245,6 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
 -                }
 +                break;
              }
->>>>>>> origin/main
          }
      }
  
@@ -4274,11 +4256,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
      // Cocoa AppKit always returns the same shared cached image
      return image;
  }
-<<<<<<< HEAD
-@@ -543,6 +708,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
-=======
-@@ -543,6 +1220,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
->>>>>>> origin/main
+@@ -543,6 +1221,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  
  - (void) dealloc {
      [_name release];
@@ -4288,11 +4266,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
      [_backgroundColor release];
      [_representations release];
      [super dealloc];
-<<<<<<< HEAD
-@@ -552,6 +718,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
-=======
-@@ -552,6 +1232,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
->>>>>>> origin/main
+@@ -552,6 +1233,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      NSImage *result = NSCopyObject(self, 0, zone);
  
      result->_name = [_name copy];
@@ -4302,8 +4276,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
      result->_backgroundColor = [_backgroundColor copy];
      result->_representations = [_representations mutableCopy];
  
-<<<<<<< HEAD
-@@ -1142,12 +1309,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -1142,12 +1826,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
            operation: (NSCompositingOperation) operation
             fraction: (CGFloat) fraction
  {
@@ -4326,7 +4299,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
              retain] autorelease];
      NSImageRep *cachedRep = nil;
      CGContextRef context;
-@@ -1251,12 +1427,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -1251,12 +1944,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
       respectFlipped: (BOOL) respectFlipped
                   hints: (NSDictionary<NSString *, id> *) hints
  {
@@ -4368,7 +4341,6 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..d6ce163c8d3d54f0d04988a196830e3a
  }
  
  - (NSString *) description {
-=======
 diff --git a/AppKit/NSImageCell.m b/AppKit/NSImageCell.m
 index a6fadc63f70017196269c5b28beac1e193493912..fb74d910e40192892098b6ee506ed00c08f02a7c 100644
 --- a/AppKit/NSImageCell.m
@@ -4490,7 +4462,6 @@ index 132f79e8fd21d6ca34db8b3a723b56567619141c..e8bae3927e86129bc07fbc336955f891
  }
  
  - (void) setImageAlignment: (NSImageAlignment) alignment {
->>>>>>> origin/main
 diff --git a/AppKit/NSLayoutConstraint.m b/AppKit/NSLayoutConstraint.m
 index aa79e67594f9501bb9cb2d1eba5bad1418f29b50..2cffae3fbe8ba3f2a6dc991aab071dd60fa2d9c4 100644
 --- a/AppKit/NSLayoutConstraint.m
@@ -18391,195 +18362,6 @@ index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87c
 +	target_include_directories(QuartzCore_arm64_firstpass PRIVATE
 +		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
 +endif ()
-<<<<<<< HEAD
-diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
-index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c3681e11790 100644
---- a/AppKit/MacWorkspace.m
-+++ b/AppKit/MacWorkspace.m
-@@ -1,5 +1,6 @@
- #import "MacWorkspace.h"
- #import <AppKit/NSApplication.h>
-+#import <AppKit/NSImage.h>
- #import <AppKit/NSRaise.h>
- #include <LaunchServices/LaunchServices.h>
- 
-@@ -13,10 +14,78 @@
- 
- @implementation MacWorkspace
- 
-+static NSImage *workspaceBundleIcon(NSBundle *bundle, NSString *name) {
-+    if (![name isKindOfClass: [NSString class]] || ![name length])
-+        return nil;
-+
-+    NSString *path = [bundle pathForImageResource: name];
-+    if (!path && ![[name pathExtension] length])
-+        path = [bundle pathForResource: name ofType: @"icns"];
-+    if (!path)
-+        return nil;
-+    return [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
-+}
-+
-+static NSImage *workspaceDocumentIcon(NSString *path) {
-+    NSString *extension = [[path pathExtension] lowercaseString];
-+    if (![extension length])
-+        return nil;
-+
-+    CFURLRef url = LSCopyDefaultApplicationURLForURL(
-+            (CFURLRef) [NSURL fileURLWithPath: path], kLSRolesAll, NULL);
-+    if (!url)
-+        return nil;
-+    NSBundle *bundle = [NSBundle bundleWithURL: (NSURL *) url];
-+    CFRelease(url);
-+    NSArray *types = [bundle objectForInfoDictionaryKey: @"CFBundleDocumentTypes"];
-+    CFStringRef contentType = UTTypeCreatePreferredIdentifierForTag(
-+            kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
-+    NSImage *icon = nil;
-+    for (NSDictionary *type in types) {
-+        if (![type isKindOfClass: [NSDictionary class]])
-+            continue;
-+        BOOL matches = contentType &&
-+                [[type objectForKey: @"LSItemContentTypes"] containsObject: (NSString *) contentType];
-+        for (NSString *documentExtension in [type objectForKey: @"CFBundleTypeExtensions"]) {
-+            if ([documentExtension isKindOfClass: [NSString class]] &&
-+                [documentExtension caseInsensitiveCompare: extension] == NSOrderedSame) {
-+                matches = YES;
-+                break;
-+            }
-+        }
-+        if (matches) {
-+            icon = workspaceBundleIcon(bundle, [type objectForKey: @"CFBundleTypeIconFile"]);
-+            if (icon)
-+                break;
-+        }
-+    }
-+    if (contentType)
-+        CFRelease(contentType);
-+    return icon;
-+}
-+
- - (NSImage *) iconForFile: (NSString *) path {
--    // TODO: call GetIconRefFromFileInfo()
--    NSUnimplementedMethod();
--    return NULL;
-+    BOOL directory = NO;
-+    [[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &directory];
-+
-+    NSImage *icon = nil;
-+    if (directory && [[[path pathExtension] lowercaseString] isEqualToString: @"app"]) {
-+        NSBundle *bundle = [NSBundle bundleWithPath: path];
-+        icon = workspaceBundleIcon(bundle, [bundle objectForInfoDictionaryKey: @"CFBundleIconFile"]);
-+        if (!icon)
-+            icon = [NSImage imageNamed: NSImageNameApplicationIcon];
-+    } else if (!directory) {
-+        icon = workspaceDocumentIcon(path);
-+    }
-+
-+    if (!icon) {
-+        NSString *symbol = directory ? @"folder" : @"doc.plaintext";
-+        icon = [NSImage imageWithSystemSymbolName: symbol accessibilityDescription: nil];
-+    }
-+
-+    NSImage *result = [[icon copy] autorelease];
-+    [result setSize: NSMakeSize(32, 32)];
-+    return result;
- }
- 
- - (NSImage *) iconForFiles: (NSArray *) array {
-diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
-index eb84c28df50d7f4de988df15ef58e1ae8c7c1a35..603004be6ebb42b854783b69214aaca3d6418096 100644
---- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
-+++ b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
-@@ -1,4 +1,10 @@
- #import "NSNibAXRelationshipConnector.h"
-+#import <AppKit/NSView.h>
-+
-+@interface NSObject (NSNibAccessibilityAttributes)
-+- (void) accessibilitySetValue: (id) value forAttribute: (NSString *) attribute;
-+- (void) setAccessibilityHelp: (NSString *) help;
-+@end
- 
- @implementation NSNibAXRelationshipConnector
- 
-@@ -16,13 +22,57 @@
- 
- @implementation NSNibAXAttributeConnector
- 
--- (void) encodeWithCoder: (NSCoder *) aCoder {
--    printf("STUB %s\n", __PRETTY_FUNCTION__);
-+- (void) encodeWithCoder: (NSCoder *) coder {
-+    [coder encodeObject: _destination forKey: @"AXDestinationArchiveKey"];
-+    [coder encodeObject: _attribute forKey: @"AXAttributeTypeArchiveKey"];
-+    [coder encodeObject: _value forKey: @"AXAttributeValueArchiveKey"];
- }
- 
- - (id) initWithCoder: (NSCoder *) coder {
--    printf("STUB %s\n", __PRETTY_FUNCTION__);
-+    self = [super init];
-+    if (self) {
-+        _destination = [[coder decodeObjectForKey: @"AXDestinationArchiveKey"] retain];
-+        _attribute = [[coder decodeObjectForKey: @"AXAttributeTypeArchiveKey"] copy];
-+        _value = [[coder decodeObjectForKey: @"AXAttributeValueArchiveKey"] retain];
-+    }
-     return self;
- }
- 
-+- (void) dealloc {
-+    [_destination release];
-+    [_attribute release];
-+    [_value release];
-+    [super dealloc];
-+}
-+
-+- (void) replaceObject: (id) original withObject: (id) replacement {
-+    if (_destination == original) {
-+        [replacement retain];
-+        [_destination release];
-+        _destination = replacement;
-+    }
-+    if (_value == original) {
-+        [replacement retain];
-+        [_value release];
-+        _value = replacement;
-+    }
-+}
-+
-+- (void) establishConnection {
-+    if ([_destination respondsToSelector: @selector(accessibilitySetValue:forAttribute:)]) {
-+        [_destination accessibilitySetValue: _value forAttribute: _attribute];
-+        return;
-+    }
-+
-+    if ([_attribute isEqualToString: @"AXDescription"] &&
-+        [_destination respondsToSelector: @selector(setAccessibilityLabel:)])
-+        [_destination setAccessibilityLabel: _value];
-+    else if ([_attribute isEqualToString: @"AXTitle"] &&
-+             [_destination respondsToSelector: @selector(setAccessibilityTitle:)])
-+        [_destination setAccessibilityTitle: _value];
-+    else if ([_attribute isEqualToString: @"AXHelp"] &&
-+             [_destination respondsToSelector: @selector(setAccessibilityHelp:)])
-+        [_destination setAccessibilityHelp: _value];
-+}
-+
- @end
-diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.h b/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
-index 39464b916dec0741a89dbaa6fe16dd173434e31f..50835ab3407d080eeee4c0cc1597ab513d931a59 100644
---- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
-+++ b/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
-@@ -5,5 +5,12 @@
- 
- @end
- 
--@interface NSNibAXAttributeConnector : NSObject <NSCoding>
-+@interface NSNibAXAttributeConnector : NSObject <NSCoding> {
-+    id _destination;
-+    NSString *_attribute;
-+    id _value;
-+}
-+
-+- (void) replaceObject: (id) original withObject: (id) replacement;
-+- (void) establishConnection;
- @end
-=======
 diff --git a/QuartzCore/include/QuartzCore/CAEmitterLayer.h b/QuartzCore/include/QuartzCore/CAEmitterLayer.h
 index 30e4bd4b8f8cfd40b5a29b9eeefddad54f2c9012..70c50ae39f63bb968c9f2b5bf5e3d5a68ec1bfcd 100644
 --- a/QuartzCore/include/QuartzCore/CAEmitterLayer.h
@@ -18804,4 +18586,190 @@ index 29df93bba449117a12b71b06d70065d25b19313d..11fc7cc428e04dd94af44543bfa6b0ba
 +CA_EXPORT CATransform3D CATransform3DMakeScale(CGFloat sx, CGFloat sy, CGFloat sz);
 +CA_EXPORT CATransform3D CATransform3DTranslate(CATransform3D transform, CGFloat tx, CGFloat ty, CGFloat tz);
 +CA_EXPORT CATransform3D CATransform3DScale(CATransform3D transform, CGFloat sx, CGFloat sy, CGFloat sz);
->>>>>>> origin/main
+diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
+index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c3681e11790 100644
+--- a/AppKit/MacWorkspace.m
++++ b/AppKit/MacWorkspace.m
+@@ -1,5 +1,6 @@
+ #import "MacWorkspace.h"
+ #import <AppKit/NSApplication.h>
++#import <AppKit/NSImage.h>
+ #import <AppKit/NSRaise.h>
+ #include <LaunchServices/LaunchServices.h>
+ 
+@@ -13,10 +14,78 @@
+ 
+ @implementation MacWorkspace
+ 
++static NSImage *workspaceBundleIcon(NSBundle *bundle, NSString *name) {
++    if (![name isKindOfClass: [NSString class]] || ![name length])
++        return nil;
++
++    NSString *path = [bundle pathForImageResource: name];
++    if (!path && ![[name pathExtension] length])
++        path = [bundle pathForResource: name ofType: @"icns"];
++    if (!path)
++        return nil;
++    return [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
++}
++
++static NSImage *workspaceDocumentIcon(NSString *path) {
++    NSString *extension = [[path pathExtension] lowercaseString];
++    if (![extension length])
++        return nil;
++
++    CFURLRef url = LSCopyDefaultApplicationURLForURL(
++            (CFURLRef) [NSURL fileURLWithPath: path], kLSRolesAll, NULL);
++    if (!url)
++        return nil;
++    NSBundle *bundle = [NSBundle bundleWithURL: (NSURL *) url];
++    CFRelease(url);
++    NSArray *types = [bundle objectForInfoDictionaryKey: @"CFBundleDocumentTypes"];
++    CFStringRef contentType = UTTypeCreatePreferredIdentifierForTag(
++            kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
++    NSImage *icon = nil;
++    for (NSDictionary *type in types) {
++        if (![type isKindOfClass: [NSDictionary class]])
++            continue;
++        BOOL matches = contentType &&
++                [[type objectForKey: @"LSItemContentTypes"] containsObject: (NSString *) contentType];
++        for (NSString *documentExtension in [type objectForKey: @"CFBundleTypeExtensions"]) {
++            if ([documentExtension isKindOfClass: [NSString class]] &&
++                [documentExtension caseInsensitiveCompare: extension] == NSOrderedSame) {
++                matches = YES;
++                break;
++            }
++        }
++        if (matches) {
++            icon = workspaceBundleIcon(bundle, [type objectForKey: @"CFBundleTypeIconFile"]);
++            if (icon)
++                break;
++        }
++    }
++    if (contentType)
++        CFRelease(contentType);
++    return icon;
++}
++
+ - (NSImage *) iconForFile: (NSString *) path {
+-    // TODO: call GetIconRefFromFileInfo()
+-    NSUnimplementedMethod();
+-    return NULL;
++    BOOL directory = NO;
++    [[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &directory];
++
++    NSImage *icon = nil;
++    if (directory && [[[path pathExtension] lowercaseString] isEqualToString: @"app"]) {
++        NSBundle *bundle = [NSBundle bundleWithPath: path];
++        icon = workspaceBundleIcon(bundle, [bundle objectForInfoDictionaryKey: @"CFBundleIconFile"]);
++        if (!icon)
++            icon = [NSImage imageNamed: NSImageNameApplicationIcon];
++    } else if (!directory) {
++        icon = workspaceDocumentIcon(path);
++    }
++
++    if (!icon) {
++        NSString *symbol = directory ? @"folder" : @"doc.plaintext";
++        icon = [NSImage imageWithSystemSymbolName: symbol accessibilityDescription: nil];
++    }
++
++    NSImage *result = [[icon copy] autorelease];
++    [result setSize: NSMakeSize(32, 32)];
++    return result;
+ }
+ 
+ - (NSImage *) iconForFiles: (NSArray *) array {
+diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
+index eb84c28df50d7f4de988df15ef58e1ae8c7c1a35..603004be6ebb42b854783b69214aaca3d6418096 100644
+--- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
++++ b/AppKit/nib.subproj/NSNibAXRelationshipConnector.m
+@@ -1,4 +1,10 @@
+ #import "NSNibAXRelationshipConnector.h"
++#import <AppKit/NSView.h>
++
++@interface NSObject (NSNibAccessibilityAttributes)
++- (void) accessibilitySetValue: (id) value forAttribute: (NSString *) attribute;
++- (void) setAccessibilityHelp: (NSString *) help;
++@end
+ 
+ @implementation NSNibAXRelationshipConnector
+ 
+@@ -16,13 +22,57 @@
+ 
+ @implementation NSNibAXAttributeConnector
+ 
+-- (void) encodeWithCoder: (NSCoder *) aCoder {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++- (void) encodeWithCoder: (NSCoder *) coder {
++    [coder encodeObject: _destination forKey: @"AXDestinationArchiveKey"];
++    [coder encodeObject: _attribute forKey: @"AXAttributeTypeArchiveKey"];
++    [coder encodeObject: _value forKey: @"AXAttributeValueArchiveKey"];
+ }
+ 
+ - (id) initWithCoder: (NSCoder *) coder {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    self = [super init];
++    if (self) {
++        _destination = [[coder decodeObjectForKey: @"AXDestinationArchiveKey"] retain];
++        _attribute = [[coder decodeObjectForKey: @"AXAttributeTypeArchiveKey"] copy];
++        _value = [[coder decodeObjectForKey: @"AXAttributeValueArchiveKey"] retain];
++    }
+     return self;
+ }
+ 
++- (void) dealloc {
++    [_destination release];
++    [_attribute release];
++    [_value release];
++    [super dealloc];
++}
++
++- (void) replaceObject: (id) original withObject: (id) replacement {
++    if (_destination == original) {
++        [replacement retain];
++        [_destination release];
++        _destination = replacement;
++    }
++    if (_value == original) {
++        [replacement retain];
++        [_value release];
++        _value = replacement;
++    }
++}
++
++- (void) establishConnection {
++    if ([_destination respondsToSelector: @selector(accessibilitySetValue:forAttribute:)]) {
++        [_destination accessibilitySetValue: _value forAttribute: _attribute];
++        return;
++    }
++
++    if ([_attribute isEqualToString: @"AXDescription"] &&
++        [_destination respondsToSelector: @selector(setAccessibilityLabel:)])
++        [_destination setAccessibilityLabel: _value];
++    else if ([_attribute isEqualToString: @"AXTitle"] &&
++             [_destination respondsToSelector: @selector(setAccessibilityTitle:)])
++        [_destination setAccessibilityTitle: _value];
++    else if ([_attribute isEqualToString: @"AXHelp"] &&
++             [_destination respondsToSelector: @selector(setAccessibilityHelp:)])
++        [_destination setAccessibilityHelp: _value];
++}
++
+ @end
+diff --git a/AppKit/nib.subproj/NSNibAXRelationshipConnector.h b/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
+index 39464b916dec0741a89dbaa6fe16dd173434e31f..50835ab3407d080eeee4c0cc1597ab513d931a59 100644
+--- a/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
++++ b/AppKit/nib.subproj/NSNibAXRelationshipConnector.h
+@@ -5,5 +5,12 @@
+ 
+ @end
+ 
+-@interface NSNibAXAttributeConnector : NSObject <NSCoding>
++@interface NSNibAXAttributeConnector : NSObject <NSCoding> {
++    id _destination;
++    NSString *_attribute;
++    id _value;
++}
++
++- (void) replaceObject: (id) original withObject: (id) replacement;
++- (void) establishConnection;
+ @end
