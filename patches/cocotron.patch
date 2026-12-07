@@ -3313,10 +3313,18 @@ index c1e8fa77add2b0ee7a78db5c8a7561ecf21c3bb0..ce8ae35ab31c479713d259634ce9ecfa
          // Fix up the item viewWe
          NSView *view = [_toolbarItem view];
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9b41a645c 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a41fdfda0 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
-@@ -38,7 +38,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -20,6 +20,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <AppKit/NSApplication.h>
++#import <AppKit/NSBitmapImageRep.h>
+ #import <AppKit/NSClipView.h>
+ #import <AppKit/NSColor.h>
+ #import <AppKit/NSCursor.h>
+@@ -38,7 +39,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <AppKit/NSScrollView.h>
  #import <AppKit/NSTrackingArea.h>
  #import <AppKit/NSView.h>
@@ -3326,7 +3334,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  #import <AppKit/NSWindow-Private.h>
  #import <CoreGraphics/CGWindow.h>
  #import <Foundation/NSKeyedArchiver.h>
-@@ -70,10 +72,17 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
+@@ -70,10 +73,17 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
  
  @implementation NSView
  
@@ -3344,7 +3352,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  static BOOL NSViewLayersEnabled = YES;
  static BOOL NSShowAllViews = NO;
  
-@@ -179,8 +188,8 @@ typedef struct __VFlags {
+@@ -179,8 +189,8 @@ typedef struct __VFlags {
          //[coder encodeObject: _backgroundFilters
          //             forKey: @"NSViewBackgroundFilters"];
          [coder encodeObject: _animations forKey: @"NSViewAnimations"];
@@ -3355,7 +3363,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          [coder encodeBool: _wantsLayer forKey: @"NSViewIsLayerTreeHost"];
          [coder encodeInteger: _layerContentsRedrawPolicy
                        forKey: @"NSViewLayerContentsRedrawPolicy"];
-@@ -267,7 +276,18 @@ typedef struct __VFlags {
+@@ -267,7 +277,18 @@ typedef struct __VFlags {
          [self setCanDrawConcurrently:
                          [keyed decodeBoolForKey: @"NSViewCanDrawConcurrently"]];
  
@@ -3375,7 +3383,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  
          _needsDisplay = YES;
          _invalidRectCount = 0;
-@@ -432,6 +452,7 @@ typedef struct __VFlags {
+@@ -432,6 +453,7 @@ typedef struct __VFlags {
  }
  
  - (void) dealloc {
@@ -3383,7 +3391,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  
      // Do this first?
      [self _unbindAllBindings];
-@@ -458,16 +479,33 @@ typedef struct __VFlags {
+@@ -458,16 +480,33 @@ typedef struct __VFlags {
  
      [_layerContext invalidate];
      [_layerContext release];
@@ -3417,7 +3425,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
      for (NSView *check in self->_subviews)
          invalidateTransform(check);
  }
-@@ -536,6 +574,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
+@@ -536,6 +575,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
      return result;
  }
  
@@ -3467,7 +3475,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  - (NSRect) calculateVisibleRect {
      if ([self isHiddenOrHasHiddenAncestor])
          return NSZeroRect;
-@@ -617,6 +698,16 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -617,6 +699,16 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return 0.;
  }
  
@@ -3484,7 +3492,52 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  - (NSRect) bounds {
      return _bounds;
  }
-@@ -975,6 +1066,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -749,14 +841,41 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+ }
+ 
+ - (NSBitmapImageRep *) bitmapImageRepForCachingDisplayInRect: (NSRect) rect {
+-    NSUnimplementedMethod();
+-    return nil;
++    CGFloat scale = _window ? [_window backingScaleFactor] : 1.0;
++    CGFloat width = ceil(NSWidth(rect) * scale);
++    CGFloat height = ceil(NSHeight(rect) * scale);
++    if (!isfinite(width) || !isfinite(height) || width <= 0 || height <= 0 ||
++        width * height > (CGFloat)(INT_MAX / 4))
++        return nil;
++
++    NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc]
++            initWithBitmapDataPlanes: NULL pixelsWide: width pixelsHigh: height
++            bitsPerSample: 8 samplesPerPixel: 4 hasAlpha: YES isPlanar: NO
++            colorSpaceName: NSCalibratedRGBColorSpace bytesPerRow: 0
++            bitsPerPixel: 0] autorelease];
++    [bitmap setSize: rect.size];
++    return bitmap;
+ }
+ 
+ - (void) cacheDisplayInRect: (NSRect) rect
+            toBitmapImageRep: (NSBitmapImageRep *) imageRep
+ {
+-    NSUnimplementedMethod();
++    if (NSIsEmptyRect(rect) || !imageRep)
++        return;
++    NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep: imageRep];
++    CGContextRef port = [context graphicsPort];
++    if (!port)
++        return;
++
++    CGContextClearRect(port, NSMakeRect(0, 0, [imageRep pixelsWide], [imageRep pixelsHigh]));
++    CGContextScaleCTM(port, [imageRep pixelsWide] / NSWidth(rect),
++                           [imageRep pixelsHigh] / NSHeight(rect));
++    if ([self isFlipped]) {
++        CGContextTranslateCTM(port, 0, NSHeight(rect));
++        CGContextScaleCTM(port, 1, -1);
++    }
++    CGContextTranslateCTM(port, -NSMinX(rect), -NSMinY(rect));
++    [self displayRectIgnoringOpacity: rect inContext: context];
+ }
+ 
+ - (BOOL) isHidden {
+@@ -975,6 +1094,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              CGSizeApplyAffineTransform(size, toWindow), fromWindow);
  }
  
@@ -3520,7 +3573,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
      NSView *fromView =
              (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-@@ -1028,18 +1148,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1028,18 +1176,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return NSMakeRect(minx, miny, maxx - minx, maxy - miny);
  }
  
@@ -3547,7 +3600,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
      } else {
          // Get the bounds->frame transform
          CGAffineTransform transform = concatViewTransform(
-@@ -1048,27 +1171,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1048,27 +1199,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          // frame size
          transform = CGAffineTransformInvert(transform);
  
@@ -3602,7 +3655,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          [[NSNotificationCenter defaultCenter]
                  postNotificationName: NSViewFrameDidChangeNotification
                                object: self];
-@@ -1078,14 +1217,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1078,14 +1245,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      NSRect frame = _frame;
  
      frame.size = size;
@@ -3620,7 +3673,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  }
  
  - (void) setFrameRotation: (CGFloat) angle {
-@@ -1151,7 +1290,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1151,7 +1318,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          _window = window;
  
          if (_layerContext) {
@@ -3631,7 +3684,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          }
  
          [_subviews makeObjectsPerformSelector: _cmd withObject: window];
-@@ -1511,8 +1652,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1511,8 +1680,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSTextInputContext *) inputContext {
@@ -3643,7 +3696,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  }
  
  - (void) registerForDraggedTypes: (NSArray *) types {
-@@ -1542,7 +1684,175 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1542,7 +1712,175 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      [self removeFromSuperviewWithoutNeedingDisplay];
  }
  
@@ -3819,7 +3872,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
      [_subviews removeObjectIdenticalTo: view];
  }
  
-@@ -1584,6 +1894,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1584,6 +1922,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  
      for (i = 0; i < count; i++)
          [[_subviews objectAtIndex: i] resizeWithOldSuperviewSize: oldSize];
@@ -3827,7 +3880,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  }
  
  - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
-@@ -1818,11 +2129,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1818,11 +2157,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (void) _createLayerContextIfNeeded {
@@ -3843,7 +3896,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          }
      }
  }
-@@ -1848,6 +2160,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1848,6 +2188,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
              [_layer release];
              _layer = nil;
@@ -3852,7 +3905,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          }
  
          [_subviews makeObjectsPerformSelector: _cmd];
-@@ -1901,6 +2215,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1901,6 +2243,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              [self _removeLayerFromSuperlayer];
              [_layer release];
              _layer = nil;
@@ -3861,7 +3914,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          } else {
              [[_superview layer] replaceSublayer: _layer with: value];
              [_layer release];
-@@ -2114,9 +2430,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2114,9 +2458,10 @@ static NSView *viewBeingPrinted = nil;
             (_window != nil && ![self isHiddenOrHasHiddenAncestor]);
  }
  
@@ -3874,7 +3927,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  }
  
  - (void) viewWillDraw {
-@@ -2124,7 +2441,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2124,7 +2469,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -3883,7 +3936,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  }
  
  - (void) _lockFocusInContext: (NSGraphicsContext *) context {
-@@ -2134,17 +2451,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2134,17 +2479,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -3915,7 +3968,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          } else {
              context = windowContext;
          }
-@@ -2161,7 +2481,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2161,7 +2509,7 @@ static NSView *viewBeingPrinted = nil;
  
      if (context == windowContext) {
          CGContextSetCTM(graphicsPort, [self transformToWindow]);
@@ -3924,7 +3977,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
      } else {
          CGAffineTransform transform = CGAffineTransformIdentity;
          if (viewBeingPrinted != nil) {
-@@ -2202,7 +2522,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2550,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -3933,7 +3986,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2580,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2608,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -3941,7 +3994,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2631,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2659,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -3952,7 +4005,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2421,7 +2746,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2421,7 +2774,7 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect {
      NSRect visibleRect = [self visibleRect];
  
@@ -3961,7 +4014,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  
      if (NSIsEmptyRect(rect))
          return;
-@@ -2440,24 +2765,30 @@ static NSView *viewBeingPrinted = nil;
+@@ -2440,24 +2793,30 @@ static NSView *viewBeingPrinted = nil;
  
          CGContextClipToRect(graphicsPort, rect);
  
@@ -4009,7 +4062,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          }
  
          [self unlockFocus];
-@@ -2468,7 +2799,8 @@ static NSView *viewBeingPrinted = nil;
+@@ -2468,7 +2827,8 @@ static NSView *viewBeingPrinted = nil;
          while ((child = [viewEnumerator nextObject])) {
              NSRect check = [self convertRect: rect toView: child];
  
@@ -4019,7 +4072,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
  
              if (!NSIsEmptyRect(check))
                  [child displayRectIgnoringOpacity: check];
-@@ -2486,8 +2818,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +2846,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -4028,6 +4081,73 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..fbbda9e85391e8a7bd6ccf4cd4f320a9
          // We do the flushWindow here. If any of the display* methods are being
          // used, you want it to update on screen immediately. If the view
          // hierarchy is being displayed as needed at the end of an event,
+@@ -2501,7 +2859,65 @@ static NSView *viewBeingPrinted = nil;
+ - (void) displayRectIgnoringOpacity: (NSRect) rect
+                           inContext: (NSGraphicsContext *) context
+ {
+-    NSUnimplementedMethod();
++    CGContextRef port = [context graphicsPort];
++    if (!port || NSIsEmptyRect(rect))
++        return;
++    [self viewWillDraw];
++    [self _drawViewTreeInRect: rect context: context inheritedAlpha: 1];
++}
++
++- (void) _drawViewTreeInRect: (NSRect) rect
++                    context: (NSGraphicsContext *) context
++             inheritedAlpha: (CGFloat) inheritedAlpha
++{
++    if ([self isHidden])
++        return;
++    if ([self clipsToBounds])
++        rect = NSIntersectionRect(rect, [self bounds]);
++    if (NSIsEmptyRect(rect))
++        return;
++
++    CGContextRef port = [context graphicsPort];
++    CGFloat alpha = inheritedAlpha * [self alphaValue];
++    CGContextSaveGState(port);
++    CGContextClipToRect(port, rect);
++    NSGraphicsContext *previousContext = [NSGraphicsContext currentContext];
++    [NSGraphicsContext saveGraphicsState];
++    [NSGraphicsContext setCurrentContext: context];
++    [[context focusStack] addObject: self];
++    const NSRect *previousDrawRect = _currentDrawRect;
++    _currentDrawRect = &rect;
++    @try {
++        CGContextSaveGState(port);
++        @try {
++            CGContextSetAlpha(port, alpha);
++            [self setUpGState];
++            [self drawRect: rect];
++        } @finally {
++            CGContextRestoreGState(port);
++        }
++
++        for (NSView *child in [self _subviewsInDisplayOrderEnumerator]) {
++            NSRect childRect = [child convertRect: rect fromView: self];
++            CGAffineTransform toParent = CGAffineTransformConcat(
++                    [child transformToWindow], [self transformFromWindow]);
++            CGContextSaveGState(port);
++            CGContextConcatCTM(port, toParent);
++            @try {
++                [child _drawViewTreeInRect: childRect context: context inheritedAlpha: alpha];
++            } @finally {
++                CGContextRestoreGState(port);
++            }
++        }
++    } @finally {
++        _currentDrawRect = previousDrawRect;
++        [[context focusStack] removeLastObject];
++        if (previousContext)
++            [NSGraphicsContext restoreGraphicsState];
++        else
++            [NSGraphicsContext setCurrentContext: nil];
++        CGContextRestoreGState(port);
++    }
+ }
+ 
+ - (void) drawRect: (NSRect) rect {
 diff --git a/AppKit/NSViewController.m b/AppKit/NSViewController.m
 index 27ccda2c335d483cd66df80bdb77b3180c896c2f..ff8c976bf141daf00c8c8d4a9279dcecb9eb92cb 100644
 --- a/AppKit/NSViewController.m
