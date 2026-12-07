@@ -1427,3 +1427,543 @@ index 63bb1eee5ab370fcd83c2fd53c55886bf788a386..baa6043114a5df90b338a51827c04cae
  }
  
  + (NSData *)archivedDataWithRootObject:(id)rootObject
+diff --git a/include/Foundation/NSAppleEventDescriptor.h b/include/Foundation/NSAppleEventDescriptor.h
+index dca5699804776c8937771cc5740d87042725bb1e..817e1d9c340f5b8bba6913f0e9bd1327f3aa939d 100644
+--- a/include/Foundation/NSAppleEventDescriptor.h
++++ b/include/Foundation/NSAppleEventDescriptor.h
+@@ -19,7 +19,10 @@ typedef int DescType;
+ struct AEDesc;
+ */
+ 
+-@interface NSAppleEventDescriptor : NSObject
++@interface NSAppleEventDescriptor : NSObject {
++@private
++    AEDesc _descriptor;
++}
+ 
+ + (NSAppleEventDescriptor *)appleEventWithEventClass:(AEEventClass)eventClass
+                                              eventID:(AEEventID)eventID
+diff --git a/include/Foundation/NSAppleEventManager.h b/include/Foundation/NSAppleEventManager.h
+index edbe63e63348ce72b585fc426cc6412640d799b3..8ebf6db6ef79022677bea422a4f7612ed14fbafe 100644
+--- a/include/Foundation/NSAppleEventManager.h
++++ b/include/Foundation/NSAppleEventManager.h
+@@ -14,7 +14,7 @@ typedef const struct __NSAppleEventManagerSuspension *NSAppleEventManagerSuspens
+ 
+ - (OSErr)dispatchRawAppleEvent:(const AppleEvent *)theAppleEvent
+                   withRawReply:(AppleEvent *)theReply
+-                 handlerRefCon:(UInt32)handlerRefcon;
++                 handlerRefCon:(SRefCon)handlerRefcon;
+ - (void)removeEventHandlerForEventClass:(AEEventClass)eventClass
+                              andEventID:(AEEventID)eventID;
+ - (NSAppleEventDescriptor *)replyAppleEventForSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID;
+diff --git a/src/NSAppleEventDescriptor.m b/src/NSAppleEventDescriptor.m
+index 390be6cd222761500eef490cd21e047247c48a6d..7b296cdf6a76cf5d5811865d863bb2f043a3371e 100644
+--- a/src/NSAppleEventDescriptor.m
++++ b/src/NSAppleEventDescriptor.m
+@@ -1,21 +1,221 @@
+-#import <Foundation/NSObject.h>
+-
++#import <Foundation/NSAppleEventDescriptor.h>
+ #import <Foundation/NSInvocation.h>
++#import <Foundation/NSMethodSignature.h>
++#import <dispatch/dispatch.h>
++#include <dlfcn.h>
++#include <limits.h>
++#import "NSAppleEventFunctions.h"
+ 
+-// DUMMY
+-
+-@interface NSAppleEventDescriptor : NSObject
+-@end
++const NSAppleEventFunctions *_NSAppleEventFunctions(void)
++{
++    static dispatch_once_t once;
++    static NSAppleEventFunctions api;
++    static BOOL loaded;
++    dispatch_once(&once, ^{
++        // Foundation is also used by clients that have no dependency on CoreServices.
++        void *image = dlopen("/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/AE.framework/Versions/A/AE", RTLD_LAZY | RTLD_LOCAL);
++        if (!image)
++            return;
++#define LOAD(field, symbol) \
++        api.field = (__typeof__(api.field))dlsym(image, #symbol); \
++        if (!api.field) return;
++        LOAD(createDesc, AECreateDesc)
++        LOAD(duplicateDesc, AEDuplicateDesc)
++        LOAD(disposeDesc, AEDisposeDesc)
++        LOAD(getData, AEGetDescData)
++        LOAD(getDataSize, AEGetDescDataSize)
++        LOAD(createEvent, AECreateAppleEvent)
++        LOAD(getAttribute, AEGetAttributeDesc)
++        LOAD(putAttribute, AEPutAttributeDesc)
++        LOAD(getParam, AEGetParamDesc)
++        LOAD(putParam, AEPutParamDesc)
++        LOAD(deleteParam, AEDeleteParam)
++        LOAD(installHandler, AEInstallEventHandler)
++        LOAD(removeHandler, AERemoveEventHandler)
++#undef LOAD
++        loaded = YES;
++    });
++    return loaded ? &api : NULL;
++}
+ 
+ @implementation NSAppleEventDescriptor
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
++
++- (id)initWithAEDescNoCopy:(const AEDesc *)desc
+ {
+-	return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++    if ((self = [super init])) {
++        if (!desc || !_NSAppleEventFunctions()) {
++            [self release];
++            return nil;
++        }
++        _descriptor = *desc;
++    }
++    return self;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation
++- (id)initWithDescriptorType:(DescType)type bytes:(const void *)bytes length:(NSUInteger)length
+ {
+-	NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++    if ((self = [super init])) {
++        const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++        if (!api || length > LONG_MAX || api->createDesc(type, bytes, length, &_descriptor)) {
++            [self release];
++            return nil;
++        }
++    }
++    return self;
+ }
+-@end
+ 
++- (id)initWithDescriptorType:(DescType)type data:(NSData *)data
++{
++    return [self initWithDescriptorType:type bytes:[data bytes] length:[data length]];
++}
++
++- (id)initWithEventClass:(AEEventClass)cls eventID:(AEEventID)eventID
++        targetDescriptor:(NSAppleEventDescriptor *)target returnID:(AEReturnID)returnID
++           transactionID:(AETransactionID)transactionID
++{
++    if ((self = [super init])) {
++        const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++        if (!api || api->createEvent(cls, eventID, [target aeDesc], returnID, transactionID, &_descriptor)) {
++            [self release];
++            return nil;
++        }
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    if (_descriptor.dataHandle)
++        _NSAppleEventFunctions()->disposeDesc(&_descriptor);
++    [super dealloc];
++}
++
+++ (instancetype)appleEventWithEventClass:(AEEventClass)cls eventID:(AEEventID)eventID
++                       targetDescriptor:(NSAppleEventDescriptor *)target returnID:(AEReturnID)returnID
++                          transactionID:(AETransactionID)transactionID
++{
++    return [[[self alloc] initWithEventClass:cls eventID:eventID targetDescriptor:target
++        returnID:returnID transactionID:transactionID] autorelease];
++}
++
+++ (instancetype)descriptorWithDescriptorType:(DescType)type bytes:(const void *)bytes length:(NSUInteger)length
++{
++    return [[[self alloc] initWithDescriptorType:type bytes:bytes length:length] autorelease];
++}
++
+++ (instancetype)descriptorWithDescriptorType:(DescType)type data:(NSData *)data
++{
++    return [[[self alloc] initWithDescriptorType:type data:data] autorelease];
++}
++
+++ (instancetype)nullDescriptor { return [self descriptorWithDescriptorType:typeNull bytes:NULL length:0]; }
+++ (instancetype)descriptorWithInt32:(SInt32)value { return [self descriptorWithDescriptorType:typeSInt32 bytes:&value length:sizeof(value)]; }
+++ (instancetype)descriptorWithTypeCode:(OSType)value { return [self descriptorWithDescriptorType:typeType bytes:&value length:sizeof(value)]; }
+++ (instancetype)descriptorWithEnumCode:(OSType)value { return [self descriptorWithDescriptorType:'enum' bytes:&value length:sizeof(value)]; }
+++ (instancetype)descriptorWithBoolean:(Boolean)value { return [self descriptorWithDescriptorType:'bool' bytes:&value length:sizeof(value)]; }
+++ (instancetype)descriptorWithString:(NSString *)value
++{
++    return value ? [self descriptorWithDescriptorType:'utf8' data:[value dataUsingEncoding:NSUTF8StringEncoding]] : nil;
++}
++
++- (const AEDesc *)aeDesc { return &_descriptor; }
++- (DescType)descriptorType { return _descriptor.dataHandle ? _descriptor.descriptorType : typeNull; }
++
++- (NSData *)data
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (!api)
++        return nil;
++    Size length = api->getDataSize(&_descriptor);
++    NSMutableData *result = [NSMutableData dataWithLength:length];
++    return api->getData(&_descriptor, [result mutableBytes], length) ? nil : result;
++}
++
++- (void)_readType:(DescType)type into:(void *)value size:(Size)size
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (api && [self descriptorType] == type && api->getDataSize(&_descriptor) == size)
++        api->getData(&_descriptor, value, size);
++}
++
++- (SInt32)int32Value { SInt32 value = 0; [self _readType:typeSInt32 into:&value size:sizeof(value)]; return value; }
++- (OSType)typeCodeValue { OSType value = 0; [self _readType:typeType into:&value size:sizeof(value)]; return value; }
++- (OSType)enumCodeValue { OSType value = 0; [self _readType:'enum' into:&value size:sizeof(value)]; return value; }
++- (Boolean)booleanValue
++{
++    Boolean value = 0;
++    [self _readType:'bool' into:&value size:sizeof(value)];
++    return [self descriptorType] == 'true' || value;
++}
++
++- (NSString *)stringValue
++{
++    NSStringEncoding encoding;
++    switch ([self descriptorType]) {
++    case 'utf8': encoding = NSUTF8StringEncoding; break;
++    case 'utxt': encoding = NSUTF16StringEncoding; break;
++    case 'TEXT': encoding = NSMacOSRomanStringEncoding; break;
++    default: return nil;
++    }
++    return [[[NSString alloc] initWithData:[self data] encoding:encoding] autorelease];
++}
++
++- (NSAppleEventDescriptor *)attributeDescriptorForKeyword:(AEKeyword)keyword
++{
++    AEDesc value;
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (!api || api->getAttribute(&_descriptor, keyword, typeWildCard, &value))
++        return nil;
++    return [[[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&value] autorelease];
++}
++
++- (NSAppleEventDescriptor *)paramDescriptorForKeyword:(AEKeyword)keyword
++{
++    AEDesc value;
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (!api || api->getParam(&_descriptor, keyword, typeWildCard, &value))
++        return nil;
++    return [[[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&value] autorelease];
++}
++
++- (void)setAttributeDescriptor:(NSAppleEventDescriptor *)value forKeyword:(AEKeyword)keyword
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (api && value)
++        api->putAttribute(&_descriptor, keyword, [value aeDesc]);
++}
++
++- (void)setParamDescriptor:(NSAppleEventDescriptor *)value forKeyword:(AEKeyword)keyword
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (api && value)
++        api->putParam(&_descriptor, keyword, [value aeDesc]);
++}
++
++- (void)removeParamDescriptorWithKeyword:(AEKeyword)keyword
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (api)
++        api->deleteParam(&_descriptor, keyword);
++}
++
++- (AEEventClass)eventClass { return [[self attributeDescriptorForKeyword:keyEventClassAttr] typeCodeValue]; }
++- (AEEventID)eventID { return [[self attributeDescriptorForKeyword:keyEventIDAttr] typeCodeValue]; }
++- (AETransactionID)transactionID { return [[self attributeDescriptorForKeyword:keyTransactionIDAttr] int32Value]; }
++- (AEReturnID)returnID
++{
++    AEReturnID value = 0;
++    [[self attributeDescriptorForKeyword:keyReturnIDAttr] _readType:typeSInt16 into:&value size:sizeof(value)];
++    return value;
++}
++
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector
++{
++    return [super methodSignatureForSelector:selector] ?: [NSMethodSignature signatureWithObjCTypes:"v@:"];
++}
++
++- (void)forwardInvocation:(NSInvocation *)invocation
++{
++    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([invocation selector]), [self class]);
++}
++@end
+diff --git a/src/NSAppleEventManager.m b/src/NSAppleEventManager.m
+index 194c5d0476f98e307a446b3a81a0054cf9fe4ee3..3812a910ed4d21a51423aaac46c411ede6eac4a4 100644
+--- a/src/NSAppleEventManager.m
++++ b/src/NSAppleEventManager.m
+@@ -1,35 +1,230 @@
+ #import <Foundation/NSAppleEventManager.h>
+-#import <Foundation/NSMethodSignature.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSDictionary.h>
+ #import <Foundation/NSInvocation.h>
++#import <Foundation/NSMethodSignature.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSThread.h>
++#import <Foundation/NSValue.h>
++#import <CarbonCore/MacErrors.h>
++#import <objc/message.h>
++#import "NSAppleEventFunctions.h"
++
++@interface NSAppleEventRegistration : NSObject {
++@public
++    id target;
++    SEL selector;
++    NSNumber *token;
++}
++@end
++
++@implementation NSAppleEventRegistration
++- (void)dealloc
++{
++    [token release];
++    [target release];
++    [super dealloc];
++}
++@end
++
++static NSAppleEventManager *instance;
++static NSMutableDictionary *registrations;
++static NSMutableDictionary *tokens;
++static uintptr_t nextToken;
++static NSString *const currentEventKey = @"NSAppleEventManager.CurrentEvent";
++static NSString *const currentReplyKey = @"NSAppleEventManager.CurrentReply";
++
++static NSNumber *eventKey(AEEventClass cls, AEEventID eventID)
++{
++    return [NSNumber numberWithUnsignedLongLong:((uint64_t)cls << 32) | eventID];
++}
+ 
+-static NSAppleEventManager* instance = nil;
++static OSErr invokeAppleEvent(const AppleEvent *event, AppleEvent *reply, SRefCon refcon)
++{
++    return [[NSAppleEventManager sharedAppleEventManager] dispatchRawAppleEvent:event
++        withRawReply:reply handlerRefCon:refcon];
++}
++
++static NSAppleEventDescriptor *wrapCopy(const NSAppleEventFunctions *api, const AEDesc *source)
++{
++    AEDesc copy;
++    if (api->duplicateDesc(source, &copy))
++        return nil;
++    NSAppleEventDescriptor *descriptor = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&copy];
++    if (!descriptor)
++        api->disposeDesc(&copy);
++    return descriptor;
++}
+ 
+ @implementation NSAppleEventManager
+ 
+ + (NSAppleEventManager *)sharedAppleEventManager
+ {
+-    @synchronized(self)
+-    {
+-        if (instance == nil)
++    @synchronized([NSAppleEventManager class]) {
++        if (!instance)
+             instance = [[NSAppleEventManager alloc] init];
+     }
+     return instance;
+ }
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (void)setEventHandler:(id)handler andSelector:(SEL)selector
++           forEventClass:(AEEventClass)cls andEventID:(AEEventID)eventID
++{
++    if (!handler) {
++        [self removeEventHandlerForEventClass:cls andEventID:eventID];
++        return;
++    }
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (!api) {
++        NSLog(@"Apple-event registration requires the AE framework");
++        return;
++    }
++    if (!selector || ![handler respondsToSelector:selector])
++        return;
++
++    NSAppleEventRegistration *entry = [[NSAppleEventRegistration alloc] init];
++    entry->target = [handler retain];
++    entry->selector = selector;
++    NSNumber *key = eventKey(cls, eventID);
++    NSAppleEventRegistration *previous = nil;
++    @synchronized([NSAppleEventManager class]) {
++        if (!registrations) {
++            registrations = [[NSMutableDictionary alloc] init];
++            tokens = [[NSMutableDictionary alloc] init];
++        }
++        // Refcons are integer tokens, so a callback already fetched by Carbon never
++        // dereferences freed storage when a registration is removed concurrently.
++        do {
++            entry->token = [[NSNumber alloc] initWithUnsignedLong:++nextToken];
++            if (nextToken && ![tokens objectForKey:entry->token])
++                break;
++            [entry->token release];
++        } while (YES);
++        if (!api->installHandler(cls, eventID, invokeAppleEvent, (SRefCon)nextToken, 0)) {
++            previous = [[registrations objectForKey:key] retain];
++            if (previous)
++                [tokens removeObjectForKey:previous->token];
++            [registrations setObject:entry forKey:key];
++            [tokens setObject:entry forKey:entry->token];
++        }
++    }
++    [previous release];
++    [entry release];
++}
++
++- (void)removeEventHandlerForEventClass:(AEEventClass)cls andEventID:(AEEventID)eventID
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (!api)
++        return;
++    NSNumber *key = eventKey(cls, eventID);
++    NSAppleEventRegistration *entry;
++    @synchronized([NSAppleEventManager class]) {
++        entry = [[registrations objectForKey:key] retain];
++        if (entry) {
++            api->removeHandler(cls, eventID, invokeAppleEvent, 0);
++            [tokens removeObjectForKey:entry->token];
++            [registrations removeObjectForKey:key];
++        }
++    }
++    [entry release];
++}
++
++- (NSAppleEventDescriptor *)currentAppleEvent
++{
++    return [[[NSThread currentThread] threadDictionary] objectForKey:currentEventKey];
++}
++
++- (NSAppleEventDescriptor *)currentReplyAppleEvent
++{
++    return [[[NSThread currentThread] threadDictionary] objectForKey:currentReplyKey];
++}
++
++- (OSErr)dispatchRawAppleEvent:(const AppleEvent *)event withRawReply:(AppleEvent *)reply
++                handlerRefCon:(SRefCon)refcon
++{
++    const NSAppleEventFunctions *api = _NSAppleEventFunctions();
++    if (!api)
++        return unimpErr;
++    if (!event || event == reply || event->descriptorType != typeAppleEvent)
++        return paramErr;
++
++    NSAppleEventDescriptor *incoming = wrapCopy(api, event);
++    if (!incoming)
++        return memFullErr;
++    NSAppleEventRegistration *entry = nil;
++    @synchronized([NSAppleEventManager class]) {
++        if (refcon) {
++            entry = [[tokens objectForKey:[NSNumber numberWithUnsignedLong:(uintptr_t)refcon]] retain];
++        } else {
++            AEEventClass cls = [incoming eventClass];
++            AEEventID eventID = [incoming eventID];
++            entry = [([registrations objectForKey:eventKey(cls, eventID)] ?:
++                      [registrations objectForKey:eventKey(cls, typeWildCard)] ?:
++                      [registrations objectForKey:eventKey(typeWildCard, eventID)] ?:
++                      [registrations objectForKey:eventKey(typeWildCard, typeWildCard)]) retain];
++        }
++    }
++    if (!entry) {
++        [incoming release];
++        return errAEEventNotHandled;
++    }
++
++    NSAppleEventDescriptor *outgoing = reply ? wrapCopy(api, reply) : nil;
++    if (reply && !outgoing) {
++        [entry release];
++        [incoming release];
++        return memFullErr;
++    }
++    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
++    id priorEvent = [[thread objectForKey:currentEventKey] retain];
++    id priorReply = [[thread objectForKey:currentReplyKey] retain];
++    [thread setObject:incoming forKey:currentEventKey];
++    if (outgoing)
++        [thread setObject:outgoing forKey:currentReplyKey];
++    else
++        [thread removeObjectForKey:currentReplyKey];
++
++    OSErr status = noErr;
++    @try {
++        ((void (*)(id, SEL, id, id))objc_msgSend)(entry->target, entry->selector, incoming, outgoing);
++        if (reply) {
++            AEDesc replacement;
++            status = api->duplicateDesc([outgoing aeDesc], &replacement);
++            if (!status) {
++                api->disposeDesc(reply);
++                *reply = replacement;
++            }
++        }
++    } @catch (NSException *exception) {
++        NSLog(@"Apple-event handler raised %@", exception);
++        status = errAEEventFailed;
++    } @finally {
++        if (priorEvent)
++            [thread setObject:priorEvent forKey:currentEventKey];
++        else
++            [thread removeObjectForKey:currentEventKey];
++        if (priorReply)
++            [thread setObject:priorReply forKey:currentReplyKey];
++        else
++            [thread removeObjectForKey:currentReplyKey];
++        [priorEvent release];
++        [priorReply release];
++        [outgoing release];
++        [incoming release];
++        [entry release];
++    }
++    return status;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector
++{
++    return [super methodSignatureForSelector:selector] ?: [NSMethodSignature signatureWithObjCTypes:"v@:"];
+ }
+ 
+-- (void) setEventHandler: (id) handler
+-             andSelector: (SEL) selector
+-           forEventClass: (AEEventClass) eventClass
+-              andEventID: (AEEventID) eventID
++- (void)forwardInvocation:(NSInvocation *)invocation
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([invocation selector]), [self class]);
+ }
+ 
+ @end
+diff --git a/src/NSAppleEventFunctions.h b/src/NSAppleEventFunctions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7ed4aeb66931e560b4036e010e1483852e14268
+--- /dev/null
++++ b/src/NSAppleEventFunctions.h
+@@ -0,0 +1,19 @@
++#import <AE/AE.h>
++
++typedef struct {
++    __typeof__(&AECreateDesc) createDesc;
++    __typeof__(&AEDuplicateDesc) duplicateDesc;
++    __typeof__(&AEDisposeDesc) disposeDesc;
++    __typeof__(&AEGetDescData) getData;
++    __typeof__(&AEGetDescDataSize) getDataSize;
++    __typeof__(&AECreateAppleEvent) createEvent;
++    __typeof__(&AEGetAttributeDesc) getAttribute;
++    __typeof__(&AEPutAttributeDesc) putAttribute;
++    __typeof__(&AEGetParamDesc) getParam;
++    __typeof__(&AEPutParamDesc) putParam;
++    __typeof__(&AEDeleteParam) deleteParam;
++    __typeof__(&AEInstallEventHandler) installHandler;
++    __typeof__(&AERemoveEventHandler) removeHandler;
++} NSAppleEventFunctions;
++
++const NSAppleEventFunctions *_NSAppleEventFunctions(void) __attribute__((visibility("hidden")));
