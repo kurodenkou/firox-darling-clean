@@ -2095,3 +2095,110 @@ index ac272f9a2d4d61e0d2117bf294b4118fc3709551..7f1148bb1f180cfaaf5f641a116c7bfa
  @end
  
  NSString * const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
+diff --git a/src/NSKeyedArchiver.m b/src/NSKeyedArchiver.m
+index 63bb1eee5ab370fcd83c2fd53c55886bf788a386..baa6043114a5df90b338a51827c04cae283edd83 100644
+--- a/src/NSKeyedArchiver.m
++++ b/src/NSKeyedArchiver.m
+@@ -171,10 +171,15 @@ static void _encodeObject(NSKeyedArchiver *archiver, id object, NSString *key)
+     }
+ 
+     Class class = [object classForKeyedArchiver];
+-    if ([archiver requiresSecureCoding])
++    if (object && [archiver requiresSecureCoding] &&
++        (![object conformsToProtocol:@protocol(NSSecureCoding)] ||
++         ![[object class] respondsToSelector:@selector(supportsSecureCoding)] ||
++         ![[object class] supportsSecureCoding] ||
++         ![class respondsToSelector:@selector(supportsSecureCoding)] ||
++         ![class supportsSecureCoding]))
+     {
+-        // TODO secureCoding
+-        DEBUG_BREAK();
++        [NSException raise:NSInvalidArchiveOperationException
++                    format:@"Class %@ does not support secure coding", NSStringFromClass([object class])];
+     }
+     int end = CFArrayGetCount((CFArrayRef)archiver->_objects);
+     if (object == nil)
+@@ -434,66 +439,25 @@ static void encodeDouble(NSKeyedArchiver *archiver, double d, NSString *key)
+     return success;
+ }
+ 
+-+ (NSData *)archivedDataWithRootObject:(id)object requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError * _Nullable *)error {
+-    NSMutableDictionary<NSErrorUserInfoKey,id> *child_info = [[[NSMutableDictionary alloc] init] autorelease];
+-    BOOL data_invalid = NO;
+-    
+-    // If the users requires secure coding, there will need to be a few checks. However if the
+-    // object is nil, the secure coding checking will not occur.
+-    
+-    if (requiresSecureCoding && object) {
+-        if (![object conformsToProtocol:@protocol(NSSecureCoding)]) {
+-            [child_info
+-                setObject: [NSString stringWithFormat:@"%@ %@ %@",
+-                    @"This decoder requires the class to conform to NSSecuringCoding.",
+-                    [object className],
+-                    @"does not conform to it."]
+-                forKey:NSDebugDescriptionErrorKey];
+-            data_invalid = YES;
+-        }
+-        
+-        else if (![[object class] supportsSecureCoding]) {
+-            [child_info
+-             setObject: [NSString stringWithFormat:@"%@ %@ %@",
+-                         [object className],
+-                         @"does not return YES for the property supportsSecureCoding.",
+-                         @"NSSecureCoding requires YES to be returned."]
+-             forKey:NSDebugDescriptionErrorKey];
+-            data_invalid = YES;
+-        }
+-    }
+-    
+-    // There may be a situation where an exception does occur during the archiving process.
+-    // If so, we much store that exception into a NSError.
+-    
+-    if (!data_invalid) {
+-        @try {
+-            return [NSKeyedArchiver archivedDataWithRootObject:object];
+-        }
+-        
+-        @catch (NSException *exception) {
+-            [child_info
+-             setObject: [NSString stringWithFormat:@"%@ '%@': %@\n%@",
+-                         @"Exception occured while archiving",
+-                         [object className],
+-                         [exception reason],
+-                         [NSThread callStackSymbols]]
+-             forKey:NSDebugDescriptionErrorKey];
+++ (NSData *)archivedDataWithRootObject:(id)object requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError * _Nullable *)error
++{
++    @try {
++        NSMutableData *data = [NSMutableData data];
++        NSKeyedArchiver *archiver = [[[self alloc] initForWritingWithMutableData:data] autorelease];
++        [archiver setRequiresSecureCoding:requiresSecureCoding];
++        [archiver encodeObject:object forKey:NSKeyedArchiveRootObjectKey];
++        [archiver finishEncoding];
++        return data;
++    }
++    @catch (NSException *exception) {
++        if (error) {
++            NSError *underlying = [NSError errorWithDomain:NSCocoaErrorDomain code:4864
++                                                  userInfo:@{NSDebugDescriptionErrorKey : ([exception reason] ?: [exception name])}];
++            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:4866
++                                     userInfo:@{NSUnderlyingErrorKey : underlying}];
+         }
++        return nil;
+     }
+-    
+-    // The following code below will execute if either 'data_invalid' is 'YES' or if an exception
+-    // has occured. Under normal circumstances, this section should not be reached.
+-    
+-    if (error != nil) {
+-        NSMutableDictionary<NSErrorUserInfoKey,id> *parent_info = [[[NSMutableDictionary alloc] init] autorelease];
+-        
+-        NSError *child_error = [NSError errorWithDomain:NSCocoaErrorDomain code:4864 userInfo:child_info];
+-        [parent_info setObject:child_error forKey:NSUnderlyingErrorKey];
+-        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:4866 userInfo:parent_info];
+-    }
+-
+-    return nil;
+ }
+ 
+ + (NSData *)archivedDataWithRootObject:(id)rootObject

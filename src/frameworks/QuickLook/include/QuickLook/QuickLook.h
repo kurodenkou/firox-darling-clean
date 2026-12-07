@@ -22,6 +22,7 @@
 #define _QuickLook_H_
 
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CGImage.h>
 
 #import <QuickLook/QLTestingLog.h>
 #import <QuickLook/QLDebugController.h>
@@ -328,7 +329,10 @@ void* QLThumbnailGetContentRect(void);
 void* QLThumbnailGetMaximumSize(void);
 void* QLThumbnailGetRepresentedObject(void);
 void* QLThumbnailGetTypeID(void);
-void* QLThumbnailImageCreate(void);
+FOUNDATION_EXPORT CFStringRef const kQLThumbnailOptionIconModeKey;
+FOUNDATION_EXPORT CFStringRef const kQLThumbnailOptionScaleFactorKey;
+CGImageRef QLThumbnailImageCreate(CFAllocatorRef allocator, CFURLRef url,
+                                  CGSize maxThumbnailSize, CFDictionaryRef options);
 void* QLThumbnailInvalidateCacheForURL(void);
 void* QLThumbnailInvalidateCacheForURLs(void);
 void* QLThumbnailIsCancelled(void);

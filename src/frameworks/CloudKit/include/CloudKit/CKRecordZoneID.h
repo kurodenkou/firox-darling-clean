@@ -17,8 +17,20 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <Foundation/Foundation.h>
 
-@interface CKRecordZoneID : NSObject
+FOUNDATION_EXPORT NSString *const CKCurrentUserDefaultName;
+FOUNDATION_EXPORT NSString *const CKOwnerDefaultName;
+
+@interface CKRecordZoneID : NSObject <NSCopying, NSSecureCoding> {
+@private
+    NSString *_zoneName;
+    NSString *_ownerName;
+}
+
+@property(readonly, copy) NSString *zoneName;
+@property(readonly, copy) NSString *ownerName;
+
+- (instancetype) initWithZoneName: (NSString *) zoneName ownerName: (NSString *) ownerName;
 
 @end

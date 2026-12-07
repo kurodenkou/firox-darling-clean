@@ -37,3 +37,88 @@ index f5d53a2d173cd749b733c5cba62815d93be7df2d..b6465a98e06e013b70c9e11dbcc07fb4
          const struct timespec* ts = (flags & KEVENT_FLAG_IMMEDIATE) ? (&timeout_zero) : timeout;
  again:
          rv = kqops.kevent_wait(kq, nevents, ts);
+diff --git a/src/linux/platform.c b/src/linux/platform.c
+index 482ffb29d4ddc2c7bd7e3eb74bc5be4e79af052a..b0d8d15994179b5afb531652b3ad858af1ff540e 100644
+--- a/src/linux/platform.c
++++ b/src/linux/platform.c
+@@ -1,3 +1,4 @@
++#include <netinet/in.h>
+ /*
+  * Copyright (c) 2011 Mark Heily <mark@heily.com>
+  *
+@@ -189,6 +190,36 @@ restart:
+     return (nret);
+ }
+ 
++/*
++ * Linux reports HUP for a fresh, unbound TCP socket before connect().
++ * Darwin's read/write filters leave that socket inactive until connection
++ * or failure. Keep edge-triggered registrations armed for the real event.
++ */
++static int
++linux_preconnect_hangup(const struct knote *kn, const struct epoll_event *event)
++{
++    if ((kn->kev.filter != EVFILT_READ && kn->kev.filter != EVFILT_WRITE) ||
++        !(kn->kev.flags & EV_CLEAR) || (kn->kev.flags & (EV_ONESHOT | EV_DISPATCH)) ||
++        !(event->events & EPOLLHUP) || (event->events & EPOLLERR))
++        return 0;
++
++    struct sockaddr_storage address;
++    socklen_t length = sizeof(address);
++    if (getsockname(kn->kev.ident, (struct sockaddr *)&address, &length) != 0)
++        return 0;
++
++    int unbound = 0;
++    if (address.ss_family == AF_INET && length >= sizeof(struct sockaddr_in))
++        unbound = ((const struct sockaddr_in *)&address)->sin_port == 0;
++    else if (address.ss_family == AF_INET6 && length >= sizeof(struct sockaddr_in6))
++        unbound = ((const struct sockaddr_in6 *)&address)->sin6_port == 0;
++
++    int type = 0;
++    length = sizeof(type);
++    return unbound && getsockopt(kn->kev.ident, SOL_SOCKET, SO_TYPE, (char *)&type, &length) == 0 &&
++           type == SOCK_STREAM;
++}
++
+ int
+ linux_kevent_copyout(struct kqueue *kq, int nready,
+         struct kevent64_s *eventlist, int nevents UNUSED)
+@@ -209,6 +240,10 @@ linux_kevent_copyout(struct kqueue *kq, int nready,
+             nret--;
+             continue;
+         }
++        if (linux_preconnect_hangup(kn, ev)) {
++            nret--;
++            continue;
++        }
+         filt = &kq->kq_filt[~(kn->kev.filter)];
+         rv = filt->kf_copyout(event, kn, ev);
+         if (slowpath(rv < 0)) {
+diff --git a/src/linux/write.c b/src/linux/write.c
+index e029a6de00ca7ed5520244c048bfc92e0f9786f7..63f57a4409aeb88454dc498501254834766821cc 100644
+--- a/src/linux/write.c
++++ b/src/linux/write.c
+@@ -49,11 +49,18 @@ evfilt_socket_copyout(struct kevent64_s *dst, struct knote *src, void *ptr)
+     if (ev->events & EPOLLERR)
+         dst->fflags = 1; /* FIXME: Return the actual socket error */
+           
+-    /* On return, data contains the the amount of space remaining in the write buffer */
+-    if (ioctl(dst->ident, TIOCOUTQ, &dst->data) < 0) {
+-            /* race condition with socket close, so ignore this error */
+-            dbg_puts("ioctl(2) of socket failed");
+-            dst->data = 0;
++    dst->data = 0;
++    if ((ev->events & EPOLLOUT) && !(dst->flags & EV_EOF) && !(ev->events & EPOLLERR)) {
++        int queued;
++        int capacity;
++        socklen_t length = sizeof(capacity);
++        if (ioctl(dst->ident, TIOCOUTQ, &queued) == 0 &&
++            getsockopt(dst->ident, SOL_SOCKET, SO_SNDBUF, (char *)&capacity, &length) == 0) {
++            /* Linux doubles SO_SNDBUF for accounting overhead. */
++            capacity /= 2;
++            if (queued >= 0 && queued < capacity)
++                dst->data = capacity - queued;
++        }
+     }
+ 
+     return (0);

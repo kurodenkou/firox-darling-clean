@@ -19,16 +19,66 @@
 
 #import <CloudKit/CKRecordZone.h>
 
+NSString *const CKRecordZoneDefaultName = @"_defaultZone";
+
 @implementation CKRecordZone
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize zoneID = _zoneID;
+
++ (BOOL) supportsSecureCoding {
+    return YES;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++ (instancetype) defaultRecordZone {
+    return [[[self alloc] initWithZoneName: CKRecordZoneDefaultName] autorelease];
+}
+
+- (instancetype) init {
+    return [self initWithZoneName: CKRecordZoneDefaultName];
+}
+
+- (instancetype) initWithZoneName: (NSString *) zoneName {
+    CKRecordZoneID *zoneID = [[[CKRecordZoneID alloc] initWithZoneName: zoneName
+        ownerName: CKCurrentUserDefaultName] autorelease];
+    return [self initWithZoneID: zoneID];
+}
+
+- (instancetype) initWithZoneID: (CKRecordZoneID *) zoneID {
+    if (!(self = [super init]))
+        return nil;
+    if (![zoneID isKindOfClass: [CKRecordZoneID class]]) {
+        [self release];
+        [NSException raise: NSInvalidArgumentException format: @"Expected a CKRecordZoneID"];
+        return nil;
+    }
+    _zoneID = [zoneID copy];
+    return self;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    CKRecordZoneID *zoneID = [coder decodeObjectOfClass: [CKRecordZoneID class] forKey: @"zoneID"];
+    if (!zoneID) {
+        [self release];
+        return nil;
+    }
+    return [self initWithZoneID: zoneID];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: _zoneID forKey: @"zoneID"];
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    return [self retain];
+}
+
+- (CKRecordZoneCapabilities) capabilities {
+    return 0;
+}
+
+- (void) dealloc {
+    [_zoneID release];
+    [super dealloc];
 }
 
 @end

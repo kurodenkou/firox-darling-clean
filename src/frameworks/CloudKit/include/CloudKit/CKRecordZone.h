@@ -17,8 +17,27 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <CloudKit/CKRecordZoneID.h>
 
-@interface CKRecordZone : NSObject
+FOUNDATION_EXPORT NSString *const CKRecordZoneDefaultName;
+
+typedef NS_OPTIONS(NSUInteger, CKRecordZoneCapabilities) {
+    CKRecordZoneCapabilityFetchChanges = 1 << 0,
+    CKRecordZoneCapabilityAtomic = 1 << 1,
+    CKRecordZoneCapabilitySharing = 1 << 2,
+    CKRecordZoneCapabilityZoneWideSharing = 1 << 3,
+};
+
+@interface CKRecordZone : NSObject <NSCopying, NSSecureCoding> {
+@private
+    CKRecordZoneID *_zoneID;
+}
+
+@property(readonly, copy) CKRecordZoneID *zoneID;
+@property(readonly) CKRecordZoneCapabilities capabilities;
+
++ (instancetype) defaultRecordZone;
+- (instancetype) initWithZoneName: (NSString *) zoneName;
+- (instancetype) initWithZoneID: (CKRecordZoneID *) zoneID;
 
 @end
