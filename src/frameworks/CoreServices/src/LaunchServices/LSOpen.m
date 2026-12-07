@@ -22,12 +22,16 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <CarbonCore/MacErrors.h>
 #include <stdio.h>
 
+extern CFURLRef _LSCopyRegisteredApplicationURLForRef(const FSRef* reference);
+
 static OSStatus openNonFileURL(CFURLRef url, LSRolesMask role, const LSApplicationParameters *params)
 {
 	if (params && params->argv && CFArrayGetCount(params->argv))
 		return unimpErr;
 
-	CFURLRef application = LSCopyDefaultApplicationURLForURL(url, role, NULL);
+	CFURLRef application = (params && params->application)
+		? _LSCopyRegisteredApplicationURLForRef(params->application)
+		: LSCopyDefaultApplicationURLForURL(url, role, NULL);
 	if (!application)
 		return kLSApplicationNotFoundErr;
 
@@ -59,7 +63,7 @@ LSOpenURLsWithRole(
 {
 	if (!inURLs)
 		return paramErr;
-	if (inAEParam || outPSNs || (inAppParams && inAppParams->application))
+	if (inAEParam || outPSNs)
 		return unimpErr;
 
 	for (CFIndex i = 0; i < CFArrayGetCount(inURLs); i++) {

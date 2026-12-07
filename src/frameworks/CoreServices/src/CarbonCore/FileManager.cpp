@@ -192,6 +192,46 @@ OSStatus FSRefMakePath(const FSRef* fsref, uint8_t* path, uint32_t maxSize)
 	return noErr;
 }
 
+OSErr FSCompareFSRefs(const FSRef* first, const FSRef* second)
+{
+	if (!first || !second)
+		return paramErr;
+
+	RefData left, right;
+	memcpy(&left, first, sizeof(left));
+	memcpy(&right, second, sizeof(right));
+	if (left.mount_id != right.mount_id)
+		return diffVolErr;
+
+	// Match libsystem_kernel's saved-reference format for filesystems without native handles.
+	constexpr int savedMountID = -100;
+	constexpr int savedRefCount = 200;
+	if (left.mount_id == savedMountID)
+	{
+		if (left.index < 0 || left.index >= savedRefCount ||
+			right.index < 0 || right.index >= savedRefCount)
+			return errFSBadFSRef;
+		char leftPath[4096], rightPath[4096];
+		if (sys_handle_to_name(&left, leftPath) || sys_handle_to_name(&right, rightPath))
+			return fnfErr;
+		struct stat leftInfo, rightInfo;
+		if (lstat(leftPath, &leftInfo) || lstat(rightPath, &rightInfo))
+			return fnfErr;
+		if (leftInfo.st_dev != rightInfo.st_dev)
+			return diffVolErr;
+		return leftInfo.st_ino == rightInfo.st_ino ? noErr : errFSRefsDifferent;
+	}
+
+	constexpr size_t maxHandleBytes = sizeof(RefData) - offsetof(RefData, fh.f_handle);
+	if (left.mount_id <= 0 || left.fh.handle_bytes == 0 || right.fh.handle_bytes == 0 ||
+		left.fh.handle_bytes > maxHandleBytes || right.fh.handle_bytes > maxHandleBytes)
+		return errFSBadFSRef;
+	if (left.fh.handle_type != right.fh.handle_type || left.fh.handle_bytes != right.fh.handle_bytes ||
+		memcmp(left.fh.f_handle, right.fh.f_handle, left.fh.handle_bytes))
+		return errFSRefsDifferent;
+	return noErr;
+}
+
 OSStatus FSGetCatalogInfo(const FSRef* ref, uint32_t infoBits, FSCatalogInfo* infoOut, HFSUniStr255* nameOut, FSSpecPtr fsspec, FSRef* parentDir)
 {
 	std::string path;

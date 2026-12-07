@@ -68,7 +68,7 @@ LSFindApplicationForInfo(
 	if (inCreator == kLSUnknownCreator && !inBundleID && !inName)
 		return paramErr;
 
-	__block OSStatus retval;
+	__block OSStatus retval = kLSApplicationNotFoundErr;
 	FMDatabaseQueue* dq = getDatabaseQueue();
 
 	if (dq == nil)
@@ -88,19 +88,36 @@ LSFindApplicationForInfo(
 		if ([rs next])
 		{
 			NSString* path = [rs stringForColumn:@"path"];
-			if (outAppURL)
+			retval = outAppRef ? FSPathMakeRef((const UInt8*) [path fileSystemRepresentation], outAppRef, NULL) : noErr;
+			if (outAppURL && retval == noErr)
 				*outAppURL = (CFURLRef) [[NSURL alloc] initFileURLWithPath:path isDirectory:YES];
-			if (outAppRef)
-				FSPathMakeRef((const UInt8*) [path fileSystemRepresentation], outAppRef, NULL);
-
-			retval = noErr;
 		}
-		else
-			retval = kLSApplicationNotFoundErr;
 		[rs close];
 	}];
 
 	return retval;
+}
+
+__attribute__((visibility("hidden")))
+CFURLRef _LSCopyRegisteredApplicationURLForRef(const FSRef* reference)
+{
+	__block CFURLRef result = NULL;
+	[getDatabaseQueue() inDatabase:^(FMDatabase* db) {
+		FMResultSet* rows = [db executeQuery:@"select path from bundle where package_type = 'APPL'"];
+		while ([rows next])
+		{
+			NSString* path = [rows stringForColumn:@"path"];
+			FSRef candidate;
+			if (FSPathMakeRef((const UInt8*)[path fileSystemRepresentation], &candidate, NULL) == noErr &&
+				FSCompareFSRefs(reference, &candidate) == noErr)
+			{
+				result = (CFURLRef)[[NSURL alloc] initFileURLWithPath:path isDirectory:YES];
+				break;
+			}
+		}
+		[rows close];
+	}];
+	return result;
 }
 
 CFArrayRef LSCopyApplicationURLsForBundleIdentifier(CFStringRef inBundleIdentifier, CFErrorRef  _Nullable *outError)
