@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 struct DescriptorStorage {
     // The public handle points to this first member.
@@ -345,4 +346,124 @@ OSErr AERemoveEventHandler(AEEventClass eventClass, AEEventID eventID,
     }
     pthread_mutex_unlock(&eventHandlersLock);
     return result;
+}
+
+static OSErr readAttribute(const AppleEvent *event, AEKeyword keyword,
+                           DescType type, void *value, Size size) {
+    AEDesc attribute;
+    OSErr status = AEGetAttributeDesc(event, keyword, type, &attribute);
+    if (status == noErr) {
+        status = AEGetDescDataSize(&attribute) == size
+            ? AEGetDescData(&attribute, value, size) : errAEWrongDataType;
+        AEDisposeDesc(&attribute);
+    }
+    return status;
+}
+
+static OSErr checkLocalTarget(const AppleEvent *event) {
+    AEDesc address;
+    OSErr status = AEGetAttributeDesc(event, keyAddressAttr, typeWildCard, &address);
+    if (status != noErr)
+        return status;
+
+    if (address.descriptorType == typeProcessSerialNumber) {
+        // ProcessSerialNumber consists of two UInt32 words. {0, 2} is kCurrentProcess.
+        UInt32 serial[2];
+        status = AEGetDescDataSize(&address) == sizeof(serial)
+            ? AEGetDescData(&address, serial, sizeof(serial)) : errAEWrongDataType;
+        if (status == noErr && (serial[0] != 0 || serial[1] != 2))
+            status = unimpErr;
+    } else if (address.descriptorType == typeKernelProcessID) {
+        SInt32 pid;
+        status = AEGetDescDataSize(&address) == sizeof(pid)
+            ? AEGetDescData(&address, &pid, sizeof(pid)) : errAEWrongDataType;
+        if (status == noErr && pid != getpid())
+            status = unimpErr;
+    } else {
+        status = errAEUnknownAddressType;
+    }
+    AEDisposeDesc(&address);
+    return status;
+}
+
+static OSErr dispatchEvent(const AppleEvent *event, AppleEvent *reply,
+                           AEEventClass eventClass, AEEventID eventID) {
+    const AEEventClass classes[] = {eventClass, eventClass, typeWildCard, typeWildCard};
+    const AEEventID ids[] = {eventID, typeWildCard, eventID, typeWildCard};
+    for (Boolean system = 0; system <= 1; ++system) {
+        for (size_t i = 0; i < sizeof(classes) / sizeof(*classes); ++i) {
+            AEEventHandlerUPP callback;
+            SRefCon refcon;
+            if (AEGetEventHandler(classes[i], ids[i], &callback, &refcon, system) == noErr) {
+                OSErr status = callback(event, reply, refcon);
+                if (status != errAEEventNotHandled)
+                    return status;
+            }
+        }
+    }
+    return errAEEventNotHandled;
+}
+
+OSStatus AESendMessage(const AppleEvent *event, AppleEvent *reply, AESendMode sendMode, long timeoutInTicks) {
+    // Direct dispatch runs synchronously on the sender's thread without an IPC timeout.
+    (void)timeoutInTicks;
+    unsigned replyMode = sendMode & kAEWaitReply;
+    if (!event || event == reply || !replyMode || (replyMode == kAEWaitReply && !reply))
+        return paramErr;
+    if (reply)
+        *reply = (AppleEvent){typeNull, NULL};
+    if (replyMode == kAEQueueReply || (sendMode & kAEDontExecute))
+        return unimpErr;
+
+    OSErr status = checkLocalTarget(event);
+    if (status != noErr)
+        return status;
+
+    AEEventClass eventClass;
+    AEEventID eventID;
+    status = readAttribute(event, keyEventClassAttr, typeType, &eventClass, sizeof(eventClass));
+    if (status == noErr)
+        status = readAttribute(event, keyEventIDAttr, typeType, &eventID, sizeof(eventID));
+    if (status != noErr)
+        return status;
+    if (eventClass == typeWildCard || eventID == typeWildCard)
+        return paramErr;
+
+    AppleEvent response = {typeNull, NULL};
+    if (replyMode == kAEWaitReply) {
+        AEReturnID returnID;
+        AETransactionID transactionID;
+        status = readAttribute(event, keyReturnIDAttr, typeSInt16, &returnID, sizeof(returnID));
+        if (status == noErr)
+            status = readAttribute(event, keyTransactionIDAttr, typeSInt32, &transactionID, sizeof(transactionID));
+        if (status == noErr)
+            status = AECreateAppleEvent(kCoreEventClass, kAEAnswer, NULL, returnID, transactionID, &response);
+        if (status != noErr)
+            return status;
+    }
+
+    status = dispatchEvent(event, &response, eventClass, eventID);
+    if (replyMode == kAEWaitReply && status != errAEEventNotHandled) {
+        struct EventFields *fields = getEvent(&response);
+        if (!fields) {
+            AEDisposeDesc(&response);
+            return errAEWrongDataType;
+        }
+        if (status != noErr && !*findField(&fields->parameters, keyErrorNumber)) {
+            SInt32 errorNumber = status;
+            AEDesc error;
+            status = AECreateDesc(typeSInt32, &errorNumber, sizeof(errorNumber), &error);
+            if (status == noErr)
+                status = AEPutParamDesc(&response, keyErrorNumber, &error);
+            AEDisposeDesc(&error);
+        } else {
+            status = noErr;
+        }
+        if (status == noErr) {
+            *reply = response;
+            return noErr;
+        }
+    }
+    AEDisposeDesc(&response);
+    return status;
 }

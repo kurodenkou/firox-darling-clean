@@ -18,6 +18,8 @@ enum {
     typeSInt16 = 'shor',
     typeSInt32 = 'long',
     typeWildCard = '****',
+    typeProcessSerialNumber = 'psn ',
+    typeKernelProcessID = 'kpid',
 };
 typedef FourCharCode                    AEKeyword;
 
@@ -63,6 +65,7 @@ enum {
     keyReturnIDAttr = 'rtid',
     keyTransactionIDAttr = 'tran',
     keyDirectObject = '----',
+    keyErrorNumber = 'errn',
     kAutoGenerateReturnID = -1,
     kAnyTransactionID = 0,
 };

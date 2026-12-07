@@ -26,6 +26,15 @@ OSErr AEInstallEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID
 OSErr AEGetEventHandler(AEEventClass eventClass, AEEventID eventID, AEEventHandlerUPP *handler, SRefCon *handlerRefcon, Boolean isSysHandler);
 OSErr AERemoveEventHandler(AEEventClass eventClass, AEEventID eventID, AEEventHandlerUPP handler, Boolean isSysHandler);
 
+enum {
+    kAENoReply = 0x01,
+    kAEQueueReply = 0x02,
+    kAEWaitReply = 0x03,
+    kAEDontExecute = 0x2000,
+};
+
+OSStatus AESendMessage(const AppleEvent *event, AppleEvent *reply, AESendMode sendMode, long timeoutInTicks);
+
 #ifdef __cplusplus
 }
 #endif
