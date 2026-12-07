@@ -16,8 +16,19 @@ kAEShowPreferences = 'pref',
 
 enum : DescType {
     kCoreEventClass = 'aevt',
+    typeWildCard = '****',
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 OSErr AEInstallEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID, AEEventHandlerUPP handler, SRefCon handlerRefcon, Boolean isSysHandler);
+OSErr AEGetEventHandler(AEEventClass eventClass, AEEventID eventID, AEEventHandlerUPP *handler, SRefCon *handlerRefcon, Boolean isSysHandler);
+OSErr AERemoveEventHandler(AEEventClass eventClass, AEEventID eventID, AEEventHandlerUPP handler, Boolean isSysHandler);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

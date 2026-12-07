@@ -1,7 +1,7 @@
 #include <AE/AE.h>
 #include <CarbonCore/MacErrors.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,9 +12,23 @@ struct DescriptorStorage {
     unsigned char bytes[];
 };
 
-static int verbose = 0;
-__attribute__((constructor)) static void initme(void) {
-    verbose = getenv("STUB_VERBOSE") != NULL;
+struct EventHandler {
+    struct EventHandler *next;
+    AEEventClass eventClass;
+    AEEventID eventID;
+    AEEventHandlerUPP callback;
+    SRefCon refcon;
+};
+
+static pthread_mutex_t eventHandlersLock = PTHREAD_MUTEX_INITIALIZER;
+static struct EventHandler *eventHandlers[2];
+
+// Return the link for an exact class and ID pair. The caller holds the lock.
+static struct EventHandler **findEventHandler(AEEventClass eventClass, AEEventID eventID, Boolean system) {
+    struct EventHandler **link = &eventHandlers[system != 0];
+    while (*link && ((*link)->eventClass != eventClass || (*link)->eventID != eventID))
+        link = &(*link)->next;
+    return link;
 }
 
 OSErr AECreateDesc(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc *result) {
@@ -80,6 +94,52 @@ OSErr AEInstallEventHandler(
   SRefCon handlerRefcon,
   Boolean isSysHandler
 ) {
-    if (verbose) puts("STUB: AEInstallEventHandler called");
+    if (!handler)
+        return paramErr;
+
+    pthread_mutex_lock(&eventHandlersLock);
+    struct EventHandler **link = findEventHandler(theAEEventClass, theAEEventID, isSysHandler);
+    if (!*link) {
+        *link = malloc(sizeof(**link));
+        if (!*link) {
+            pthread_mutex_unlock(&eventHandlersLock);
+            return memFullErr;
+        }
+        (*link)->next = NULL;
+    }
+    **link = (struct EventHandler){(*link)->next, theAEEventClass, theAEEventID, handler, handlerRefcon};
+    pthread_mutex_unlock(&eventHandlersLock);
     return noErr;
+}
+
+OSErr AEGetEventHandler(AEEventClass eventClass, AEEventID eventID,
+                        AEEventHandlerUPP *handler, SRefCon *handlerRefcon, Boolean isSysHandler) {
+    if (!handler || !handlerRefcon)
+        return paramErr;
+
+    pthread_mutex_lock(&eventHandlersLock);
+    const struct EventHandler *entry = *findEventHandler(eventClass, eventID, isSysHandler);
+    OSErr result = errAEHandlerNotFound;
+    if (entry) {
+        *handler = entry->callback;
+        *handlerRefcon = entry->refcon;
+        result = noErr;
+    }
+    pthread_mutex_unlock(&eventHandlersLock);
+    return result;
+}
+
+OSErr AERemoveEventHandler(AEEventClass eventClass, AEEventID eventID,
+                           AEEventHandlerUPP handler, Boolean isSysHandler) {
+    pthread_mutex_lock(&eventHandlersLock);
+    struct EventHandler **link = findEventHandler(eventClass, eventID, isSysHandler);
+    struct EventHandler *entry = *link;
+    OSErr result = errAEHandlerNotFound;
+    if (entry && (!handler || entry->callback == handler)) {
+        *link = entry->next;
+        free(entry);
+        result = noErr;
+    }
+    pthread_mutex_unlock(&eventHandlersLock);
+    return result;
 }
