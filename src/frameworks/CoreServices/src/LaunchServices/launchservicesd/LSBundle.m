@@ -395,13 +395,31 @@ static FSEventStreamRef g_eventStream;
 {
 	if (self == [LSBundle class])
 	{
-		MONITORED_DIRECTORIES = @[
+		NSMutableArray<NSString*>* directories = [NSMutableArray arrayWithArray:@[
 			// This path doesn't contain apps, but may still contain UTI definitions
 			@"/System/Library/Frameworks",
 
 			@"/Applications",
 			@"/System/Applications",
-		];
+		]];
+
+		NSFileManager* files = [NSFileManager defaultManager];
+		for (NSString* user in [files contentsOfDirectoryAtPath:@"/Users" error:nil])
+		{
+			NSString* home = [@"/Users" stringByAppendingPathComponent:user];
+			NSString* linuxHomeLink = [home stringByAppendingPathComponent:@"LinuxHome"];
+			NSString* linuxHome = [files destinationOfSymbolicLinkAtPath:linuxHomeLink error:nil];
+			NSArray<NSString*>* homes = [linuxHome hasPrefix:@"/Volumes/SystemRoot/"] ? @[home, linuxHome] : @[home];
+			for (NSString* directory in homes)
+			{
+				NSString* applications = [directory stringByAppendingPathComponent:@"Applications"];
+				BOOL isDirectory = NO;
+				if ([files fileExistsAtPath:applications isDirectory:&isDirectory] && isDirectory &&
+					![directories containsObject:applications])
+					[directories addObject:applications];
+			}
+		}
+		MONITORED_DIRECTORIES = [directories copy];
 
 		FMDatabase* db = [FMDatabase databaseWithPath: @"/private/var/db/launchservices.db"];
 		if (![db open])
