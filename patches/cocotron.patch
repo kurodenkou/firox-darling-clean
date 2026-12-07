@@ -7799,13 +7799,24 @@ index a09c912c80cf3c2d2020dc7ade3def9e8c4ad586..12af7857f79a04c49f77146ae04ebd25
  {
  	CGEvent* e = (CGEvent*) event;
 diff --git a/CoreGraphics/CMakeLists.txt b/CoreGraphics/CMakeLists.txt
-index e702dfb37df39956ea80e289901812d751a78d6f..164fc98e61af570ec2a9422b444e53444195ba23 100644
+index e702dfb37df39956ea80e289901812d751a78d6f..dd8341b38f0157215e3bea7809c3a0e6cd8aad6b 100644
 --- a/CoreGraphics/CMakeLists.txt
 +++ b/CoreGraphics/CMakeLists.txt
-@@ -169,3 +169,10 @@ function(add_backend name)
+@@ -140,7 +140,7 @@ add_framework(CoreGraphics
+ 
+ function(add_backend name)
+ 	cmake_parse_arguments(BACKEND "" "INFO_PLIST" "SOURCES;DEPENDENCIES;RESOURCES" ${ARGN})
+-	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/C/Resources/Backends/${name}.backend/Contents")
++	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources/Backends/${name}.backend/Contents")
+ 	set(DYLIB_INSTALL_NAME "${path}/MacOS/${name}")
+ 
+ 	add_darling_library(${name}_cgbackend SHARED ${BACKEND_SOURCES})
+@@ -169,3 +169,12 @@ function(add_backend name)
  endfunction(add_backend)
  
  add_subdirectory(X11.backend)
++InstallSymlink("Versions/Current/Resources"
++    "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
 +
 +if (BUILD_TARGET_ARM64)
 +	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/CoreGraphics")
@@ -10441,3 +10452,97 @@ index 57312c24c63992d47d77d92432077ffa5815dbe7..3d1ce6d71a963e6c7480d4db933ea60b
 -@end
 \ No newline at end of file
 +@end
+diff --git a/CoreGraphics/CGEventSource.m b/CoreGraphics/CGEventSource.m
+index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..4027396ad1b2aa4bc38d42603f0c3e2e2c2e2da5 100644
+--- a/CoreGraphics/CGEventSource.m
++++ b/CoreGraphics/CGEventSource.m
+@@ -19,7 +19,7 @@
+ #include "CGEventObjC.h"
+ #include <CoreGraphics/CGEventSource.h>
+ 
+-static CGEventFlags g_sourceStates[3];
++#import <CoreGraphics/CGSConnection.h>
+ 
+ CFTypeID CGEventSourceGetTypeID(void) {
+     return (CFTypeID)[CGEventSource self];
+@@ -70,7 +70,10 @@ void CGEventSourceSetPixelsPerLine(CGEventSourceRef source,
+ }
+ 
+ CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
+-    return g_sourceStates[stateID + 1];
++    if (stateID != kCGEventSourceStateCombinedSessionState &&
++        stateID != kCGEventSourceStateHIDSystemState)
++        return 0;
++    return [_CGSConnectionForID(CGSMainConnectionID()) currentModifierFlags];
+ }
+ 
+ void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {
+diff --git a/CoreGraphics/CGSConnection.m b/CoreGraphics/CGSConnection.m
+index 99826d190d4b53c5a66b5b0253314bfe78450372..15b0a604f879cc5f084024fee66efe7a7ef80529 100644
+--- a/CoreGraphics/CGSConnection.m
++++ b/CoreGraphics/CGSConnection.m
+@@ -64,6 +64,11 @@
+ 	NSInvalidAbstractInvocation();
+ }
+ 
++-(CGEventFlags) currentModifierFlags
++{
++	return 0;
++}
++
+ -(CGPoint) mouseLocation
+ {
+ 	NSInvalidAbstractInvocation();
+diff --git a/CoreGraphics/X11.backend/CGSConnectionX11.m b/CoreGraphics/X11.backend/CGSConnectionX11.m
+index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..29e65ca62b48abb0d65a99bf04711fec87f984cc 100644
+--- a/CoreGraphics/X11.backend/CGSConnectionX11.m
++++ b/CoreGraphics/X11.backend/CGSConnectionX11.m
+@@ -258,6 +258,28 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
+ 	_keyboardLayoutGroup = state.group;
+ }
+ 
++-(CGEventFlags) currentModifierFlags
++{
++	XkbStateRec state;
++	if (XkbGetState(_display, XkbUseCoreKbd, &state) != Success)
++		return 0;
++
++	CGEventFlags flags = 0;
++	if (state.mods & ShiftMask)
++		flags |= kCGEventFlagMaskShift;
++	if (state.mods & ControlMask)
++		flags |= kCGEventFlagMaskControl;
++	if (state.mods & LockMask)
++		flags |= kCGEventFlagMaskAlphaShift;
++	if (state.mods & Mod4Mask)
++		flags |= kCGEventFlagMaskCommand;
++	if (state.mods & Mod1Mask)
++		flags |= kCGEventFlagMaskAlternate;
++	if (state.mods & Mod5Mask)
++		flags |= kCGEventFlagMaskSecondaryFn;
++	return flags;
++}
++
+ -(CGPoint) mouseLocation
+ {
+ 	Window child, root = DefaultRootWindow(_display);
+diff --git a/CoreGraphics/include/CoreGraphics/CGSConnection.h b/CoreGraphics/include/CoreGraphics/CGSConnection.h
+index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..c544ba82e2b6065f8b73b787dc4190a0fb34a495 100644
+--- a/CoreGraphics/include/CoreGraphics/CGSConnection.h
++++ b/CoreGraphics/include/CoreGraphics/CGSConnection.h
+@@ -21,6 +21,7 @@
+ #import <Foundation/NSObject.h>
+ #import <Foundation/NSDictionary.h>
+ #include <CoreGraphics/CoreGraphicsPrivate.h>
++#include <CoreGraphics/CGEventTypes.h>
+ #include <stdatomic.h>
+ 
+ @class CGSWindow;
+@@ -40,6 +41,7 @@
+ 
+ // Mouse location in CG coordinates, i.e. relative to the upper left corner
+ -(CGPoint) mouseLocation;
++-(CGEventFlags) currentModifierFlags;
+ 
+ -(BOOL) setMode:(NSDictionary *)mode forScreen:(int)screenIndex;
+ // Implementations should cache this information, because it may be accessed frequently

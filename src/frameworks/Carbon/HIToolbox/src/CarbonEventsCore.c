@@ -18,6 +18,8 @@
 */
 
 #include <HIToolbox/CarbonEventsCore.h>
+#include <CoreFoundation/CFDate.h>
+#include <CoreGraphics/CGEventSource.h>
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -29,12 +31,29 @@ static void initme(void) {
     verbose = getenv("STUB_VERBOSE") != NULL;
 }
 
-// The modifier keys held down right now (Carbon's cmdKey, shiftKey...
-// bits). Darling doesn't track them here: none.
+enum {
+    cmdKey = 1 << 8,
+    shiftKey = 1 << 9,
+    alphaLock = 1 << 10,
+    optionKey = 1 << 11,
+    controlKey = 1 << 12,
+};
+
 UInt32 GetCurrentKeyModifiers(void)
 {
-    if (verbose) puts("STUB: GetCurrentKeyModifiers called");
-	return 0;
+    CGEventFlags state = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+    UInt32 modifiers = 0;
+    if (state & kCGEventFlagMaskCommand)
+        modifiers |= cmdKey;
+    if (state & kCGEventFlagMaskShift)
+        modifiers |= shiftKey;
+    if (state & kCGEventFlagMaskAlphaShift)
+        modifiers |= alphaLock;
+    if (state & kCGEventFlagMaskAlternate)
+        modifiers |= optionKey;
+    if (state & kCGEventFlagMaskControl)
+        modifiers |= controlKey;
+    return modifiers;
 }
 
 UInt32 GetCurrentEventKeyModifiers(void)
