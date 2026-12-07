@@ -83,6 +83,7 @@ if (COMPONENT_gui)
 	add_subdirectory(OpenGL)
 	add_subdirectory(ImageIO)
 	add_subdirectory(Accessibility)
+	add_subdirectory(CoreHaptics)
 endif()
 
 # this is for all the other stubbed frameworks
