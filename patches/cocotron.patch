@@ -8249,3 +8249,96 @@ index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87c
 +	target_include_directories(QuartzCore_arm64_firstpass PRIVATE
 +		include private-include ${CMAKE_SOURCE_DIR}/src/external/metal/private-include)
 +endif ()
+diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
+index ba52cd3b766627f961afc5f5e446018bb558bf06..a21c1fe8212e1ea544472d43466e2c3681e11790 100644
+--- a/AppKit/MacWorkspace.m
++++ b/AppKit/MacWorkspace.m
+@@ -1,5 +1,6 @@
+ #import "MacWorkspace.h"
+ #import <AppKit/NSApplication.h>
++#import <AppKit/NSImage.h>
+ #import <AppKit/NSRaise.h>
+ #include <LaunchServices/LaunchServices.h>
+ 
+@@ -13,10 +14,78 @@
+ 
+ @implementation MacWorkspace
+ 
++static NSImage *workspaceBundleIcon(NSBundle *bundle, NSString *name) {
++    if (![name isKindOfClass: [NSString class]] || ![name length])
++        return nil;
++
++    NSString *path = [bundle pathForImageResource: name];
++    if (!path && ![[name pathExtension] length])
++        path = [bundle pathForResource: name ofType: @"icns"];
++    if (!path)
++        return nil;
++    return [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
++}
++
++static NSImage *workspaceDocumentIcon(NSString *path) {
++    NSString *extension = [[path pathExtension] lowercaseString];
++    if (![extension length])
++        return nil;
++
++    CFURLRef url = LSCopyDefaultApplicationURLForURL(
++            (CFURLRef) [NSURL fileURLWithPath: path], kLSRolesAll, NULL);
++    if (!url)
++        return nil;
++    NSBundle *bundle = [NSBundle bundleWithURL: (NSURL *) url];
++    CFRelease(url);
++    NSArray *types = [bundle objectForInfoDictionaryKey: @"CFBundleDocumentTypes"];
++    CFStringRef contentType = UTTypeCreatePreferredIdentifierForTag(
++            kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
++    NSImage *icon = nil;
++    for (NSDictionary *type in types) {
++        if (![type isKindOfClass: [NSDictionary class]])
++            continue;
++        BOOL matches = contentType &&
++                [[type objectForKey: @"LSItemContentTypes"] containsObject: (NSString *) contentType];
++        for (NSString *documentExtension in [type objectForKey: @"CFBundleTypeExtensions"]) {
++            if ([documentExtension isKindOfClass: [NSString class]] &&
++                [documentExtension caseInsensitiveCompare: extension] == NSOrderedSame) {
++                matches = YES;
++                break;
++            }
++        }
++        if (matches) {
++            icon = workspaceBundleIcon(bundle, [type objectForKey: @"CFBundleTypeIconFile"]);
++            if (icon)
++                break;
++        }
++    }
++    if (contentType)
++        CFRelease(contentType);
++    return icon;
++}
++
+ - (NSImage *) iconForFile: (NSString *) path {
+-    // TODO: call GetIconRefFromFileInfo()
+-    NSUnimplementedMethod();
+-    return NULL;
++    BOOL directory = NO;
++    [[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &directory];
++
++    NSImage *icon = nil;
++    if (directory && [[[path pathExtension] lowercaseString] isEqualToString: @"app"]) {
++        NSBundle *bundle = [NSBundle bundleWithPath: path];
++        icon = workspaceBundleIcon(bundle, [bundle objectForInfoDictionaryKey: @"CFBundleIconFile"]);
++        if (!icon)
++            icon = [NSImage imageNamed: NSImageNameApplicationIcon];
++    } else if (!directory) {
++        icon = workspaceDocumentIcon(path);
++    }
++
++    if (!icon) {
++        NSString *symbol = directory ? @"folder" : @"doc.plaintext";
++        icon = [NSImage imageWithSystemSymbolName: symbol accessibilityDescription: nil];
++    }
++
++    NSImage *result = [[icon copy] autorelease];
++    [result setSize: NSMakeSize(32, 32)];
++    return result;
+ }
+ 
+ - (NSImage *) iconForFiles: (NSArray *) array {
