@@ -3313,7 +3313,7 @@ index c1e8fa77add2b0ee7a78db5c8a7561ecf21c3bb0..ce8ae35ab31c479713d259634ce9ecfa
          // Fix up the item viewWe
          NSView *view = [_toolbarItem view];
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a41fdfda0 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5bb76302e31206117896e7ecd2ab35aab6a3c2ae 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
 @@ -20,6 +20,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -3334,8 +3334,12 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  #import <AppKit/NSWindow-Private.h>
  #import <CoreGraphics/CGWindow.h>
  #import <Foundation/NSKeyedArchiver.h>
-@@ -70,10 +73,17 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
+@@ -68,12 +71,21 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
+ - (void) _trackingAreasChanged;
+ @end
  
++extern id _NSViewAnimator(NSView *view);
++
  @implementation NSView
  
 +@synthesize accessibilityLabel = _accessibilityLabel;
@@ -3352,7 +3356,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  static BOOL NSViewLayersEnabled = YES;
  static BOOL NSShowAllViews = NO;
  
-@@ -179,8 +189,8 @@ typedef struct __VFlags {
+@@ -179,8 +191,8 @@ typedef struct __VFlags {
          //[coder encodeObject: _backgroundFilters
          //             forKey: @"NSViewBackgroundFilters"];
          [coder encodeObject: _animations forKey: @"NSViewAnimations"];
@@ -3363,7 +3367,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          [coder encodeBool: _wantsLayer forKey: @"NSViewIsLayerTreeHost"];
          [coder encodeInteger: _layerContentsRedrawPolicy
                        forKey: @"NSViewLayerContentsRedrawPolicy"];
-@@ -267,7 +277,18 @@ typedef struct __VFlags {
+@@ -267,7 +279,18 @@ typedef struct __VFlags {
          [self setCanDrawConcurrently:
                          [keyed decodeBoolForKey: @"NSViewCanDrawConcurrently"]];
  
@@ -3383,7 +3387,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  
          _needsDisplay = YES;
          _invalidRectCount = 0;
-@@ -432,6 +453,7 @@ typedef struct __VFlags {
+@@ -432,6 +455,7 @@ typedef struct __VFlags {
  }
  
  - (void) dealloc {
@@ -3391,7 +3395,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  
      // Do this first?
      [self _unbindAllBindings];
-@@ -458,16 +480,33 @@ typedef struct __VFlags {
+@@ -458,16 +482,33 @@ typedef struct __VFlags {
  
      [_layerContext invalidate];
      [_layerContext release];
@@ -3425,7 +3429,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
      for (NSView *check in self->_subviews)
          invalidateTransform(check);
  }
-@@ -536,6 +575,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
+@@ -536,6 +577,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
      return result;
  }
  
@@ -3475,7 +3479,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  - (NSRect) calculateVisibleRect {
      if ([self isHiddenOrHasHiddenAncestor])
          return NSZeroRect;
-@@ -617,6 +699,16 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -617,6 +701,16 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return 0.;
  }
  
@@ -3492,7 +3496,31 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  - (NSRect) bounds {
      return _bounds;
  }
-@@ -749,14 +841,41 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -725,12 +819,20 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+ }
+ 
+ - (CGFloat) alphaValue {
+-    NSUnimplementedMethod();
+-    return 0.;
++    return _hasAlphaValue ? _alphaValue : 1;
+ }
+ 
+ - (void) setAlphaValue: (CGFloat) alpha {
+-    NSUnimplementedMethod();
++    if (!isfinite(alpha))
++        return;
++    alpha = MAX(0, MIN(1, alpha));
++    if (alpha == [self alphaValue])
++        return;
++    _hasAlphaValue = YES;
++    _alphaValue = alpha;
++    [_layer setOpacity: alpha];
++    [_superview setNeedsDisplayInRect: _frame];
++    [self setNeedsDisplay: YES];
+ }
+ 
+ - (int) gState {
+@@ -749,14 +851,41 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSBitmapImageRep *) bitmapImageRepForCachingDisplayInRect: (NSRect) rect {
@@ -3537,7 +3565,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (BOOL) isHidden {
-@@ -975,6 +1094,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -975,6 +1104,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              CGSizeApplyAffineTransform(size, toWindow), fromWindow);
  }
  
@@ -3573,7 +3601,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
      NSView *fromView =
              (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-@@ -1028,18 +1176,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1028,18 +1186,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return NSMakeRect(minx, miny, maxx - minx, maxy - miny);
  }
  
@@ -3600,7 +3628,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
      } else {
          // Get the bounds->frame transform
          CGAffineTransform transform = concatViewTransform(
-@@ -1048,27 +1199,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1048,27 +1209,43 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          // frame size
          transform = CGAffineTransformInvert(transform);
  
@@ -3622,23 +3650,23 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  
 -    NSRect layerFrame = _frame;
 +    invalidateTransform(self);
-+
+ 
+-    if (_superview != nil)
+-        layerFrame = [_superview convertRect: layerFrame toView: nil];
 +    if (self->_postsNotificationOnFrameChange && self->_settingFrame == 0)
 +        [[NSNotificationCenter defaultCenter]
 +                postNotificationName: NSViewFrameDidChangeNotification
 +                              object: self];
 +}
  
--    if (_superview != nil)
--        layerFrame = [_superview convertRect: layerFrame toView: nil];
+-    [_layerContext setFrame: layerFrame];
 +- (void) setFrame: (NSRect) frame {
 +    NSRect oldFrame = _frame;
  
--    [_layerContext setFrame: layerFrame];
+-    invalidateTransform(self);
 +    if (NSEqualRects(oldFrame, frame))
 +        return;
- 
--    invalidateTransform(self);
++
 +    _settingFrame++;
 +    @try {
 +        if (!NSEqualPoints(oldFrame.origin, frame.origin))
@@ -3655,7 +3683,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          [[NSNotificationCenter defaultCenter]
                  postNotificationName: NSViewFrameDidChangeNotification
                                object: self];
-@@ -1078,14 +1245,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1078,14 +1255,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      NSRect frame = _frame;
  
      frame.size = size;
@@ -3673,7 +3701,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) setFrameRotation: (CGFloat) angle {
-@@ -1151,7 +1318,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1151,7 +1328,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          _window = window;
  
          if (_layerContext) {
@@ -3684,7 +3712,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          }
  
          [_subviews makeObjectsPerformSelector: _cmd withObject: window];
-@@ -1511,8 +1680,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1511,8 +1690,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSTextInputContext *) inputContext {
@@ -3696,7 +3724,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) registerForDraggedTypes: (NSArray *) types {
-@@ -1542,7 +1712,175 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1542,7 +1722,175 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      [self removeFromSuperviewWithoutNeedingDisplay];
  }
  
@@ -3872,7 +3900,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
      [_subviews removeObjectIdenticalTo: view];
  }
  
-@@ -1584,6 +1922,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1584,6 +1932,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  
      for (i = 0; i < count; i++)
          [[_subviews objectAtIndex: i] resizeWithOldSuperviewSize: oldSize];
@@ -3880,7 +3908,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
-@@ -1818,11 +2157,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1818,11 +2167,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (void) _createLayerContextIfNeeded {
@@ -3896,7 +3924,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          }
      }
  }
-@@ -1848,6 +2188,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1848,6 +2198,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
              [_layer release];
              _layer = nil;
@@ -3905,7 +3933,16 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          }
  
          [_subviews makeObjectsPerformSelector: _cmd];
-@@ -1901,6 +2243,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1860,6 +2212,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+ 
+     if (_layer == nil) {
+         _layer = [[self makeBackingLayer] retain];
++        if (_hasAlphaValue)
++            [_layer setOpacity: _alphaValue];
+         configureLayerGeometry(self);
+     }
+ 
+@@ -1901,6 +2255,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              [self _removeLayerFromSuperlayer];
              [_layer release];
              _layer = nil;
@@ -3914,7 +3951,16 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          } else {
              [[_superview layer] replaceSublayer: _layer with: value];
              [_layer release];
-@@ -2114,9 +2458,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -1909,6 +2265,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+ 
+         [_subviews
+                 makeObjectsPerformSelector: @selector(_addLayerToSuperlayer)];
++        if (_hasAlphaValue)
++            [_layer setOpacity: _alphaValue];
+     }
+ }
+ 
+@@ -2114,9 +2472,10 @@ static NSView *viewBeingPrinted = nil;
             (_window != nil && ![self isHiddenOrHasHiddenAncestor]);
  }
  
@@ -3927,7 +3973,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) viewWillDraw {
-@@ -2124,7 +2469,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2124,7 +2483,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -3936,7 +3982,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) _lockFocusInContext: (NSGraphicsContext *) context {
-@@ -2134,17 +2479,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2134,17 +2493,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -3968,7 +4014,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          } else {
              context = windowContext;
          }
-@@ -2161,7 +2509,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2161,7 +2523,7 @@ static NSView *viewBeingPrinted = nil;
  
      if (context == windowContext) {
          CGContextSetCTM(graphicsPort, [self transformToWindow]);
@@ -3977,7 +4023,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
      } else {
          CGAffineTransform transform = CGAffineTransformIdentity;
          if (viewBeingPrinted != nil) {
-@@ -2202,7 +2550,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2564,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -3986,7 +4032,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2608,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2622,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -3994,7 +4040,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2659,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2673,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -4005,7 +4051,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2421,7 +2774,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2421,7 +2788,7 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect {
      NSRect visibleRect = [self visibleRect];
  
@@ -4014,7 +4060,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  
      if (NSIsEmptyRect(rect))
          return;
-@@ -2440,24 +2793,30 @@ static NSView *viewBeingPrinted = nil;
+@@ -2440,24 +2807,30 @@ static NSView *viewBeingPrinted = nil;
  
          CGContextClipToRect(graphicsPort, rect);
  
@@ -4062,7 +4108,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          }
  
          [self unlockFocus];
-@@ -2468,7 +2827,8 @@ static NSView *viewBeingPrinted = nil;
+@@ -2468,7 +2841,8 @@ static NSView *viewBeingPrinted = nil;
          while ((child = [viewEnumerator nextObject])) {
              NSRect check = [self convertRect: rect toView: child];
  
@@ -4072,7 +4118,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  
              if (!NSIsEmptyRect(check))
                  [child displayRectIgnoringOpacity: check];
-@@ -2486,8 +2846,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +2860,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -4081,7 +4127,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
          // We do the flushWindow here. If any of the display* methods are being
          // used, you want it to update on screen immediately. If the view
          // hierarchy is being displayed as needed at the end of an event,
-@@ -2501,7 +2859,65 @@ static NSView *viewBeingPrinted = nil;
+@@ -2501,7 +2873,65 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect
                            inContext: (NSGraphicsContext *) context
  {
@@ -4148,6 +4194,17 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..5a7650d13a4ade123fced56df2ae952a
  }
  
  - (void) drawRect: (NSRect) rect {
+@@ -2844,9 +3274,7 @@ static NSView *viewBeingPrinted = nil;
+ }
+ 
+ - animator {
+-    NSUnimplementedMethod();
+-    // should return animating proxy. returning self does not animate.
+-    return self;
++    return _NSViewAnimator(self);
+ }
+ 
+ - (NSDictionary *) animations {
 diff --git a/AppKit/NSViewController.m b/AppKit/NSViewController.m
 index 27ccda2c335d483cd66df80bdb77b3180c896c2f..ff8c976bf141daf00c8c8d4a9279dcecb9eb92cb 100644
 --- a/AppKit/NSViewController.m
@@ -6419,7 +6476,7 @@ index ca8038f505368636556911d5cda056eae06dc07c..4142b5299055bef0c639648921945fa6
  
  @end
 diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
-index edb456272c4baf4148106aadd5dc949fb037ce1b..ec8c7c9003e857b8cc1cb3506270f6cea20a429c 100644
+index edb456272c4baf4148106aadd5dc949fb037ce1b..2619bde65df8086f24dae6f1b29f830c8b5bdd31 100644
 --- a/AppKit/include/AppKit/NSView.h
 +++ b/AppKit/include/AppKit/NSView.h
 @@ -28,8 +28,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -6441,7 +6498,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..ec8c7c9003e857b8cc1cb3506270f6ce
      CALayer *_layer;
      NSArray *_contentFilters;
      CIFilter *_compositingFilter;
-@@ -131,16 +134,30 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -131,16 +134,32 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
      NSDictionary *_animations;
  
      CALayerContext *_layerContext;
@@ -6461,6 +6518,8 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..ec8c7c9003e857b8cc1cb3506270f6ce
 +    NSMutableArray *_layoutGuides;
 +    NSMutableArray *_layoutConstraints;
 +    unsigned _settingFrame; // inside setFrame: (one notification for it)
++    CGFloat _alphaValue;
++    BOOL _hasAlphaValue;
  }
  
 +@property(nonatomic, copy) NSString *accessibilityLabel;
@@ -6472,7 +6531,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..ec8c7c9003e857b8cc1cb3506270f6ce
  @property(class, readonly) BOOL requiresConstraintBasedLayout;
  @property BOOL translatesAutoresizingMaskIntoConstraints;
  
-@@ -154,6 +171,22 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -154,6 +173,22 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
  - (CGFloat) frameRotation;
  - (CGFloat) frameCenterRotation;
  - (NSRect) bounds;
@@ -6495,7 +6554,7 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..ec8c7c9003e857b8cc1cb3506270f6ce
  - (CGFloat) boundsRotation;
  - (BOOL) isRotatedFromBase;
  - (BOOL) isRotatedOrScaledFromBase;
-@@ -338,6 +371,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -338,6 +373,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
  - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy;
  - (void) setLayerContentsRedrawPolicy:
          (NSViewLayerContentsRedrawPolicy) newPolicy;
@@ -9544,3 +9603,394 @@ index 1b903db9b2052fe3e9c3abeaaa698e3240614db4..b0dbd67820cb214680599c700d6efb71
 +- (void)noteClientStringWillChange;
  
  @end
+diff --git a/AppKit/NSAnimation/NSAnimationContext.m b/AppKit/NSAnimation/NSAnimationContext.m
+index abb3477113364f189fa9b6c48d2ad9dcc2aee382..4267198adc11f9425c8ec5a481cf7d511fd623d9 100644
+--- a/AppKit/NSAnimation/NSAnimationContext.m
++++ b/AppKit/NSAnimation/NSAnimationContext.m
+@@ -19,32 +19,341 @@
+  SOFTWARE. */
+ 
+ #import "NSAnimationContext.h"
+-#import <AppKit/NSRaise.h>
++#import <AppKit/NSAnimation.h>
++#import <AppKit/NSView.h>
++#import <objc/runtime.h>
++#import <Foundation/Foundation.h>
++#import <QuartzCore/CATransaction.h>
++#import <QuartzCore/CAMediaTimingFunction.h>
++#include <math.h>
++
++static char viewAnimationsInContextKey;
+ 
+ @implementation NSAnimationContext
+ 
+-- (id) copyWithZone: (NSZone *) zone {
++@synthesize completionHandler = _completionHandler;
++@synthesize timingFunction = _timingFunction;
++
++static NSMutableArray *AnimationContextStack(void) {
++    NSMutableDictionary *dictionary = [[NSThread currentThread] threadDictionary];
++    NSMutableArray *stack = dictionary[@"NSAnimationContextStack"];
++    if (!stack) {
++        stack = [NSMutableArray arrayWithObject: [[[NSAnimationContext alloc] init] autorelease]];
++        dictionary[@"NSAnimationContextStack"] = stack;
++    }
++    return stack;
++}
++
++- (instancetype) init {
++    self = [super init];
++    if (self)
++        _duration = 0.25;
+     return self;
+ }
+ 
++- (id) copyWithZone: (NSZone *) zone {
++    NSAnimationContext *copy = [[[self class] allocWithZone: zone] init];
++    copy->_duration = _duration;
++    copy->_allowsImplicitAnimation = _allowsImplicitAnimation;
++    copy.timingFunction = _timingFunction;
++    copy.completionHandler = _completionHandler;
++    return copy;
++}
++
++- (void) dealloc {
++    [_completionHandler release];
++    [_timingFunction release];
++    [super dealloc];
++}
++
+ + (void) beginGrouping {
+-    NSUnimplementedMethod();
++    NSAnimationContext *context = [[[self alloc] init] autorelease];
++    NSAnimationContext *parent = [self currentContext];
++    context->_duration = parent.duration;
++    context->_allowsImplicitAnimation = parent.allowsImplicitAnimation;
++    [AnimationContextStack() addObject: context];
++    [CATransaction begin];
++    if (parent.timingFunction)
++        context.timingFunction = parent.timingFunction;
++    [CATransaction setAnimationDuration: context.duration];
++    [CATransaction setDisableActions: !context.allowsImplicitAnimation];
+ }
+ + (void) endGrouping {
+-    NSUnimplementedMethod();
++    NSMutableArray *stack = AnimationContextStack();
++    if ([stack count] <= 1)
++        return;
++    NSAnimationContext *context = [[[stack lastObject] retain] autorelease];
++    [stack removeLastObject];
++    [CATransaction commit];
++    if (context.completionHandler) {
++        NSArray *animations = objc_getAssociatedObject(context, &viewAnimationsInContextKey);
++        NSTimer *timer = [NSTimer timerWithTimeInterval: context.duration
++            target: context selector: @selector(_finishAnimations:) userInfo: animations repeats: NO];
++        [[NSRunLoop currentRunLoop] addTimer: timer forMode: NSRunLoopCommonModes];
++    }
++}
++
++- (void) _finishAnimations: (NSTimer *) timer {
++    for (NSAnimation *animation in [timer userInfo]) {
++        if ([animation isAnimating]) {
++            [animation setCurrentProgress: 1];
++            [animation stopAnimation];
++        }
++    }
++    _completionHandler();
++}
++
+++ (void) runAnimationGroup: (void (^)(NSAnimationContext *)) changes
++          completionHandler: (void (^)(void)) completion {
++    [self beginGrouping];
++    @try {
++        NSAnimationContext *context = [self currentContext];
++        if (changes)
++            changes(context);
++        if (completion)
++            context.completionHandler = completion;
++    } @finally {
++        [self endGrouping];
++    }
++}
++
+++ (void) runAnimationGroup: (void (^)(NSAnimationContext *)) changes {
++    [self runAnimationGroup: changes completionHandler: nil];
+ }
+ 
+ + (NSAnimationContext *) currentContext {
+-    NSUnimplementedMethod();
+-    return nil;
++    return [AnimationContextStack() lastObject];
+ }
+ 
+ - (void) setDuration: (NSTimeInterval) duration {
+-    NSUnimplementedMethod();
++    _duration = isfinite(duration) ? MAX(0, duration) : 0;
++    if (self == [NSAnimationContext currentContext])
++        [CATransaction setAnimationDuration: _duration];
+ }
+ - (NSTimeInterval) duration {
+-    NSUnimplementedMethod();
+-    return 0;
++    return _duration;
++}
++
++- (BOOL) allowsImplicitAnimation {
++    return _allowsImplicitAnimation;
++}
++
++- (void) setTimingFunction: (CAMediaTimingFunction *) timingFunction {
++    if (_timingFunction != timingFunction) {
++        [timingFunction retain];
++        [_timingFunction release];
++        _timingFunction = timingFunction;
++    }
++    if (self == [NSAnimationContext currentContext])
++        [CATransaction setValue: timingFunction ?: [CAMediaTimingFunction functionWithName: kCAMediaTimingFunctionDefault]
++                         forKey: kCATransactionAnimationTimingFunction];
++}
++
++- (void) setAllowsImplicitAnimation: (BOOL) allowed {
++    _allowsImplicitAnimation = allowed;
++    if (self == [NSAnimationContext currentContext])
++        [CATransaction setDisableActions: !allowed];
++}
++
++@end
++
++
++// The proxy keeps ordinary view messages usable while animating supported
++// setters through the AppKit run loop, including views without backing layers.
++typedef NS_ENUM(NSUInteger, ViewAnimationProperty) {
++    ViewAnimationFrame,
++    ViewAnimationBounds,
++    ViewAnimationAlpha
++};
++static char viewAnimationKeys[3];
++
++@interface NSViewPropertyAnimation : NSAnimation {
++    NSView *_view;
++    ViewAnimationProperty _property;
++    NSRect _from;
++    NSRect _to;
++    CAMediaTimingFunction *_timing;
++}
++- (instancetype) initWithView: (NSView *) view property: (ViewAnimationProperty) property
++                         from: (NSRect) from to: (NSRect) to context: (NSAnimationContext *) context;
++@end
++
++static CGFloat cubicComponent(CGFloat t, CGFloat a, CGFloat b) {
++    CGFloat inverse = 1 - t;
++    return 3 * inverse * inverse * t * a + 3 * inverse * t * t * b + t * t * t;
++}
++
++static CGFloat viewAnimationProgress(CGFloat progress, CAMediaTimingFunction *timing) {
++    if (progress <= 0 || progress >= 1)
++        return progress;
++    CGFloat a[2], b[2];
++    [timing getControlPointAtIndex: 1 values: a];
++    [timing getControlPointAtIndex: 2 values: b];
++    CGFloat low = 0, high = 1;
++    for (int i = 0; i < 16; i++) {
++        CGFloat mid = (low + high) / 2;
++        if (cubicComponent(mid, a[0], b[0]) < progress)
++            low = mid;
++        else
++            high = mid;
++    }
++    return cubicComponent((low + high) / 2, a[1], b[1]);
++}
++
++static void applyViewProperty(NSView *view, ViewAnimationProperty property, NSRect value) {
++    switch (property) {
++        case ViewAnimationFrame: [view setFrame: value]; break;
++        case ViewAnimationBounds: [view setBounds: value]; break;
++        case ViewAnimationAlpha: [view setAlphaValue: value.size.width]; break;
++    }
++}
++
++@implementation NSViewPropertyAnimation
++
++- (instancetype) initWithView: (NSView *) view property: (ViewAnimationProperty) property
++                         from: (NSRect) from to: (NSRect) to context: (NSAnimationContext *) context {
++    self = [super initWithDuration: context.duration animationCurve: NSAnimationLinear];
++    if (self) {
++        _view = [view retain];
++        _property = property;
++        _from = from;
++        _to = to;
++        _timing = [(context.timingFunction ?: [CAMediaTimingFunction functionWithName: kCAMediaTimingFunctionEaseInEaseOut]) retain];
++        [self setAnimationBlockingMode: NSAnimationNonblocking];
++        [self setFrameRate: 60];
++    }
++    return self;
++}
++
++- (void) dealloc {
++    [_view release];
++    [_timing release];
++    [super dealloc];
+ }
+ 
+-@end
+\ No newline at end of file
++- (void) setCurrentProgress: (NSAnimationProgress) progress {
++    [super setCurrentProgress: progress];
++    CGFloat t = viewAnimationProgress(progress, _timing);
++    NSRect value = progress >= 1 ? _to : NSMakeRect(
++        _from.origin.x + t * (_to.origin.x - _from.origin.x),
++        _from.origin.y + t * (_to.origin.y - _from.origin.y),
++        _from.size.width + t * (_to.size.width - _from.size.width),
++        _from.size.height + t * (_to.size.height - _from.size.height));
++    [CATransaction begin];
++    @try {
++        [CATransaction setDisableActions: YES];
++        applyViewProperty(_view, _property, value);
++    } @finally {
++        [CATransaction commit];
++    }
++}
++
++- (void) stopAnimation {
++    [super stopAnimation];
++    const void *key = &viewAnimationKeys[_property];
++    if (objc_getAssociatedObject(_view, key) == self)
++        objc_setAssociatedObject(_view, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
++
++@end
++
++@interface NSViewAnimatorProxy : NSProxy {
++    NSView *_view;
++}
++- (instancetype) initWithView: (NSView *) view;
++@end
++
++@implementation NSViewAnimatorProxy
++
++- (instancetype) initWithView: (NSView *) view {
++    _view = [view retain];
++    return self;
++}
++
++- (void) dealloc {
++    [_view release];
++    [super dealloc];
++}
++
++- (id) forwardingTargetForSelector: (SEL) selector {
++    return _view;
++}
++
++- (NSMethodSignature *) methodSignatureForSelector: (SEL) selector {
++    return [_view methodSignatureForSelector: selector];
++}
++
++- (void) forwardInvocation: (NSInvocation *) invocation {
++    [invocation invokeWithTarget: _view];
++}
++
++- (void) _animate: (ViewAnimationProperty) property from: (NSRect) from to: (NSRect) to {
++    const void *key = &viewAnimationKeys[property];
++    [objc_getAssociatedObject(_view, key) stopAnimation];
++    NSAnimationContext *context = [NSAnimationContext currentContext];
++    if (context.duration <= 0 || (NSEqualPoints(from.origin, to.origin) && NSEqualSizes(from.size, to.size))) {
++        applyViewProperty(_view, property, to);
++        return;
++    }
++    NSViewPropertyAnimation *animation = [[NSViewPropertyAnimation alloc] initWithView: _view
++        property: property from: from to: to context: context];
++    objc_setAssociatedObject(_view, key, animation, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    [animation startAnimation];
++    if ([AnimationContextStack() count] > 1) {
++        NSMutableArray *animations = objc_getAssociatedObject(context, &viewAnimationsInContextKey);
++        if (!animations) {
++            animations = [NSMutableArray array];
++            objc_setAssociatedObject(context, &viewAnimationsInContextKey, animations, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++        }
++        [animations addObject: animation];
++    }
++    [animation release];
++}
++
++- (NSRect) frame { return [_view frame]; }
++- (NSRect) bounds { return [_view bounds]; }
++- (CGFloat) alphaValue { return [_view alphaValue]; }
++
++- (void) setFrame: (NSRect) frame {
++    [self _animate: ViewAnimationFrame from: [_view frame] to: frame];
++}
++
++- (void) setFrameOrigin: (NSPoint) origin {
++    NSRect frame = [_view frame];
++    frame.origin = origin;
++    [self setFrame: frame];
++}
++
++- (void) setFrameSize: (NSSize) size {
++    NSRect frame = [_view frame];
++    frame.size = size;
++    [self setFrame: frame];
++}
++
++- (void) setBounds: (NSRect) bounds {
++    [self _animate: ViewAnimationBounds from: [_view bounds] to: bounds];
++}
++
++- (void) setBoundsOrigin: (NSPoint) origin {
++    NSRect bounds = [_view bounds];
++    bounds.origin = origin;
++    [self setBounds: bounds];
++}
++
++- (void) setBoundsSize: (NSSize) size {
++    NSRect bounds = [_view bounds];
++    bounds.size = size;
++    [self setBounds: bounds];
++}
++
++- (void) setAlphaValue: (CGFloat) alpha {
++    if (isfinite(alpha))
++        [self _animate: ViewAnimationAlpha from: NSMakeRect(0, 0, [_view alphaValue], 0)
++                    to: NSMakeRect(0, 0, MAX(0, MIN(1, alpha)), 0)];
++}
++
++@end
++
++__attribute__((visibility("hidden"))) id _NSViewAnimator(NSView *view) {
++    return [[[NSViewAnimatorProxy alloc] initWithView: view] autorelease];
++}
+diff --git a/AppKit/NSAnimation/NSAnimationContext.h b/AppKit/NSAnimation/NSAnimationContext.h
+index 57312c24c63992d47d77d92432077ffa5815dbe7..3d1ce6d71a963e6c7480d4db933ea60b98b9a15b 100644
+--- a/AppKit/NSAnimation/NSAnimationContext.h
++++ b/AppKit/NSAnimation/NSAnimationContext.h
+@@ -20,15 +20,27 @@
+ #import <Foundation/NSDate.h>
+ #import <Foundation/NSObject.h>
+ 
++@class CAMediaTimingFunction;
++
+ @interface NSAnimationContext : NSObject <NSCopying> {
++    NSTimeInterval _duration;
++    void (^_completionHandler)(void);
++    BOOL _allowsImplicitAnimation;
++    CAMediaTimingFunction *_timingFunction;
+ }
+ 
+ + (void) beginGrouping;
+ + (void) endGrouping;
+++ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes;
+++ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes
++          completionHandler: (void (^)(void)) completion;
+ 
+ + (NSAnimationContext *) currentContext;
+ 
+ - (void) setDuration: (NSTimeInterval) duration;
+ - (NSTimeInterval) duration;
++@property(copy) void (^completionHandler)(void);
++@property BOOL allowsImplicitAnimation;
++@property(retain) CAMediaTimingFunction *timingFunction;
+ 
+-@end
+\ No newline at end of file
++@end
