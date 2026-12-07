@@ -84,6 +84,7 @@ if (COMPONENT_gui)
 	add_subdirectory(ImageIO)
 	add_subdirectory(Accessibility)
 	add_subdirectory(CoreHaptics)
+	add_subdirectory(QuickLookThumbnailing)
 endif()
 
 # this is for all the other stubbed frameworks
