@@ -19,6 +19,36 @@
 
 #include <Foundation/Foundation.h>
 
-@interface WKWebsiteDataStore : NSObject
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeCookies;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeDiskCache;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeFetchCache;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeIndexedDBDatabases;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeLocalStorage;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeMemoryCache;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeOfflineWebApplicationCache;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeServiceWorkerRegistrations;
+FOUNDATION_EXPORT NSString *const WKWebsiteDataTypeWebSQLDatabases;
+
+@class _WKResourceLoadStatisticsThirdParty;
+@class _WKWebsiteDataStoreConfiguration;
+@class WKHTTPCookieStore;
+
+@interface WKWebsiteDataStore : NSObject {
+    NSMutableArray *_engines;
+    BOOL _statisticsConfigured;
+    BOOL _statisticsEnabled;
+    BOOL _persistent;
+    _WKWebsiteDataStoreConfiguration *_storeConfiguration;
+    WKHTTPCookieStore *_cookieStore;
+}
+
++ (WKWebsiteDataStore *)defaultDataStore;
++ (WKWebsiteDataStore *)nonPersistentDataStore;
+@property (readonly, getter=isPersistent) BOOL persistent;
+@property (readonly) WKHTTPCookieStore *httpCookieStore;
+- (instancetype)_initWithConfiguration:(_WKWebsiteDataStoreConfiguration *)configuration;
+- (_WKWebsiteDataStoreConfiguration *)_configuration;
+- (void)_setResourceLoadStatisticsEnabled:(BOOL)enabled;
+- (void)_getResourceLoadStatisticsDataSummary:(void (^)(NSArray<_WKResourceLoadStatisticsThirdParty *> *summary))completion;
 
 @end

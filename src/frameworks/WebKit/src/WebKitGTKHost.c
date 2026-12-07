@@ -203,6 +203,58 @@ static void snapshotReply(const void *png, size_t length, void *data)
         sendPart(png, length);
 }
 
+static void itpReply(const void *text, size_t length, void *data)
+{
+    if (length > WebKitGTKMaxMessageSize)
+        length = 0;
+    if (sendHeader(WebKitGTKITPResult, (uintptr_t)data, length))
+        sendPart(text, length);
+}
+
+struct PendingScheme {
+    struct PendingScheme *next;
+    void *request;
+    uint32_t tag;
+};
+
+static struct PendingScheme *pendingSchemes;
+static uint32_t nextSchemeTag;
+
+static void schemeRequest(void *request, const char *uri, void *data)
+{
+    size_t length = uri ? strlen(uri) + 1 : 0;
+    struct PendingScheme *entry = malloc(sizeof(*entry));
+    if (!entry || !length || !sendHeader(WebKitGTKSchemeRequest, ++nextSchemeTag, length) ||
+        !sendPart(uri, length)) {
+        free(entry);
+        WebKitGTKFinishNativeScheme(request, NULL, NULL, 0);
+        return;
+    }
+    *entry = (struct PendingScheme){pendingSchemes, request, nextSchemeTag};
+    pendingSchemes = entry;
+}
+
+static void finishScheme(uint32_t tag, const char *mime, const void *bytes, size_t length)
+{
+    struct PendingScheme **location = &pendingSchemes;
+    while (*location && (*location)->tag != tag)
+        location = &(*location)->next;
+    if (!*location)
+        return;
+    struct PendingScheme *entry = *location;
+    *location = entry->next;
+    WebKitGTKFinishNativeScheme(entry->request, mime, bytes, length);
+    free(entry);
+}
+
+static void cookieReply(const void *bytes, size_t length, void *data)
+{
+    if (length > WebKitGTKMaxMessageSize)
+        length = 0;
+    if (sendHeader(WebKitGTKCookiesResult, (uintptr_t)data, length))
+        sendPart(bytes, length);
+}
+
 static void scriptReply(WebKitGTKScriptStatus status, const char *text, void *data)
 {
     const uint32_t messages[] = {
@@ -225,6 +277,11 @@ static bool sendState(void)
         .loading = state.loading,
         .canGoBack = state.canGoBack,
         .canGoForward = state.canGoForward,
+        .playingAudio = state.playingAudio != 0,
+        .cameraCaptureState = state.cameraCaptureState,
+        .microphoneCaptureState = state.microphoneCaptureState,
+        .hasOnlySecureContent = state.hasOnlySecureContent != 0,
+        .inFullscreen = state.inFullscreen != 0,
         .uriLength = state.uri ? strlen(state.uri) + 1 : 0,
         .titleLength = state.title ? strlen(state.title) + 1 : 0,
     };
@@ -433,17 +490,32 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
     case WebKitGTKCreateView:
     case WebKitGTKResizeView: {
         WebKitGTKViewport viewport;
-        if (header.length != sizeof(viewport))
+        if (header.length < sizeof(viewport))
             return false;
         memcpy(&viewport, payload, sizeof(viewport));
         if (header.type == WebKitGTKResizeView) {
+            if (header.length != sizeof(viewport))
+                return false;
             WebKitGTKResize(view, viewport.width, viewport.height);
             return true;
         }
         if (view)
             return false;
+        const char *cursor = payload + sizeof(viewport), *end = payload + header.length;
+        const char *paths[3];
+        for (size_t index = 0; index < 3; ++index) {
+            const char *terminator = memchr(cursor, 0, end - cursor);
+            if (!terminator || terminator - cursor >= 4096)
+                return false;
+            paths[index] = terminator == cursor ? NULL : cursor;
+            if (paths[index] && *paths[index] != '/')
+                return false;
+            cursor = terminator + 1;
+        }
+        if (cursor != end)
+            return false;
         view = WebKitGTKCreate(viewport.width, viewport.height, viewport.javaScriptEnabled,
-            viewport.allowsContentJavaScript);
+            viewport.allowsContentJavaScript, viewport.ephemeral, paths[0], paths[1], paths[2]);
         if (!view)
             return false;
         WebKitGTKObserveLoads(view, loadEvent, NULL);
@@ -553,10 +625,89 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
             return false;
         WebKitGTKShowInspector(view);
         return true;
+    case WebKitGTKCloseInspector:
+        if (header.length)
+            return false;
+        WebKitGTKHideInspector(view);
+        return true;
+    case WebKitGTKMediaSourceEnabled:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetMediaSourceEnabled(view, payload[0]);
+        return true;
+    case WebKitGTKFullScreenEnabled:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetFullScreenEnabled(view, payload[0]);
+        return true;
+    case WebKitGTKSpellCheckingEnabled:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetSpellCheckingEnabled(view, payload[0]);
+        return true;
+    case WebKitGTKStorageBlockingPolicy:
+        if (header.length != 1 || (unsigned char)payload[0] > 2)
+            return false;
+        WebKitGTKSetStorageBlockingPolicy(view, payload[0]);
+        return true;
+    case WebKitGTKPlatformFeature:
+        if (header.length < 3 || (unsigned char)payload[0] > 1 ||
+            memchr(payload + 1, 0, header.length - 1) != payload + header.length - 1)
+            return false;
+        WebKitGTKSetPlatformFeature(view, payload + 1, payload[0]);
+        return true;
+    case WebKitGTKMediaDevicesEnabled:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetMediaDevicesEnabled(view, payload[0]);
+        return true;
     case WebKitGTKJavaScriptEnabled:
         if (header.length != 1 || (unsigned char)payload[0] > 1)
             return false;
         WebKitGTKSetJavaScriptEnabled(view, payload[0]);
+        return true;
+    case WebKitGTKCompositingIndicators:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetCompositingIndicators(view, payload[0]);
+        return true;
+    case WebKitGTKSetITP:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetITPEnabled(view, payload[0]);
+        return true;
+    case WebKitGTKITPRequest:
+        if (header.length)
+            return false;
+        WebKitGTKGetITPSummary(view, itpReply, (void *)(uintptr_t)header.tag);
+        return true;
+    case WebKitGTKRegisterScheme:
+        if (!header.length || memchr(payload, 0, header.length) != payload + header.length - 1)
+            return false;
+        WebKitGTKRegisterNativeURLScheme(view, payload, schemeRequest, NULL);
+        return true;
+    case WebKitGTKSchemeReply: {
+        const char *end = header.length ? memchr(payload, 0, header.length) : NULL;
+        if (header.length && !end)
+            return false;
+        finishScheme(header.tag, end ? payload : NULL, end ? end + 1 : NULL,
+            end ? header.length - (end + 1 - payload) : 0);
+        return true;
+    }
+    case WebKitGTKSetCookieAcceptPolicy: {
+        uint32_t policy;
+        if (header.length != sizeof(policy))
+            return false;
+        memcpy(&policy, payload, sizeof(policy));
+        if (policy > 2)
+            return false;
+        WebKitGTKSetCookiePolicy(view, policy, NULL, NULL);
+        return !header.tag || sendHeader(WebKitGTKCookieAcceptPolicyApplied, header.tag, 0);
+    }
+    case WebKitGTKCookiesRequest:
+        if (!header.length || memchr(payload, 0, header.length) != payload + header.length - 1)
+            return false;
+        WebKitGTKGetCookies(view, *payload ? payload : NULL, cookieReply, (void *)(uintptr_t)header.tag);
         return true;
     case WebKitGTKMinimumFontSize: {
         uint32_t size;
@@ -576,6 +727,25 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
             return false;
         WebKitGTKSetDrawsBackground(view, payload[0]);
         return true;
+    case WebKitGTKBackForwardNavigationGestures:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetBackForwardNavigationGestures(view, payload[0]);
+        return true;
+    case WebKitGTKFontFamily:
+        if (header.tag > 1 || !header.length ||
+            memchr(payload, 0, header.length) != payload + header.length - 1)
+            return false;
+        WebKitGTKSetFontFamily(view, payload, header.tag);
+        return true;
+    case WebKitGTKDefaultFontSize: {
+        uint32_t size;
+        if (header.tag > 1 || header.length != sizeof(size))
+            return false;
+        memcpy(&size, payload, sizeof(size));
+        WebKitGTKSetDefaultFontSize(view, size, header.tag);
+        return true;
+    }
     case WebKitGTKCustomCharset:
         if (!header.length || memchr(payload, 0, header.length) != payload + header.length - 1)
             return false;
@@ -697,8 +867,8 @@ int main(void)
             || !S_ISDIR(temporaryDirectoryStatus.st_mode)))
         unsetenv("TMPDIR");
 
-    /* Offscreen GTK paint is copied through a CPU-backed image. */
-    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    /* Keep a shared-memory transport available for pages that require compositing. */
+    setenv("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1", 0);
     WebKitGTKLoader loader = { openLibrary, dlsym, dlclose };
     if (!WebKitGTKInitialize(&loader)) {
         fputs("Darling WebKit: could not initialize WebKitGTK 4.1\n", stderr);
@@ -742,6 +912,8 @@ int main(void)
         WebKitGTKObservePolicy(view, NULL, NULL);
         while (pendingPolicies)
             resolvePolicy(pendingPolicies->tag, 0);
+        while (pendingSchemes)
+            finishScheme(pendingSchemes->tag, NULL, NULL, 0);
         WebKitGTKDestroy(view);
     }
     while (findHead) {

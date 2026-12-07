@@ -34,6 +34,7 @@
 @property (nonatomic, readonly, copy) NSArray<WKUserScript *> *userScripts;
 - (void)addUserScript:(WKUserScript *)userScript;
 - (void)removeAllUserScripts;
+- (void)removeAllContentRuleLists;
 - (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler name:(NSString *)name;
 - (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler
     contentWorld:(WKContentWorld *)world name:(NSString *)name;

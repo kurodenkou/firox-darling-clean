@@ -838,6 +838,21 @@ void Arm64JitCallbacks::handle_egl_call() {
     static void* library = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     uint64_t result = 0;
     const auto display = reinterpret_cast<EGLDisplay>(jit_ptr->reg(0));
+    auto read_attributes = [&](uint64_t address, std::vector<EGLint>& list) {
+        if (!address)
+            return true;
+        for (size_t index = 0; index < 256; ++index) {
+            const auto* entry = guest_buffer(address + index * sizeof(EGLint), sizeof(EGLint));
+            if (!entry)
+                return false;
+            EGLint value;
+            std::memcpy(&value, entry, sizeof(value));
+            list.push_back(value);
+            if (index % 2 == 0 && value == EGL_NONE)
+                return true;
+        }
+        return false;
+    };
     switch (jit_ptr->reg(16)) {
     case 0: {
         static auto get_display = library
@@ -869,20 +884,8 @@ void Arm64JitCallbacks::handle_egl_call() {
             guest_buffer(jit_ptr->reg(2), static_cast<size_t>(count) * sizeof(EGLConfig))) : nullptr;
         auto* matched = reinterpret_cast<EGLint*>(guest_buffer(jit_ptr->reg(4), sizeof(EGLint)));
         std::vector<EGLint> list;
-        if (attributes) {
-            for (size_t offset = 0; offset < 256; ++offset) {
-                const auto* entry = guest_buffer(attributes + offset * sizeof(EGLint), sizeof(EGLint));
-                if (!entry)
-                    break;
-                EGLint value;
-                std::memcpy(&value, entry, sizeof(value));
-                list.push_back(value);
-                if (offset % 2 == 0 && value == EGL_NONE)
-                    break;
-            }
-        }
         if (choose_config && matched && count >= 0 && (!count || configs) &&
-            (!attributes || (list.size() % 2 && list.back() == EGL_NONE))) {
+            read_attributes(attributes, list)) {
             result = choose_config(display, attributes ? list.data() : nullptr, configs, count, matched);
         }
         break;
@@ -913,10 +916,13 @@ void Arm64JitCallbacks::handle_egl_call() {
     case 6: {
         static auto create = library ? reinterpret_cast<decltype(&eglCreateContext)>(
             dlsym(library, "eglCreateContext")) : nullptr;
-        if (create && !jit_ptr->reg(3)) {
+        const auto attributes = jit_ptr->reg(3);
+        std::vector<EGLint> list;
+        if (create && read_attributes(attributes, list)) {
             result = reinterpret_cast<uintptr_t>(create(display,
                 reinterpret_cast<EGLConfig>(jit_ptr->reg(1)),
-                reinterpret_cast<EGLContext>(jit_ptr->reg(2)), nullptr));
+                reinterpret_cast<EGLContext>(jit_ptr->reg(2)),
+                attributes ? list.data() : nullptr));
         }
         break;
     }

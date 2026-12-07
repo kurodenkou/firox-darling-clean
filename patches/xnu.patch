@@ -597,6 +597,38 @@ index cda40258f0a4486478eb8ffbbe236d0eff942372..6786296eb621febe7d7535bec68a939e
  }
  
  int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sockaddr, int linux_sockaddr_len) {
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c
+index 919205b82d2d5fa3c52cefd9f2b1b53bc4a26ae1..3a8edf1c7193fe06a8f2438889343c8ddfde819b 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c
+@@ -153,9 +153,9 @@ void wqueue_entry_point_asm_jump(void* self, int thread_port, void* stackaddr,
+ 
+ #if __x86_64__
+ 	__asm__ __volatile__ (
+-		// `_start_wqthread` does not expect the stack to be aligned (using the 
+-		// call instruction will add the return address to the stack, causing 
+-		// it to be aligned).
++		// The pthread object sits at the top of the workqueue stack.
++		// A reused worker must discard its previous syscall and dispatch frames.
++		"movq %%rdi, %%rsp\n"
+ 		"jmpq *%[wqueue_entry_point]\n"
+ 		::
+ 		// Arguments follow the usual x86_64 calling conventions.
+@@ -164,8 +164,12 @@ void wqueue_entry_point_asm_jump(void* self, int thread_port, void* stackaddr,
+ 	);
+ #elif __i386__
+ 	__asm__ __volatile__ (
+-		// `_start_wqthread` does not expect the stack to be aligned.
+-		"jmpl *%[wqueue_entry_point]\n"
++		// As on x86_64, self points to the top of the workqueue stack.
++		// Save the entry point before replacing the stack pointer.
++		"pushl %[wqueue_entry_point]\n"
++		"popl -4(%%eax)\n"
++		"leal -4(%%eax), %%esp\n"
++		"retl\n"
+ 		::
+ 		// `_start_wqthread` does not follow the i386 calling conventions
+ 		// for arguments. Instead of storing the arguments into the stack, 
 diff --git a/libkern/libkern/arm/OSByteOrder.h b/libkern/libkern/arm/OSByteOrder.h
 index 0cd44a579bf0921482a21f9f825d6c313d83398e..016e1800664041ed5705507cb0541fd23da138aa 100644
 --- a/libkern/libkern/arm/OSByteOrder.h

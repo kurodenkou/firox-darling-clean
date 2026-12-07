@@ -18,15 +18,72 @@
 */
 
 #import <WebKit/_WKRemoteObjectInterface.h>
+#import <objc/runtime.h>
 
 @implementation _WKRemoteObjectInterface
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize protocol = _protocol, identifier = _identifier;
+
++ (instancetype)remoteObjectInterfaceWithProtocol:(Protocol *)protocol
+{
+    return [[[self alloc] initWithProtocol:protocol identifier:protocol ? NSStringFromProtocol(protocol) : nil] autorelease];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (instancetype)initWithProtocol:(Protocol *)protocol identifier:(NSString *)identifier
+{
+    if (!protocol || !identifier.length) {
+        [self release];
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _protocol = protocol;
+        _identifier = [identifier copy];
+        _argumentClasses = [[NSMutableDictionary alloc] init];
+    }
+    return self;
+}
+
+static NSArray *argumentKey(SEL selector, NSUInteger index, BOOL ofReply)
+{
+    if (!selector)
+        [NSException raise:NSInvalidArgumentException format:@"A remote method selector is required"];
+    return @[NSStringFromSelector(selector), @(index), @(ofReply)];
+}
+
+- (NSSet *)classesForSelector:(SEL)selector argumentIndex:(NSUInteger)index ofReply:(BOOL)ofReply
+{
+    return _argumentClasses[argumentKey(selector, index, ofReply)];
+}
+
+- (void)setClasses:(NSSet *)classes forSelector:(SEL)selector argumentIndex:(NSUInteger)index ofReply:(BOOL)ofReply
+{
+    if (!selector || (!protocol_getMethodDescription(_protocol, selector, YES, YES).types
+                       && !protocol_getMethodDescription(_protocol, selector, NO, YES).types))
+        [NSException raise:NSInvalidArgumentException format:@"The selector is absent from %@", _identifier];
+
+    NSArray *key = argumentKey(selector, index, ofReply);
+    if (classes)
+        _argumentClasses[key] = [[classes copy] autorelease];
+    else
+        [_argumentClasses removeObjectForKey:key];
+}
+
+- (NSSet *)classesForSelector:(SEL)selector argumentIndex:(NSUInteger)index
+{
+    return [self classesForSelector:selector argumentIndex:index ofReply:NO];
+}
+
+- (void)setClasses:(NSSet *)classes forSelector:(SEL)selector argumentIndex:(NSUInteger)index
+{
+    [self setClasses:classes forSelector:selector argumentIndex:index ofReply:NO];
+}
+
+- (void)dealloc
+{
+    [_identifier release];
+    [_argumentClasses release];
+    [super dealloc];
 }
 
 @end

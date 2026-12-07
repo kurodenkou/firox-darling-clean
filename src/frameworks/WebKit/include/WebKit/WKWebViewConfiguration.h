@@ -21,9 +21,13 @@
 
 #import <Foundation/Foundation.h>
 
+@protocol WKURLSchemeHandler;
 @class WKPreferences;
+@class WKProcessPool;
+@class _WKVisitedLinkStore;
 @class WKWebpagePreferences;
 @class WKUserContentController;
+@class WKWebsiteDataStore;
 
 @interface WKWebViewConfiguration : NSObject <NSCopying> {
 @private
@@ -31,11 +35,36 @@
     WKWebpagePreferences *_defaultWebpagePreferences;
     WKUserContentController *_userContentController;
     NSString *_applicationNameForUserAgent;
+    WKWebsiteDataStore *_websiteDataStore;
+    NSMutableDictionary *_schemeHandlers;
+    WKProcessPool *_processPool;
+    _WKVisitedLinkStore *_visitedLinkStore;
+    CGFloat _sampledPageTopColorMinHeight;
+    CGFloat _sampledPageTopColorMaxDifference;
+    BOOL _allowTopNavigationToDataURLs;
+    BOOL _allowsAirPlayForMediaPlayback;
+    BOOL _serviceControlsEnabled;
+    BOOL _initialCapitalizationEnabled;
+    double _cpuLimit;
+    BOOL _upgradeKnownHostsToHTTPS;
 }
 
 @property (nonatomic, copy) NSString *applicationNameForUserAgent;
 @property (nonatomic, retain) WKPreferences *preferences;
 @property (nonatomic, copy) WKWebpagePreferences *defaultWebpagePreferences;
 @property (nonatomic, retain) WKUserContentController *userContentController;
+@property (nonatomic, retain) WKWebsiteDataStore *websiteDataStore;
+@property (nonatomic, retain) WKProcessPool *processPool;
+@property (nonatomic, retain, setter=_setVisitedLinkStore:) _WKVisitedLinkStore *_visitedLinkStore;
+@property (nonatomic, setter=_setSampledPageTopColorMinHeight:) CGFloat _sampledPageTopColorMinHeight;
+@property (nonatomic, setter=_setSampledPageTopColorMaxDifference:) CGFloat _sampledPageTopColorMaxDifference;
+@property (nonatomic, setter=_setAllowTopNavigationToDataURLs:) BOOL _allowTopNavigationToDataURLs;
+@property (nonatomic) BOOL allowsAirPlayForMediaPlayback;
+@property (nonatomic, setter=_setServiceControlsEnabled:) BOOL _serviceControlsEnabled;
+@property (nonatomic, setter=_setInitialCapitalizationEnabled:) BOOL _initialCapitalizationEnabled;
+@property (nonatomic, setter=_setCPULimit:) double _cpuLimit;
+@property (nonatomic) BOOL upgradeKnownHostsToHTTPS;
 
+- (void)setURLSchemeHandler:(id<WKURLSchemeHandler>)handler forURLScheme:(NSString *)scheme;
+- (id<WKURLSchemeHandler>)urlSchemeHandlerForURLScheme:(NSString *)scheme;
 @end

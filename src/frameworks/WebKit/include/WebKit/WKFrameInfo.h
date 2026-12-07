@@ -19,6 +19,16 @@
 
 #include <Foundation/Foundation.h>
 
-@interface WKFrameInfo : NSObject
+@class WKWebView;
+
+@interface WKFrameInfo : NSObject <NSCopying> {
+    NSURLRequest *_request;
+    WKWebView *_webView;
+    BOOL _mainFrame;
+}
+
+@property (readonly, getter=isMainFrame) BOOL mainFrame;
+@property (readonly, copy) NSURLRequest *request;
+@property (readonly) WKWebView *webView;
 
 @end

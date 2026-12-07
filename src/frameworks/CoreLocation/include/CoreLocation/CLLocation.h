@@ -19,6 +19,20 @@
 
 #include <Foundation/Foundation.h>
 
+typedef double CLLocationDegrees;
+typedef double CLLocationAccuracy;
+typedef double CLLocationDistance;
+
+typedef struct {
+    CLLocationDegrees latitude;
+    CLLocationDegrees longitude;
+} CLLocationCoordinate2D;
+
+FOUNDATION_EXPORT CLLocationCoordinate2D CLLocationCoordinate2DMake(CLLocationDegrees latitude,
+                                                                     CLLocationDegrees longitude);
+FOUNDATION_EXPORT const CLLocationAccuracy kCLLocationAccuracyBest;
+FOUNDATION_EXPORT const CLLocationAccuracy kCLLocationAccuracyHundredMeters;
+
 @interface CLLocation : NSObject
 
 @end

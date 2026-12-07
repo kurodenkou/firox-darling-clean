@@ -2468,19 +2468,19 @@ void* WKDictionarySetItem(void) {
     return NULL;
 }
 
-void* WKDoubleCreate(void) {
-    if (verbose) puts("STUB: WKDoubleCreate called");
-    return NULL;
+WKDoubleRef WKDoubleCreate(double value) {
+    return (WKDoubleRef)CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &value);
 }
 
-void* WKDoubleGetTypeID(void) {
-    if (verbose) puts("STUB: WKDoubleGetTypeID called");
-    return NULL;
+WKTypeID WKDoubleGetTypeID(void) {
+    return CFNumberGetTypeID();
 }
 
-void* WKDoubleGetValue(void) {
-    if (verbose) puts("STUB: WKDoubleGetValue called");
-    return NULL;
+double WKDoubleGetValue(WKDoubleRef value) {
+    double result = 0.0;
+    if (value)
+        CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, &result);
+    return result;
 }
 
 void* WKDownloadCancel(void) {
@@ -2788,9 +2788,8 @@ void* WKGetAPIURLSchemeTaskInstanceCount(void) {
     return NULL;
 }
 
-void* WKGetTypeID(void) {
-    if (verbose) puts("STUB: WKGetTypeID called");
-    return NULL;
+WKTypeID WKGetTypeID(WKTypeRef value) {
+    return value ? CFGetTypeID(value) : 0;
 }
 
 void* WKGetWebURLSchemeTaskInstanceCount(void) {
@@ -6528,9 +6527,9 @@ void* WKRectGetValue(void) {
     return NULL;
 }
 
-void* WKRelease(void) {
-    if (verbose) puts("STUB: WKRelease called");
-    return NULL;
+void WKRelease(WKTypeRef value) {
+    if (value)
+        CFRelease(value);
 }
 
 void* WKRenderLayerCopyElementID(void) {
@@ -6683,9 +6682,8 @@ void* WKResourceCacheManagerGetTypeID(void) {
     return NULL;
 }
 
-void* WKRetain(void) {
-    if (verbose) puts("STUB: WKRetain called");
-    return NULL;
+WKTypeRef WKRetain(WKTypeRef value) {
+    return value ? CFRetain(value) : NULL;
 }
 
 void* WKSecurityOriginCopyDatabaseIdentifier(void) {

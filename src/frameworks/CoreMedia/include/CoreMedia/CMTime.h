@@ -50,4 +50,9 @@ extern const CMTime kCMTimePositiveInfinity;
 extern const CMTime kCMTimeNegativeInfinity;
 extern const CMTime kCMTimeZero;
 
+CMTime CMTimeMake(CMTimeValue value, CMTimeScale timescale);
+CMTime CMTimeMakeWithEpoch(CMTimeValue value, CMTimeScale timescale, CMTimeEpoch epoch);
+CMTime CMTimeMakeWithSeconds(double seconds, CMTimeScale preferredTimescale);
+double CMTimeGetSeconds(CMTime time);
+
 #endif
