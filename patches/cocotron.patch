@@ -10453,7 +10453,7 @@ index 57312c24c63992d47d77d92432077ffa5815dbe7..3d1ce6d71a963e6c7480d4db933ea60b
 \ No newline at end of file
 +@end
 diff --git a/CoreGraphics/CGEventSource.m b/CoreGraphics/CGEventSource.m
-index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d172f58324c01cd44298830d41290b65e321f0da 100644
+index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d87735c9afe81bff3716146d6dc0afd4b162e579 100644
 --- a/CoreGraphics/CGEventSource.m
 +++ b/CoreGraphics/CGEventSource.m
 @@ -19,7 +19,7 @@
@@ -10465,7 +10465,7 @@ index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d172f58324c01cd44298830d41290b65
  
  CFTypeID CGEventSourceGetTypeID(void) {
      return (CFTypeID)[CGEventSource self];
-@@ -69,8 +69,26 @@ void CGEventSourceSetPixelsPerLine(CGEventSourceRef source,
+@@ -69,8 +69,39 @@ void CGEventSourceSetPixelsPerLine(CGEventSourceRef source,
      src.pixelsPerLine = pixelsPerLine;
  }
  
@@ -10474,6 +10474,19 @@ index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d172f58324c01cd44298830d41290b65
 +    if (stateID == kCGEventSourceStateCombinedSessionState ||
 +        stateID == kCGEventSourceStateHIDSystemState)
 +        [_CGSConnectionForID(CGSMainConnectionID()) readKeyMap: keyMap];
++}
++
++uint32_t _CGEventSourceMouseButtons(CGEventSourceStateID stateID) {
++    if (stateID != kCGEventSourceStateCombinedSessionState &&
++        stateID != kCGEventSourceStateHIDSystemState)
++        return 0;
++    return [_CGSConnectionForID(CGSMainConnectionID()) currentMouseButtons];
++}
++
++bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
++    if (button > kCGMouseButtonCenter)
++        return false;
++    return (_CGEventSourceMouseButtons(stateID) & (UINT32_C(1) << button)) != 0;
 +}
 +
 +bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
@@ -10494,13 +10507,18 @@ index 537c67ae0173e46e9fb84c5105b26ae50e3435a2..d172f58324c01cd44298830d41290b65
  
  void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {
 diff --git a/CoreGraphics/CGSConnection.m b/CoreGraphics/CGSConnection.m
-index 99826d190d4b53c5a66b5b0253314bfe78450372..01d1ae667cc36643593ea23536d60ca39fca47d3 100644
+index 99826d190d4b53c5a66b5b0253314bfe78450372..4c3e3c4de7fac74f231f71e01bad0b1631047359 100644
 --- a/CoreGraphics/CGSConnection.m
 +++ b/CoreGraphics/CGSConnection.m
-@@ -64,6 +64,15 @@
+@@ -64,6 +64,20 @@
  	NSInvalidAbstractInvocation();
  }
  
++-(uint32_t) currentMouseButtons
++{
++	return 0;
++}
++
 +-(void) readKeyMap:(uint32_t*) keyMap
 +{
 +}
@@ -10514,13 +10532,36 @@ index 99826d190d4b53c5a66b5b0253314bfe78450372..01d1ae667cc36643593ea23536d60ca3
  {
  	NSInvalidAbstractInvocation();
 diff --git a/CoreGraphics/X11.backend/CGSConnectionX11.m b/CoreGraphics/X11.backend/CGSConnectionX11.m
-index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..a31828382461ddd751488aecce1f6827f9a22f82 100644
+index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..bc962557189e2897f6b5b6516f9af40006824014 100644
 --- a/CoreGraphics/X11.backend/CGSConnectionX11.m
 +++ b/CoreGraphics/X11.backend/CGSConnectionX11.m
-@@ -258,6 +258,41 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
+@@ -258,6 +258,64 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef a
  	_keyboardLayoutGroup = state.group;
  }
  
++-(uint32_t) currentMouseButtons
++{
++	for (int screen = 0; screen < ScreenCount(_display); screen++)
++	{
++		Window root, child;
++		int rootX, rootY, windowX, windowY;
++		unsigned int state;
++		if (XQueryPointer(_display, RootWindow(_display, screen), &root, &child,
++			&rootX, &rootY, &windowX, &windowY, &state))
++		{
++			uint32_t buttons = 0;
++			if (state & Button1Mask)
++				buttons |= UINT32_C(1) << kCGMouseButtonLeft;
++			if (state & Button3Mask)
++				buttons |= UINT32_C(1) << kCGMouseButtonRight;
++			if (state & Button2Mask)
++				buttons |= UINT32_C(1) << kCGMouseButtonCenter;
++			return buttons;
++		}
++	}
++	return 0;
++}
++
 +-(void) readKeyMap:(uint32_t*) keyMap
 +{
 +	char state[32] = {0};
@@ -10560,7 +10601,7 @@ index 7af8bd93e05e00e1a3e2e8249d3412f95d505cb5..a31828382461ddd751488aecce1f6827
  {
  	Window child, root = DefaultRootWindow(_display);
 diff --git a/CoreGraphics/include/CoreGraphics/CGSConnection.h b/CoreGraphics/include/CoreGraphics/CGSConnection.h
-index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..2efd62acbb817f2343915180e7fa1f616cb0e280 100644
+index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..37f256546125437f2ff11805e294f872f930f9ed 100644
 --- a/CoreGraphics/include/CoreGraphics/CGSConnection.h
 +++ b/CoreGraphics/include/CoreGraphics/CGSConnection.h
 @@ -21,6 +21,7 @@
@@ -10571,25 +10612,62 @@ index f399181604d6201756fc81fdb5c7b1e9fb2eb3f0..2efd62acbb817f2343915180e7fa1f61
  #include <stdatomic.h>
  
  @class CGSWindow;
-@@ -40,6 +41,8 @@
+@@ -40,6 +41,9 @@
  
  // Mouse location in CG coordinates, i.e. relative to the upper left corner
  -(CGPoint) mouseLocation;
++-(uint32_t) currentMouseButtons;
 +-(void) readKeyMap:(uint32_t*) keyMap;
 +-(CGEventFlags) currentModifierFlags;
  
  -(BOOL) setMode:(NSDictionary *)mode forScreen:(int)screenIndex;
  // Implementations should cache this information, because it may be accessed frequently
 diff --git a/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h b/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
-index 8e23218f58502472e2ecf4c33a1e838d7b4e7637..7a3d0d197783d5a4a6b9b5e80f6e236f5b0b4cb0 100644
+index 8e23218f58502472e2ecf4c33a1e838d7b4e7637..4a34aa5c69af2db32574d84a21b08123fc800491 100644
 --- a/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
 +++ b/CoreGraphics/include/CoreGraphics/CoreGraphicsPrivate.h
-@@ -38,6 +38,8 @@ typedef enum {
+@@ -38,6 +38,9 @@ typedef enum {
     kCGSBackingBuffered,
  } CGSBackingType;
  
++extern uint32_t _CGEventSourceMouseButtons(CGEventSourceStateID stateID);
 +extern void _CGEventSourceCopyKeyMap(CGEventSourceStateID stateID, uint32_t keyMap[8]);
 +
  extern void CGSInitialize(void);
  extern CGError CGSNewConnection(_Nullable CGSDictionaryObj attribs, CGSConnectionID* connId);
  extern CGError CGSReleaseConnection(CGSConnectionID connId);
+diff --git a/AppKit/NSEvent.subproj/NSEvent.m b/AppKit/NSEvent.subproj/NSEvent.m
+index d0bad9862095f10147de9e63c7b0509ecd5895a1..33a0f0ad6db71164be234ba6900c1ac3ce196c4a 100644
+--- a/AppKit/NSEvent.subproj/NSEvent.m
++++ b/AppKit/NSEvent.subproj/NSEvent.m
+@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSEvent_other.h>
+ #import <AppKit/NSEvent_periodic.h>
+ #import <AppKit/NSWindow.h>
++#import <CoreGraphics/CoreGraphicsPrivate.h>
+ #import <Foundation/NSDate.h>
+ #import <Foundation/NSException.h>
+ #import <Foundation/NSRaise.h>
+@@ -36,6 +37,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     return [[NSDisplay currentDisplay] mouseLocation];
+ }
+ 
+++ (NSUInteger) pressedMouseButtons {
++    return _CGEventSourceMouseButtons(kCGEventSourceStateCombinedSessionState);
++}
++
+ + (NSEventModifierFlags) modifierFlags {
+     return [[NSDisplay currentDisplay] currentModifierFlags];
+ }
+diff --git a/AppKit/include/AppKit/NSEvent.h b/AppKit/include/AppKit/NSEvent.h
+index 0677f2e7838fa993697af75a7ac970135ffcdb54..2679805ce0eaf29dbc4b153af91d1fa30bed892a 100644
+--- a/AppKit/include/AppKit/NSEvent.h
++++ b/AppKit/include/AppKit/NSEvent.h
+@@ -211,6 +211,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+ }
+ 
+ + (NSPoint) mouseLocation;
+++ (NSUInteger) pressedMouseButtons;
+ + (NSEventModifierFlags) modifierFlags;
+ 
+ - (instancetype) initWithType: (NSEventType) type
