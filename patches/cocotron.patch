@@ -2116,10 +2116,34 @@ index 083962756b66fa3b59292becb3086e9be911710d..b542bd96da8fac7aabc52bb416d78229
      [self update];
  }
 diff --git a/AppKit/NSOutlineView.m b/AppKit/NSOutlineView.m
-index de801524613b198796414060b3d025232f859b32..bcaa70f5247f07bd2f7fdf3d10c37aaee9b9d8fe 100644
+index de801524613b198796414060b3d025232f859b32..c8102da21048d7f9ccc4a81c7d7c7aee4d4be89d 100644
 --- a/AppKit/NSOutlineView.m
 +++ b/AppKit/NSOutlineView.m
-@@ -78,6 +78,11 @@ NSString *const NSOutlineViewDisclosureButtonKey =
+@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSColor.h>
+ #import <AppKit/NSGraphicsContextFunctions.h>
+ #import <AppKit/NSGraphicsStyle.h>
++#import <AppKit/NSGraphics.h>
+ #import <AppKit/NSImage.h>
+ #import <AppKit/NSImageCell.h>
+ #import <AppKit/NSInterfaceStyle.h>
+@@ -52,6 +53,7 @@ NSString *const NSOutlineViewSelectionIsChangingNotification =
+ 
+ NSString *const NSOutlineViewDisclosureButtonKey =
+         @"NSOutlineViewDisclosureButtonKey";
++const NSInteger NSOutlineViewDropOnItemIndex = -1;
+ 
+ // We probably don't want this public, but NSOutlineView needs it, and it would
+ // prove invaluable to other subclasses of NSTableView.
+@@ -65,6 +67,7 @@ NSString *const NSOutlineViewDisclosureButtonKey =
+ - (void) noteSelectionIsChanging;
+ - (void) noteSelectionDidChange;
+ - (void) noteColumnDidResizeWithOldWidth: (CGFloat) oldWidth;
++- (NSDragOperation) _validateDraggedRow: (id<NSDraggingInfo>) info;
+ - (id) dataSourceObjectValueForTableColumn: (NSTableColumn *) tableColumn
+                                        row: (NSInteger) row;
+ - (BOOL) dataSourceCanSetObjectValue;
+@@ -78,6 +81,11 @@ NSString *const NSOutlineViewDisclosureButtonKey =
  
  @end
  
@@ -2131,7 +2155,135 @@ index de801524613b198796414060b3d025232f859b32..bcaa70f5247f07bd2f7fdf3d10c37aae
  @implementation NSOutlineView
  
  static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
-@@ -498,8 +503,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+@@ -216,6 +224,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+ 
+     [_markerCell release];
+     [_outlineTableColumn release];
++    [_dropItem release];
+ 
+     [super dealloc];
+ }
+@@ -481,7 +490,118 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
+ }
+ 
+ - (void) setDropItem: (id) item dropChildIndex: (NSInteger) index {
+-    NSUnimplementedMethod();
++    if (index < NSOutlineViewDropOnItemIndex)
++        [NSException raise: NSInvalidArgumentException format: @"Invalid outline drop child index"];
++    item = [item retain];
++    [_dropItem release];
++    _dropItem = item;
++    _dropChildIndex = index;
++}
++
++- (NSDragOperation) _validateDraggedRow: (id<NSDraggingInfo>) info {
++    if (![_dataSource respondsToSelector: @selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
++        return [super _validateDraggedRow: info];
++
++    NSInteger count = [self numberOfRows];
++    NSPoint point = [self convertPoint: [info draggingLocation] fromView: nil];
++    NSInteger row = [self rowAtPoint: point];
++    id target = nil;
++    NSInteger index = [_dataSource outlineView: self numberOfChildrenOfItem: nil];
++    if (row >= 0 && row < count) {
++        id item = [self itemAtRow: row];
++        NSRect frame = [self rectOfRow: row];
++        CGFloat position = point.y - NSMinY(frame);
++        if (position >= frame.size.height / 4 && position <= frame.size.height * 3 / 4) {
++            target = item;
++            index = NSOutlineViewDropOnItemIndex;
++        } else {
++            target = [self parentForItem: item];
++            NSInteger children = [_dataSource outlineView: self numberOfChildrenOfItem: target];
++            index = 0;
++            while (index < children && childOfItemAtIndex(self, target, index) != item)
++                ++index;
++            if (index < children && position > frame.size.height / 2)
++                ++index;
++        }
++    } else if (count && point.y < NSMinY([self rectOfRow: 0])) {
++        index = 0;
++    }
++
++    [self setDropItem: target dropChildIndex: index];
++    NSDragOperation operation = [_dataSource outlineView: self validateDrop: info
++                                             proposedItem: target proposedChildIndex: index];
++    if (operation && _dropChildIndex != NSOutlineViewDropOnItemIndex &&
++        _dropChildIndex > [_dataSource outlineView: self numberOfChildrenOfItem: _dropItem])
++        operation = NSDragOperationNone;
++    _outlineDropAccepted = _outlineDropVisible = operation != NSDragOperationNone;
++    _draggingRow = -1;
++    if (_outlineDropVisible && _dropChildIndex != NSOutlineViewDropOnItemIndex) {
++        NSInteger children = [_dataSource outlineView: self numberOfChildrenOfItem: _dropItem];
++        if (!_dropItem || [self isItemExpanded: _dropItem]) {
++            if (_dropChildIndex < children) {
++                id child = childOfItemAtIndex(self, _dropItem, _dropChildIndex);
++                NSInteger childRow = [self rowForItem: child];
++                if ([self itemAtRow: childRow] == child)
++                    _draggingRow = childRow;
++            } else if (!_dropItem) {
++                _draggingRow = count;
++            } else {
++                NSInteger itemRow = [self rowForItem: _dropItem];
++                if ([self itemAtRow: itemRow] == _dropItem) {
++                    NSInteger level = [self levelForRow: itemRow];
++                    _draggingRow = itemRow + 1;
++                    while (_draggingRow < count && [self levelForRow: _draggingRow] > level)
++                        ++_draggingRow;
++                }
++            }
++        }
++    }
++    [self setNeedsDisplay: YES];
++    return operation;
++}
++
++- (void) drawRect: (NSRect) rect {
++    [super drawRect: rect];
++    if (!_outlineDropVisible || _draggingRow >= 0)
++        return;
++    NSRect target = [self visibleRect];
++    if (_dropItem) {
++        NSInteger row = [self rowForItem: _dropItem];
++        if ([self itemAtRow: row] != _dropItem)
++            return;
++        target = [self rectOfRow: row];
++    }
++    [[NSColor selectedControlColor] set];
++    NSFrameRectWithWidth(target, 2.0);
++}
++
++- (void) draggingExited: (id<NSDraggingInfo>) sender {
++    _outlineDropAccepted = _outlineDropVisible = NO;
++    [self setDropItem: nil dropChildIndex: NSOutlineViewDropOnItemIndex];
++    [super draggingExited: sender];
++}
++
++- (BOOL) prepareForDragOperation: (id<NSDraggingInfo>) sender {
++    if (![_dataSource respondsToSelector: @selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
++        return [super prepareForDragOperation: sender];
++    _outlineDropVisible = NO;
++    [super prepareForDragOperation: sender];
++    return _outlineDropAccepted;
++}
++
++- (BOOL) performDragOperation: (id<NSDraggingInfo>) sender {
++    if (![_dataSource respondsToSelector: @selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
++        return [_dataSource respondsToSelector: @selector(tableView:acceptDrop:row:dropOperation:)] &&
++               [super performDragOperation: sender];
++    BOOL accepted = _outlineDropAccepted;
++    id item = [[_dropItem retain] autorelease];
++    NSInteger index = _dropChildIndex;
++    _outlineDropAccepted = _outlineDropVisible = NO;
++    [self setDropItem: nil dropChildIndex: NSOutlineViewDropOnItemIndex];
++    [super draggingExited: sender];
++    if (!accepted || ![_dataSource respondsToSelector: @selector(outlineView:acceptDrop:item:childIndex:)])
++        return NO;
++    return [_dataSource outlineView: self acceptDrop: sender item: item childIndex: index];
+ }
+ 
+ - (BOOL) shouldCollapseAutoExpandedItemsForDeposited: (BOOL) collapse {
+@@ -498,8 +618,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
      SEL requiredSelectors[] = {@selector(outlineView:child:ofItem:),
                                 @selector(outlineView:isItemExpandable:),
                                 @selector(outlineView:numberOfChildrenOfItem:),
@@ -2140,7 +2292,7 @@ index de801524613b198796414060b3d025232f859b32..bcaa70f5247f07bd2f7fdf3d10c37aae
                                 NULL};
      NSInteger i;
  
-@@ -797,6 +800,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+@@ -797,6 +915,24 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
      return result;
  }
  
@@ -2165,7 +2317,7 @@ index de801524613b198796414060b3d025232f859b32..bcaa70f5247f07bd2f7fdf3d10c37aae
  - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect {
      // FIXME: This should be changed to just call super, then draw the markers
      // But there are some fine differences with _adjustedFrame in NSTableView
-@@ -819,7 +840,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
+@@ -819,7 +955,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
                  [[NSColor keyboardFocusIndicatorColor] setStroke];
                  NSFrameRectWithWidth(_editingBorder, 2.0);
              }
@@ -2892,7 +3044,7 @@ index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca3130
  
  @end
 diff --git a/AppKit/NSTableView.m b/AppKit/NSTableView.m
-index 48f16b3d087734dba20eaa38749de639a74d1e62..e430d0f3d5177534ba16cc5ab87234fce081fee6 100644
+index 48f16b3d087734dba20eaa38749de639a74d1e62..3529445c82d9b1b4423e67d51a342e723569c78d 100644
 --- a/AppKit/NSTableView.m
 +++ b/AppKit/NSTableView.m
 @@ -55,8 +55,30 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
@@ -3094,6 +3246,17 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..e430d0f3d5177534ba16cc5ab87234fc
      [self drawBackgroundInClipRect: clipRect];
  
      if (numberOfRows > 0) {
+@@ -1974,8 +2099,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+     return draggedRow;
+ }
+ 
+-- (unsigned) _validateDraggedRow: (id<NSDraggingInfo>) info {
+-    BOOL result;
++- (NSDragOperation) _validateDraggedRow: (id<NSDraggingInfo>) info {
++    NSDragOperation result = NSDragOperationNone;
+     NSInteger proposedRow = [self _getDraggedRow: info];
+ 
+     if ([_dataSource
 diff --git a/AppKit/NSTextInput.m b/AppKit/NSTextInput.m
 index 9177a986fa6d583127c47eefd0289c153f5b6ccd..90246b2dfd753b0c597c043a9377333b07674ba3 100644
 --- a/AppKit/NSTextInput.m
@@ -6197,10 +6360,53 @@ index 83b8fb8fd933d72eee802753c7b55a01859f6b94..ef5f343938fe7173dd2b41b8efda3dc7
  
  - (id) initWithFrame: (NSRect) frame
 diff --git a/AppKit/include/AppKit/NSOutlineView.h b/AppKit/include/AppKit/NSOutlineView.h
-index 7c64380206243f4b8b0369a6cccb6a5a32889146..c5621a566cc9423d56972512b6fe3bf86ad6a28a 100644
+index 7c64380206243f4b8b0369a6cccb6a5a32889146..97176d8ab928f208f33b03d5df2e1582ecaeb791 100644
 --- a/AppKit/include/AppKit/NSOutlineView.h
 +++ b/AppKit/include/AppKit/NSOutlineView.h
-@@ -130,6 +130,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSDragging.h>
+ #import <AppKit/NSTableView.h>
+ #import <AppKit/NSControl.h>
++#import <AppKit/NSDragging.h>
+ 
+ @class NSTableColumn, NSButtonCell;
+ 
+@@ -36,6 +37,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionDidChangeNotification;
+ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
+ 
+ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
++APPKIT_EXPORT const NSInteger NSOutlineViewDropOnItemIndex;
+ 
+ @interface NSOutlineView : NSTableView {
+     NSTableColumn *_outlineTableColumn;
+@@ -57,6 +59,10 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+     BOOL _autoresizesOutlineColumn;
+     BOOL _autosaveExpandedItems;
+     CGFloat _editingCellPadding;
++    id _dropItem;
++    NSInteger _dropChildIndex;
++    BOOL _outlineDropAccepted;
++    BOOL _outlineDropVisible;
+ }
+ 
+ - (NSTableColumn *) outlineTableColumn;
+@@ -110,6 +116,15 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
+         setObjectValue: object
+         forTableColumn: (NSTableColumn *) tableColumn
+                 byItem: item;
++@optional
++- (NSDragOperation) outlineView: (NSOutlineView *) outlineView
++                   validateDrop: (id<NSDraggingInfo>) info
++                   proposedItem: (id) item
++             proposedChildIndex: (NSInteger) index;
++- (BOOL) outlineView: (NSOutlineView *) outlineView
++          acceptDrop: (id<NSDraggingInfo>) info
++                item: (id) item
++          childIndex: (NSInteger) index;
+ @end
+ 
+ @protocol NSOutlineViewDelegate <NSControlTextEditingDelegate>
+@@ -130,6 +145,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
          willDisplayOutlineCell: cell
                  forTableColumn: (NSTableColumn *) tableColumn
                            item: item;
