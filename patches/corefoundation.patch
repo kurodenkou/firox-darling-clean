@@ -463,10 +463,18 @@ index a3da56a07dfe6422c9375f24563b02cb170de8d2..46ac4c98afdf6f190e40f0fe2f04906f
  }
  
 diff --git a/NSError.m b/NSError.m
-index e13e6b8b22261f94153d6bd7603245ac5a9f0561..de233660a2815ead4054247a79a4543a99af5b8c 100644
+index e13e6b8b22261f94153d6bd7603245ac5a9f0561..3d0e87aeb96106f36cc1fd4eeb81f8e4afd96297 100644
 --- a/NSError.m
 +++ b/NSError.m
-@@ -35,6 +35,18 @@ NSString *const NSDebugDescriptionErrorKey = @"NSDebugDescription";
+@@ -22,6 +22,7 @@ NSString *const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
+ NSString *const NSOSStatusErrorDomain = @"NSOSStatusErrorDomain";
+ NSString *const NSMachErrorDomain = @"NSMachErrorDomain";
+ NSString *const NSUnderlyingErrorKey = @"NSUnderlyingError";
++NSString *const NSMultipleUnderlyingErrorsKey = @"NSMultipleUnderlyingErrors";
+ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
+ NSString *const NSLocalizedFailureReasonErrorKey = @"NSLocalizedFailureReason";
+ NSString *const NSLocalizedRecoverySuggestionErrorKey = @"NSLocalizedRecoverySuggestion";
+@@ -35,6 +36,18 @@ NSString *const NSDebugDescriptionErrorKey = @"NSDebugDescription";
  NSString *const NSLocalizedFailureErrorKey = @"NSLocalizedFailure";
  
  static NSError *_outOfmemoryError = nil;
@@ -485,7 +493,7 @@ index e13e6b8b22261f94153d6bd7603245ac5a9f0561..de233660a2815ead4054247a79a4543a
  
  @implementation NSError
  
-@@ -51,6 +63,29 @@ static NSError *_outOfmemoryError = nil;
+@@ -51,6 +64,29 @@ static NSError *_outOfmemoryError = nil;
      return _outOfmemoryError;
  }
  
@@ -515,7 +523,7 @@ index e13e6b8b22261f94153d6bd7603245ac5a9f0561..de233660a2815ead4054247a79a4543a
  - (CFTypeID)_cfTypeID
  {
      return CFErrorGetTypeID();
-@@ -97,7 +132,7 @@ static NSError *_outOfmemoryError = nil;
+@@ -97,7 +133,7 @@ static NSError *_outOfmemoryError = nil;
  
  - (NSString *)localizedDescription
  {
@@ -524,7 +532,7 @@ index e13e6b8b22261f94153d6bd7603245ac5a9f0561..de233660a2815ead4054247a79a4543a
  
      if (desc == nil)
      {
-@@ -113,27 +148,27 @@ static NSError *_outOfmemoryError = nil;
+@@ -113,27 +149,27 @@ static NSError *_outOfmemoryError = nil;
  
  - (NSString *)localizedFailureReason
  {
