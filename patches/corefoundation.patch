@@ -1091,3 +1091,338 @@ index 0db45eb9773d9730fc6602f31b3f9717178defdf..abb297a7110bf798487bde5674f64d2f
  
  extern void _CF_forwarding_prep_0();
  extern void _CF_forwarding_prep_1();
+diff --git a/CFString.c b/CFString.c
+index 162403a50459dee5a59deb7b218c59f9f441a60c..67cc01c48834aaaeb74d39722ae735f224e27332 100644
+--- a/CFString.c
++++ b/CFString.c
+@@ -44,6 +44,7 @@
+ #endif
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <unicode/upluralrules.h>
+ #include <string.h>
+ #if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED || DEPLOYMENT_TARGET_LINUX || DEPLOYMENT_TARGET_FREEBSD
+ #include <unistd.h>
+@@ -945,6 +946,43 @@ CF_INLINE void __CFStringChangeSize(CFMutableStringRef str, CFRange range, CFInd
+ static Boolean __CFStrIsConstantString(CFStringRef str);
+ #endif
+ 
++static void freePluralFormatCharacters(void *characters, void *info) {
++    free(characters);
++}
++
++CF_PRIVATE CFDictionaryRef _CFStringGetFormatSpecifierConfiguration(CFStringRef format) {
++    if (CF_IS_OBJC(__kCFStringTypeID, format) || __CFStrIsMutable(format) ||
++        !__CFStrHasContentsDeallocator(format))
++        return NULL;
++    CFAllocatorContext context = {0};
++    CFAllocatorGetContext(__CFStrContentsDeallocator(format), &context);
++    return context.deallocate == freePluralFormatCharacters ? context.info : NULL;
++}
++
++CF_PRIVATE CFStringRef _CFStringCopyWithFomatStringConfiguration(CFStringRef format, CFDictionaryRef configuration) {
++    CFIndex length = CFStringGetLength(format);
++    if (!length) return NULL;
++    UniChar *characters = calloc((size_t)length, sizeof(*characters));
++    if (!characters) return NULL;
++    CFStringGetCharacters(format, CFRangeMake(0, length), characters);
++
++    // Tie the configuration to the immutable format's character storage.
++    CFAllocatorContext context = {
++        .info = (void *)configuration,
++        .retain = CFRetain,
++        .release = CFRelease,
++        .deallocate = freePluralFormatCharacters,
++    };
++    CFAllocatorRef storage = CFAllocatorCreate(kCFAllocatorSystemDefault, &context);
++    if (!storage) {
++        free(characters);
++        return NULL;
++    }
++    CFStringRef copy = CFStringCreateWithCharactersNoCopy(kCFAllocatorSystemDefault, characters, length, storage);
++    CFRelease(storage);
++    return copy;
++}
++
+ static void __CFStringDeallocate(CFTypeRef cf) {
+     CFStringRef str = (CFStringRef)cf;
+ 
+@@ -5937,6 +5975,78 @@ void _CFStringAppendFormatAndArgumentsAux(CFMutableStringRef outputString, CFStr
+     _CFStringAppendFormatAndArgumentsAux2(outputString, copyDescFunc, NULL, formatOptions, formatString, args);
+ }
+     
++static CFDictionaryRef pluralRuleForKey(CFDictionaryRef configuration, CFStringRef key, CFFormatSpec *spec) {
++    if (!configuration || !key) return NULL;
++    CFDictionaryRef entries = CFDictionaryGetValue(configuration, CFSTR("rules"));
++    CFDictionaryRef rule = entries ? CFDictionaryGetValue(entries, key) : NULL;
++    if (!rule || CFGetTypeID(rule) != CFDictionaryGetTypeID()) return NULL;
++    CFTypeRef kind = CFDictionaryGetValue(rule, CFSTR("NSStringFormatSpecTypeKey"));
++    CFStringRef type = CFDictionaryGetValue(rule, CFSTR("NSStringFormatValueTypeKey"));
++    CFTypeRef other = CFDictionaryGetValue(rule, CFSTR("other"));
++    if (!kind || !CFEqual(kind, CFSTR("NSStringPluralRuleType")) ||
++        !type || CFGetTypeID(type) != CFStringGetTypeID() || !other || CFGetTypeID(other) != CFStringGetTypeID())
++        return NULL;
++
++    char code[5] = {0};
++    if (!CFStringGetCString(type, code, sizeof(code), kCFStringEncodingASCII) ||
++        !code[0] || strspn(code, "hlLzjtduifFeEgG") != strlen(code))
++        return NULL;
++    CFFormatSpec parsed = {0};
++    SInt32 offset = 0;
++    SInt32 length = (SInt32)strlen(code);
++    __CFParseFormatSpec(NULL, (const uint8_t *)code, &offset, length, &parsed, NULL);
++    if (offset != length || (parsed.type != CFFormatLongType && parsed.type != CFFormatDoubleType))
++        return NULL;
++    spec->size = parsed.size;
++    spec->type = parsed.type;
++    spec->numericFormatStyle = parsed.numericFormatStyle;
++    return rule;
++}
++
++static CFStringRef pluralVariant(CFDictionaryRef rule, CFDictionaryRef configuration,
++                                 const CFFormatSpec *spec, const CFPrintValue *value) {
++    CFStringRef language = CFDictionaryGetValue(configuration, CFSTR("language"));
++    CFLocaleRef currentLocale = NULL;
++    if (!language) {
++        currentLocale = CFLocaleCopyCurrent();
++        language = CFLocaleGetIdentifier(currentLocale);
++    }
++    char identifier[ULOC_FULLNAME_CAPACITY] = "";
++    if (language)
++        CFStringGetCString(language, identifier, sizeof(identifier), kCFStringEncodingUTF8);
++    if (currentLocale) CFRelease(currentLocale);
++
++    double number;
++    if (value->type == CFFormatDoubleType) {
++#if LONG_DOUBLE_SUPPORT
++        number = value->size == CFFormatSize16 ? value->value.longDoubleValue : value->value.doubleValue;
++#else
++        number = value->value.doubleValue;
++#endif
++    } else if (spec->numericFormatStyle & CFFormatStyleUnsigned) {
++        number = value->size == CFFormatSize8 ? (double)(uint64_t)value->value.int64Value :
++            (double)(uint32_t)value->value.int64Value;
++    } else {
++        number = (double)value->value.int64Value;
++    }
++    UErrorCode status = U_ZERO_ERROR;
++    UPluralRules *rules = uplrules_open(identifier, &status);
++    CFStringRef variant = NULL;
++    if (U_SUCCESS(status) && rules) {
++        UChar keyword[16];
++        int32_t length = uplrules_select(rules, number, keyword, 16, &status);
++        if (U_SUCCESS(status) && length > 0 && length < 16) {
++            CFStringRef key = CFStringCreateWithCharacters(NULL, keyword, length);
++            if (key) {
++                variant = CFDictionaryGetValue(rule, key);
++                CFRelease(key);
++            }
++        }
++    }
++    if (rules) uplrules_close(rules);
++    return variant && CFGetTypeID(variant) == CFStringGetTypeID() ? variant : CFDictionaryGetValue(rule, CFSTR("other"));
++}
++
+ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFStringRef (*copyDescFunc)(void *, const void *), CFStringRef (*contextDescFunc)(void *, const void *, const void *, bool, bool *), CFDictionaryRef formatOptions, CFDictionaryRef stringsDictConfig, CFStringRef formatString, CFIndex initialArgPosition, const void *origValues, CFIndex originalValuesSize, va_list args) {
+     SInt32 numSpecs, sizeSpecs, sizeArgNum, formatIdx, curSpec, argNum;
+     CFIndex formatLen;
+@@ -5967,6 +6077,8 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+     configs = NULL;
+ 
+ 
++    if (!stringsDictConfig && !origValues)
++        stringsDictConfig = _CFStringGetFormatSpecifierConfiguration(formatString);
+     formatLen = CFStringGetLength(formatString);
+     if (!CF_IS_OBJC(__kCFStringTypeID, formatString)) {
+         __CFAssertIsString(formatString);
+@@ -6022,6 +6134,17 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+ 	    CFStringRef configKey = NULL;
+ 	    newFmtIdx++;	/* Skip % */
+ 	    __CFParseFormatSpec(uformat, cformat, &newFmtIdx, formatLen, &(specs[curSpec]), &configKey);
++            if (specs[curSpec].flags & kCFStringFormatExternalSpecFlag) {
++                CFDictionaryRef rule = numConfigs < INT8_MAX ?
++                    pluralRuleForKey(stringsDictConfig, configKey, &specs[curSpec]) : NULL;
++                if (rule) {
++                    specs[curSpec].configDictIndex = numConfigs;
++                    configs[numConfigs++] = rule;
++                } else {
++                    specs[curSpec].type = 0;
++                }
++            }
++            if (configKey) CFRelease(configKey);
+             if (CFFormatLiteralType == specs[curSpec].type) {
+ 		specs[curSpec].loc = formatIdx + 1;
+ 		specs[curSpec].len = 1;
+@@ -6052,25 +6175,8 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+     /* Compute values array */
+     argNum = initialArgPosition;
+     for (curSpec = 0; curSpec < numSpecs; curSpec++) {
+-	SInt32 newMaxArgNum;
+ 	if (0 == specs[curSpec].type) continue;
+ 	if (CFFormatLiteralType == specs[curSpec].type) continue;
+-	newMaxArgNum = sizeArgNum;
+-	if (newMaxArgNum < specs[curSpec].mainArgNum) {
+-	    newMaxArgNum = specs[curSpec].mainArgNum;
+-	}
+-	if (newMaxArgNum < specs[curSpec].precArgNum) {
+-	    newMaxArgNum = specs[curSpec].precArgNum;
+-	}
+-	if (newMaxArgNum < specs[curSpec].widthArgNum) {
+-	    newMaxArgNum = specs[curSpec].widthArgNum;
+-	}
+-	if (sizeArgNum < newMaxArgNum) {
+-	    if (specs != localSpecsBuffer) CFAllocatorDeallocate(tmpAlloc, specs);
+-	    if (values != localValuesBuffer) CFAllocatorDeallocate(tmpAlloc, values);
+-	    if (formatChars && (formatChars != localFormatBuffer)) CFAllocatorDeallocate(tmpAlloc, formatChars);
+-	    return;  // more args than we expected!
+-	}
+ 	/* It is actually incorrect to reorder some specs and not all; we just do some random garbage here */
+ 	if (-2 == specs[curSpec].widthArgNum) {
+ 	    specs[curSpec].widthArgNum = argNum++;
+@@ -6082,6 +6188,12 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+ 	    specs[curSpec].mainArgNum = argNum++;
+ 	}
+ 
++        if (specs[curSpec].mainArgNum < 0 || specs[curSpec].mainArgNum >= sizeArgNum ||
++            specs[curSpec].widthArgNum >= sizeArgNum || specs[curSpec].precArgNum >= sizeArgNum) {
++            specs[curSpec].type = 0;
++            specs[curSpec].widthArgNum = specs[curSpec].precArgNum = -1;
++            continue;
++        }
+ 	values[specs[curSpec].mainArgNum].size = specs[curSpec].size;
+ 	values[specs[curSpec].mainArgNum].type = specs[curSpec].type;
+ 
+@@ -6097,8 +6209,20 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+     }
+ 
+     /* Collect the arguments in correct type from vararg list */
++    if (originalValues) {
++        for (curSpec = 0; curSpec < numSpecs; curSpec++) {
++            CFFormatSpec *spec = &specs[curSpec];
++            if (spec->type && spec->type != CFFormatLiteralType &&
++                (spec->type != originalValues[spec->mainArgNum].type ||
++                 (spec->widthArgNum >= 0 && originalValues[spec->widthArgNum].type != CFFormatLongType) ||
++                 (spec->precArgNum >= 0 && originalValues[spec->precArgNum].type != CFFormatLongType))) {
++                spec->type = 0;
++                spec->widthArgNum = spec->precArgNum = -1;
++            }
++        }
++        memcpy(values, originalValues, sizeArgNum * sizeof(*values));
++    } else {
+     for (argNum = 0; argNum < sizeArgNum; argNum++) {
+-	if ((NULL != originalValues) && (0 == values[argNum].type)) values[argNum] = originalValues[argNum];
+ 	switch (values[argNum].type) {
+ 	case 0:
+ 	case CFFormatLiteralType:
+@@ -6142,6 +6266,7 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+ 	}
+     }
+     va_end(args);
++    }
+ 
+     /* Format the pieces together */
+ 
+@@ -6177,6 +6302,14 @@ static void __CFStringAppendFormatCore(CFMutableStringRef outputString, CFString
+ 	    hasPrecision = true;
+ 	}
+ 
++        if (specs[curSpec].type && specs[curSpec].configDictIndex >= 0) {
++            CFStringRef variant = pluralVariant(configs[specs[curSpec].configDictIndex], stringsDictConfig,
++                                                &specs[curSpec], &values[specs[curSpec].mainArgNum]);
++            __CFStringAppendFormatCore(outputString, copyDescFunc, contextDescFunc, formatOptions, NULL,
++                                       variant, specs[curSpec].mainArgNum, values, sizeArgNum, copiedArgs);
++            continue;
++        }
++
+ 	switch (specs[curSpec].type) {
+ 	case CFFormatLongType:
+ 	case CFFormatDoubleType:
+diff --git a/CFBundle_Strings.c b/CFBundle_Strings.c
+index da382ea8c790484f2fa0503c497cb79ba0e82d5d..2615f00d97c71a2db127cc6dc9b38b68cacb7ec7 100644
+--- a/CFBundle_Strings.c
++++ b/CFBundle_Strings.c
+@@ -38,6 +38,76 @@
+ #pragma mark Localized Strings
+ 
+ 
++typedef struct {
++    CFMutableDictionaryRef table;
++    CFStringRef language;
++} PluralStringTable;
++
++static void addPluralString(const void *key, const void *value, void *context) {
++    PluralStringTable *info = context;
++    if (CFGetTypeID(key) != CFStringGetTypeID() || CFGetTypeID(value) != CFDictionaryGetTypeID())
++        return;
++    CFStringRef format = CFDictionaryGetValue(value, CFSTR("NSStringLocalizedFormatKey"));
++    if (!format || CFGetTypeID(format) != CFStringGetTypeID())
++        return;
++
++    const void *keys[] = {CFSTR("rules"), CFSTR("language")};
++    const void *values[] = {value, info->language};
++    CFDictionaryRef configuration = CFDictionaryCreate(NULL, keys, values, info->language ? 2 : 1,
++        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    if (!configuration)
++        return;
++    CFStringRef configured = _CFStringCopyWithFomatStringConfiguration(format, configuration);
++    if (configured) {
++        CFDictionarySetValue(info->table, key, configured);
++        CFRelease(configured);
++    }
++    CFRelease(configuration);
++}
++
++static CFDictionaryRef mergePluralStrings(CFBundleRef bundle, CFDictionaryRef normal,
++                                          CFStringRef table, CFStringRef localization) {
++    CFURLRef url = localization ?
++        CFBundleCopyResourceURLForLocalization(bundle, table, _CFBundleStringDictTableType, NULL, localization) :
++        CFBundleCopyResourceURL(bundle, table, _CFBundleStringDictTableType, NULL);
++    if (!url)
++        return normal;
++
++    CFDataRef data = NULL;
++#pragma GCC diagnostic push
++#pragma GCC diagnostic ignored "-Wdeprecated"
++    CFURLCreateDataAndPropertiesFromResource(kCFAllocatorSystemDefault, url, &data, NULL, NULL, NULL);
++#pragma GCC diagnostic pop
++    CFPropertyListRef entries = data ? CFPropertyListCreateWithData(CFGetAllocator(bundle), data,
++        kCFPropertyListImmutable, NULL, NULL) : NULL;
++    if (data) CFRelease(data);
++    if (entries && CFGetTypeID(entries) == CFDictionaryGetTypeID()) {
++        CFURLRef directory = CFURLCreateCopyDeletingLastPathComponent(NULL, url);
++        CFStringRef component = directory ? CFURLCopyLastPathComponent(directory) : NULL;
++        CFStringRef language = NULL;
++        if (component && CFStringHasSuffix(component, CFSTR(".lproj")) &&
++            !CFEqual(component, CFSTR("Base.lproj")))
++            language = CFStringCreateWithSubstring(NULL, component,
++                CFRangeMake(0, CFStringGetLength(component) - 6));
++        CFMutableDictionaryRef merged = normal ?
++            CFDictionaryCreateMutableCopy(CFGetAllocator(bundle), 0, normal) :
++            CFDictionaryCreateMutable(CFGetAllocator(bundle), 0, &kCFTypeDictionaryKeyCallBacks,
++                                      &kCFTypeDictionaryValueCallBacks);
++        if (merged) {
++            PluralStringTable info = {merged, language ?: CFBundleGetDevelopmentRegion(bundle)};
++            CFDictionaryApplyFunction(entries, addPluralString, &info);
++            if (normal) CFRelease(normal);
++            normal = merged;
++        }
++        if (language) CFRelease(language);
++        if (component) CFRelease(component);
++        if (directory) CFRelease(directory);
++    }
++    if (entries) CFRelease(entries);
++    CFRelease(url);
++    return normal;
++}
++
+ CF_EXPORT CFStringRef CFBundleCopyLocalizedString(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName) {
+     return CFBundleCopyLocalizedStringForLocalization(bundle, key, value, tableName, NULL);
+ }
+@@ -98,6 +168,7 @@ CF_EXPORT CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bun
+             if (nameForSharing) CFRelease(nameForSharing);
+             if (tableURL) CFRelease(tableURL);
+         }
++        stringTable = mergePluralStrings(bundle, stringTable, tableName, localizationName);
+         if (!stringTable) stringTable = CFDictionaryCreate(CFGetAllocator(bundle), NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+         
+         if ((!CFStringHasSuffix(tableName, CFSTR(".nocache")) || !_CFExecutableLinkedOnOrAfter(CFSystemVersionLeopard)) && localizationName == NULL) {

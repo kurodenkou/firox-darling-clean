@@ -109,11 +109,6 @@ void* dsBuildListFromPathAlloc(void) {
     return NULL;
 }
 
-void* dsBuildListFromStrings(void) {
-    if (verbose) puts("STUB: dsBuildListFromStrings called");
-    return NULL;
-}
-
 void* dsBuildListFromStringsAlloc(void) {
     if (verbose) puts("STUB: dsBuildListFromStringsAlloc called");
     return NULL;
@@ -121,26 +116,6 @@ void* dsBuildListFromStringsAlloc(void) {
 
 void* dsBuildListFromStringsAllocV(void) {
     if (verbose) puts("STUB: dsBuildListFromStringsAllocV called");
-    return NULL;
-}
-
-void* dsCloseAttributeList(void) {
-    if (verbose) puts("STUB: dsCloseAttributeList called");
-    return NULL;
-}
-
-void* dsCloseAttributeValueList(void) {
-    if (verbose) puts("STUB: dsCloseAttributeValueList called");
-    return NULL;
-}
-
-void* dsCloseDirNode(void) {
-    if (verbose) puts("STUB: dsCloseDirNode called");
-    return NULL;
-}
-
-void* dsCloseDirService(void) {
-    if (verbose) puts("STUB: dsCloseDirService called");
     return NULL;
 }
 
@@ -194,21 +169,6 @@ void* dsCreateRecordAndOpen(void) {
     return NULL;
 }
 
-void* dsDataBufferAllocate(void) {
-    if (verbose) puts("STUB: dsDataBufferAllocate called");
-    return NULL;
-}
-
-void* dsDataBufferDeAllocate(void) {
-    if (verbose) puts("STUB: dsDataBufferDeAllocate called");
-    return NULL;
-}
-
-void* dsDataListAllocate(void) {
-    if (verbose) puts("STUB: dsDataListAllocate called");
-    return NULL;
-}
-
 void* dsDataListCopyList(void) {
     if (verbose) puts("STUB: dsDataListCopyList called");
     return NULL;
@@ -216,11 +176,6 @@ void* dsDataListCopyList(void) {
 
 void* dsDataListDeAllocate(void) {
     if (verbose) puts("STUB: dsDataListDeAllocate called");
-    return NULL;
-}
-
-void* dsDataListDeallocate(void) {
-    if (verbose) puts("STUB: dsDataListDeallocate called");
     return NULL;
 }
 
@@ -284,16 +239,6 @@ void* dsDataNodeAllocateBlock(void) {
     return NULL;
 }
 
-void* dsDataNodeAllocateString(void) {
-    if (verbose) puts("STUB: dsDataNodeAllocateString called");
-    return NULL;
-}
-
-void* dsDataNodeDeAllocate(void) {
-    if (verbose) puts("STUB: dsDataNodeDeAllocate called");
-    return NULL;
-}
-
 void* dsDataNodeGetLength(void) {
     if (verbose) puts("STUB: dsDataNodeGetLength called");
     return NULL;
@@ -309,21 +254,6 @@ void* dsDataNodeSetLength(void) {
     return NULL;
 }
 
-void* dsDeallocAttributeEntry(void) {
-    if (verbose) puts("STUB: dsDeallocAttributeEntry called");
-    return NULL;
-}
-
-void* dsDeallocAttributeValueEntry(void) {
-    if (verbose) puts("STUB: dsDeallocAttributeValueEntry called");
-    return NULL;
-}
-
-void* dsDeallocRecordEntry(void) {
-    if (verbose) puts("STUB: dsDeallocRecordEntry called");
-    return NULL;
-}
-
 void* dsDeleteRecord(void) {
     if (verbose) puts("STUB: dsDeleteRecord called");
     return NULL;
@@ -331,11 +261,6 @@ void* dsDeleteRecord(void) {
 
 void* dsDoAttributeValueSearch(void) {
     if (verbose) puts("STUB: dsDoAttributeValueSearch called");
-    return NULL;
-}
-
-void* dsDoAttributeValueSearchWithData(void) {
-    if (verbose) puts("STUB: dsDoAttributeValueSearchWithData called");
     return NULL;
 }
 
@@ -369,23 +294,8 @@ void* dsFillAuthBuffer(void) {
     return NULL;
 }
 
-void* dsFindDirNodes(void) {
-    if (verbose) puts("STUB: dsFindDirNodes called");
-    return NULL;
-}
-
 void* dsFlushRecord(void) {
     if (verbose) puts("STUB: dsFlushRecord called");
-    return NULL;
-}
-
-void* dsGetAttributeEntry(void) {
-    if (verbose) puts("STUB: dsGetAttributeEntry called");
-    return NULL;
-}
-
-void* dsGetAttributeValue(void) {
-    if (verbose) puts("STUB: dsGetAttributeValue called");
     return NULL;
 }
 
@@ -424,11 +334,6 @@ void* dsGetDirNodeList(void) {
     return NULL;
 }
 
-void* dsGetDirNodeName(void) {
-    if (verbose) puts("STUB: dsGetDirNodeName called");
-    return NULL;
-}
-
 void* dsGetNextAttributeEntry(void) {
     if (verbose) puts("STUB: dsGetNextAttributeEntry called");
     return NULL;
@@ -464,38 +369,13 @@ void* dsGetRecordAttributeValueByValue(void) {
     return NULL;
 }
 
-void* dsGetRecordEntry(void) {
-    if (verbose) puts("STUB: dsGetRecordEntry called");
-    return NULL;
-}
-
 void* dsGetRecordList(void) {
     if (verbose) puts("STUB: dsGetRecordList called");
     return NULL;
 }
 
-void* dsGetRecordNameFromEntry(void) {
-    if (verbose) puts("STUB: dsGetRecordNameFromEntry called");
-    return NULL;
-}
-
 void* dsGetRecordReferenceInfo(void) {
     if (verbose) puts("STUB: dsGetRecordReferenceInfo called");
-    return NULL;
-}
-
-void* dsGetRecordTypeFromEntry(void) {
-    if (verbose) puts("STUB: dsGetRecordTypeFromEntry called");
-    return NULL;
-}
-
-void* dsOpenDirNode(void) {
-    if (verbose) puts("STUB: dsOpenDirNode called");
-    return NULL;
-}
-
-void* dsOpenDirService(void) {
-    if (verbose) puts("STUB: dsOpenDirService called");
     return NULL;
 }
 
@@ -581,10 +461,5 @@ void* dsUnRegisterCustomMemory(void) {
 
 void* dsUnRegisterCustomThread(void) {
     if (verbose) puts("STUB: dsUnRegisterCustomThread called");
-    return NULL;
-}
-
-void* dsVerifyDirRefNum(void) {
-    if (verbose) puts("STUB: dsVerifyDirRefNum called");
     return NULL;
 }

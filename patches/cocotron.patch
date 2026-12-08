@@ -1056,10 +1056,10 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..7d9263704250f95c0c15c844ee14370c
  
 diff --git a/AppKit/NSAssetCatalog.h b/AppKit/NSAssetCatalog.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0afe7776fea6a19c46405cb157262bda30780fd1
+index 0000000000000000000000000000000000000000..b64e3ecdbfd5ef2c22d2113eb7beeb0caf0bf32e
 --- /dev/null
 +++ b/AppKit/NSAssetCatalog.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,16 @@
 +#import <Foundation/Foundation.h>
 +#import <CoreFoundation/CFByteOrder.h>
 +#include <string.h>
@@ -1071,15 +1071,17 @@ index 0000000000000000000000000000000000000000..0afe7776fea6a19c46405cb157262bda
 +    return CFSwapInt32LittleToHost(value);
 +}
 +
++typedef id (^NSAssetCatalogDecoder)(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale);
++
 +__attribute__((visibility("hidden")))
 +id NSAssetCatalogFindRendition(NSBundle *bundle, NSString *name,
-+    id (^decode)(const uint8_t *payload, NSUInteger length));
++    NSAssetCatalogDecoder decode);
 diff --git a/AppKit/NSAssetCatalog.m b/AppKit/NSAssetCatalog.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..72c50a1d6daf54747a1fed526c26c7cd22561185
+index 0000000000000000000000000000000000000000..409fe663c877b9e210c71303aee4c68f21dd055b
 --- /dev/null
 +++ b/AppKit/NSAssetCatalog.m
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,269 @@
 +#import "NSAssetCatalog.h"
 +
 +static uint32_t ReadBig32(const uint8_t *bytes)
@@ -1171,20 +1173,96 @@ index 0000000000000000000000000000000000000000..72c50a1d6daf54747a1fed526c26c7cd
 +    return nil;
 +}
 +
-+static id DecodeRendition(CatalogBlock block, id (^decode)(const uint8_t *, NSUInteger))
++static CatalogBlock RenditionPayload(CatalogBlock block, CatalogBlock *metadata)
 +{
 +    const NSUInteger headerSize = 184;
 +    if (block.length < headerSize || memcmp(block.bytes, "ISTC", 4))
-+        return nil;
++        return (CatalogBlock){0};
 +    NSUInteger metadataLength = NSAssetCatalogReadLittle32(block.bytes + 168);
 +    NSUInteger payloadLength = NSAssetCatalogReadLittle32(block.bytes + 180);
 +    if (metadataLength > block.length - headerSize ||
 +        payloadLength > block.length - headerSize - metadataLength)
-+        return nil;
-+    return decode(block.bytes + headerSize + metadataLength, payloadLength);
++        return (CatalogBlock){0};
++    if (metadata)
++        *metadata = (CatalogBlock){block.bytes + headerSize, metadataLength};
++    return (CatalogBlock){block.bytes + headerSize + metadataLength, payloadLength};
 +}
 +
-+static id FindFacet(CatalogStore store, NSData *name, id (^decode)(const uint8_t *, NSUInteger))
++static CatalogBlock FindLinkedAtlas(CatalogStore store, CatalogBlock tokens)
++{
++    CatalogBlock format = NamedBlock(store, "KEYFORMAT");
++    if (format.length < 12 || memcmp(format.bytes, "tmfk", 4))
++        return (CatalogBlock){0};
++    uint32_t count = NSAssetCatalogReadLittle32(format.bytes + 8);
++    if (!count || count > (format.length - 12) / 4)
++        return (CatalogBlock){0};
++
++    NSMutableData *keyData = [NSMutableData dataWithLength:(NSUInteger)count * 2];
++    uint8_t *target = [keyData mutableBytes];
++    for (NSUInteger offset = 0; offset + 4 <= tokens.length; offset += 4) {
++        const uint8_t *token = tokens.bytes + offset;
++        uint16_t attribute = Read16(token, YES);
++        if (!attribute)
++            break;
++        BOOL found = NO;
++        for (uint32_t i = 0; i < count; ++i) {
++            if (NSAssetCatalogReadLittle32(format.bytes + 12 + (NSUInteger)i * 4) == attribute) {
++                memcpy(target + (NSUInteger)i * 2, token + 2, 2);
++                found = YES;
++                break;
++            }
++        }
++        if (!found)
++            return (CatalogBlock){0};
++    }
++
++    __block CatalogBlock payload = {0};
++    VisitTree(store, "RENDITIONS", ^id(CatalogBlock key, CatalogBlock block) {
++        if (key.length != [keyData length] || memcmp(key.bytes, [keyData bytes], key.length))
++            return nil;
++        payload = RenditionPayload(block, NULL);
++        return @YES;
++    });
++    return payload;
++}
++
++static id DecodeRendition(CatalogStore store, CatalogBlock block, NSAssetCatalogDecoder decode)
++{
++    CatalogBlock metadata = {0};
++    CatalogBlock payload = RenditionPayload(block, &metadata);
++    if (!payload.bytes)
++        return nil;
++    CGFloat scale = NSAssetCatalogReadLittle32(block.bytes + 20) / 100.0;
++    if (scale <= 0)
++        scale = 1;
++    if (payload.length)
++        return decode(payload.bytes, payload.length, NSZeroRect, scale);
++
++    // An internal link points to a rectangle in a packed atlas.
++    for (NSUInteger offset = 0; metadata.length - offset >= 8;) {
++        const uint8_t *tag = metadata.bytes + offset;
++        NSUInteger size = NSAssetCatalogReadLittle32(tag + 4);
++        offset += 8;
++        if (size > metadata.length - offset)
++            return nil;
++        if (NSAssetCatalogReadLittle32(tag) == 1010 && size >= 30) {
++            const uint8_t *link = tag + 8;
++            if (memcmp(link, "KLNI", 4))
++                return nil;
++            NSRect crop = NSMakeRect(NSAssetCatalogReadLittle32(link + 8), NSAssetCatalogReadLittle32(link + 12),
++                NSAssetCatalogReadLittle32(link + 16), NSAssetCatalogReadLittle32(link + 20));
++            NSUInteger tokenLength = NSAssetCatalogReadLittle32(link + 26);
++            if (NSIsEmptyRect(crop) || !tokenLength || tokenLength > size - 30 || tokenLength % 4)
++                return nil;
++            CatalogBlock atlas = FindLinkedAtlas(store, (CatalogBlock){link + 30, tokenLength});
++            return atlas.length ? decode(atlas.bytes, atlas.length, crop, scale) : nil;
++        }
++        offset += size;
++    }
++    return nil;
++}
++
++static id FindFacet(CatalogStore store, NSData *name, NSAssetCatalogDecoder decode)
 +{
 +    const uint16_t identifierAttribute = 17;
 +    NSUInteger nameLength = [name length];
@@ -1217,7 +1295,7 @@ index 0000000000000000000000000000000000000000..72c50a1d6daf54747a1fed526c26c7cd
 +            return VisitTree(store, "RENDITIONS", ^id(CatalogBlock key, CatalogBlock rendition) {
 +                if (key.length < (i + 1) * 2 || Read16(key.bytes + i * 2, YES) != value)
 +                    return nil;
-+                return DecodeRendition(rendition, decode);
++                return DecodeRendition(store, rendition, decode);
 +            });
 +        }
 +    }
@@ -1225,7 +1303,7 @@ index 0000000000000000000000000000000000000000..72c50a1d6daf54747a1fed526c26c7cd
 +}
 +
 +id NSAssetCatalogFindRendition(NSBundle *bundle, NSString *name,
-+    id (^decode)(const uint8_t *payload, NSUInteger length))
++    NSAssetCatalogDecoder decode)
 +{
 +    const NSUInteger nameOffset = 40, nameCapacity = 128;
 +    NSData *encodedName = [name dataUsingEncoding: NSUTF8StringEncoding];
@@ -1267,7 +1345,7 @@ index 0000000000000000000000000000000000000000..72c50a1d6daf54747a1fed526c26c7cd
 +            memcmp(record + nameOffset, [encodedName bytes], nameLength))
 +            continue;
 +
-+        result = DecodeRendition(block, decode);
++        result = DecodeRendition(store, block, decode);
 +        if (result)
 +            return result;
 +    }
@@ -2767,7 +2845,7 @@ index c6641c540809c523b2a82948a5d574da609ee978..71428e9b54d337602099bc31b782aa10
  
  @end
 diff --git a/AppKit/NSColor.subproj/NSColor.m b/AppKit/NSColor.subproj/NSColor.m
-index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..06f75a53c7e3ea85daf50f48cd15b1b3ea20e258 100644
+index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..29b400db2bd831b362757c4f9205bd851fb46268 100644
 --- a/AppKit/NSColor.subproj/NSColor.m
 +++ b/AppKit/NSColor.subproj/NSColor.m
 @@ -17,8 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
@@ -2841,8 +2919,8 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..06f75a53c7e3ea85daf50f48cd15b1b3
 +
 ++ (NSColor *) colorNamed: (NSColorName) name bundle: (NSBundle *) bundle {
 +    return NSAssetCatalogFindRendition(bundle ?: [NSBundle mainBundle], name,
-+        ^id(const uint8_t *payload, NSUInteger length) {
-+            return CatalogColorRendition(payload, length);
++        ^id(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale) {
++            return NSIsEmptyRect(crop) ? CatalogColorRendition(payload, length) : nil;
 +        });
 +}
 +
@@ -3989,7 +4067,7 @@ index 50961015d71b34482da11835dc1f5c653fd10cd5..e78200553255f7a4a3ea1d23b74ef949
      return _focusStack;
  }
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
-index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6dd3d833c2 100644
+index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..6589982d6237b9bba3c2e745cb7b64c427eebb19 100644
 --- a/AppKit/NSImage.m
 +++ b/AppKit/NSImage.m
 @@ -23,12 +23,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -4570,7 +4648,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
  + (NSArray *) imageFileTypes {
      return [self imageUnfilteredFileTypes];
  }
-@@ -342,6 +898,97 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -342,6 +898,110 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      return result;
  }
  
@@ -4578,13 +4656,14 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
 +    return MIN(255, MAX(0, value));
 +}
 +
-+static NSBitmapImageRep *DecodeCatalogBitmap(const uint8_t *payload, NSUInteger length) {
++static NSBitmapImageRep *DecodeCatalogBitmap(const uint8_t *payload, NSUInteger length,
++                                            NSRect crop, CGFloat scale) {
 +    // Single-chunk Deepmap2, with an LZFSE-compressed adaptive predictor stream.
 +    if (length < 48 || memcmp(payload, "MLEC", 4) ||
 +        NSAssetCatalogReadLittle32(payload + 8) != 11 ||
 +        NSAssetCatalogReadLittle32(payload + 16) != 1 ||
 +        memcmp(payload + 32, "dmp2", 4) || payload[36] != 2 ||
-+        (payload[39] != 3 && payload[39] != 4))
++        (payload[39] < 2 || payload[39] > 4))
 +        return nil;
 +    NSUInteger chunkLength = NSAssetCatalogReadLittle32(payload + 24);
 +    NSUInteger compressedLength = NSAssetCatalogReadLittle32(payload + 44);
@@ -4596,10 +4675,18 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
 +    NSUInteger height = payload[42] | ((NSUInteger)payload[43] << 8);
 +    if (!width || !height || width > 4096 || height > 4096)
 +        return nil;
-+    BOOL hasAlpha = payload[39] == 4;
++    if (NSIsEmptyRect(crop))
++        crop = NSMakeRect(0, 0, width, height);
++    if (NSMaxX(crop) > width || NSMaxY(crop) > height)
++        return nil;
++    NSUInteger cropX = NSMinX(crop), cropY = height - NSMaxY(crop);
++    NSUInteger cropWidth = NSWidth(crop), cropHeight = NSHeight(crop);
++    BOOL grayscale = payload[39] == 2;
++    BOOL hasAlpha = grayscale || payload[39] == 4;
++    NSUInteger channels = grayscale ? 1 : 3;
 +    NSUInteger pixels = width * height;
 +    NSUInteger alphaSize = hasAlpha ? pixels : 0;
-+    NSUInteger channelCount = pixels * 3;
++    NSUInteger channelCount = pixels * channels;
 +    NSUInteger expectedSize = alphaSize + height + channelCount * 2;
 +    NSMutableData *storage = [NSMutableData dataWithLength: expectedSize + 32];
 +    uint8_t *data = [storage mutableBytes];
@@ -4616,47 +4703,51 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
 +            return nil;
 +
 +    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
-+        pixelsWide: width pixelsHigh: height bitsPerSample: 8 samplesPerPixel: 4
++        pixelsWide: cropWidth pixelsHigh: cropHeight bitsPerSample: 8 samplesPerPixel: 4
 +        hasAlpha: YES isPlanar: NO colorSpaceName: NSCalibratedRGBColorSpace
-+        bitmapFormat: NSAlphaNonpremultipliedBitmapFormat bytesPerRow: width * 4
++        bitmapFormat: NSAlphaNonpremultipliedBitmapFormat bytesPerRow: cropWidth * 4
 +        bitsPerPixel: 32] autorelease];
 +    uint8_t *output = [rep bitmapData];
 +    if (!output)
 +        return nil;
 +
-+    NSMutableData *rows = [NSMutableData dataWithLength: width * 6 * sizeof(int16_t)];
++    [rep setSize:NSMakeSize(cropWidth / scale, cropHeight / scale)];
++    NSMutableData *rows = [NSMutableData dataWithLength: width * channels * 2 * sizeof(int16_t)];
 +    int16_t *previous = [rows mutableBytes];
-+    int16_t *current = previous + width * 3;
++    int16_t *current = previous + width * channels;
 +    int chromaFactor = payload[37] == 0 ? 1 : 2;
 +    for (NSUInteger y = 0; y < height; y++) {
 +        for (NSUInteger x = 0; x < width; x++) {
 +            NSUInteger pixel = y * width + x;
-+            NSUInteger col = x * 3;
++            NSUInteger col = x * channels;
 +            uint8_t predictor = predictors[y];
-+            BOOL preferLeft = x && abs(previous[col] - previous[col - 3]) <=
-+                                   abs(current[col - 3] - previous[col - 3]);
-+            for (NSUInteger channel = 0; channel < 3; channel++) {
++            BOOL preferLeft = x && abs(previous[col] - previous[col - channels]) <=
++                                   abs(current[col - channels] - previous[col - channels]);
++            for (NSUInteger channel = 0; channel < channels; channel++) {
 +                NSUInteger index = col + channel;
-+                NSUInteger offset = pixel * 3 + channel;
++                NSUInteger offset = pixel * channels + channel;
 +                int encoded = (high[offset] << 8) | low[offset];
 +                int value = (encoded & 1) ? -(encoded >> 1) : encoded >> 1;
 +                if (predictor == 3)
 +                    value += previous[index];
 +                else if (x && predictor == 1)
-+                    value += preferLeft ? current[index - 3] : previous[index];
++                    value += preferLeft ? current[index - channels] : previous[index];
 +                else if (x && predictor == 2)
-+                    value += current[index - 3];
++                    value += current[index - channels];
 +                else if (x && predictor == 4)
-+                    value += (current[index - 3] + previous[index] + 1) / 2;
++                    value += (current[index - channels] + previous[index] + 1) / 2;
 +                current[index] = (int16_t)value;
 +            }
-+            int co = current[col + 1] * chromaFactor;
-+            int cg = current[col + 2] * chromaFactor;
++            if (x < cropX || x >= cropX + cropWidth || y < cropY || y >= cropY + cropHeight)
++                continue;
++            NSUInteger destination = ((y - cropY) * cropWidth + x - cropX) * 4;
++            int co = grayscale ? 0 : current[col + 1] * chromaFactor;
++            int cg = grayscale ? 0 : current[col + 2] * chromaFactor;
 +            int base = current[col] - cg / 2;
-+            output[pixel * 4] = CatalogChannel(base - co / 2);
-+            output[pixel * 4 + 1] = CatalogChannel(base + cg);
-+            output[pixel * 4 + 2] = CatalogChannel(base + co - co / 2);
-+            output[pixel * 4 + 3] = hasAlpha ? data[pixel] : 255;
++            output[destination] = CatalogChannel(base - co / 2);
++            output[destination + 1] = CatalogChannel(base + cg);
++            output[destination + 2] = CatalogChannel(base + co - co / 2);
++            output[destination + 3] = hasAlpha ? data[pixel] : 255;
 +        }
 +        int16_t *swap = previous;
 +        previous = current;
@@ -4668,21 +4759,21 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
  + imageNamed: (NSString *) name {
      if (name == nil)
          return nil;
-@@ -358,14 +1005,45 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -358,14 +1018,45 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
              if (path != nil) {
                  image = [[[NSImage alloc] initWithContentsOfFile: path]
                          autorelease];
 +            }
 +            if (!image) {
-+                id (^decodeImage)(const uint8_t *, NSUInteger) =
-+                    ^id(const uint8_t *payload, NSUInteger length) {
-+                        NSBitmapImageRep *bitmap = DecodeCatalogBitmap(payload, length);
++                NSAssetCatalogDecoder decodeImage =
++                    ^id(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale) {
++                        NSBitmapImageRep *bitmap = DecodeCatalogBitmap(payload, length, crop, scale);
 +                        if (bitmap) {
 +                            NSImage *result = [[[self alloc] initWithSize: [bitmap size]] autorelease];
 +                            [result addRepresentation: bitmap];
 +                            return result;
 +                        }
-+                        if (length < 17 || memcmp(payload, "DWAR", 4))
++                        if (!NSIsEmptyRect(crop) || length < 17 || memcmp(payload, "DWAR", 4))
 +                            return nil;
 +                        NSUInteger pdfLength = NSAssetCatalogReadLittle32(payload + 8);
 +                        if (pdfLength < 5 || pdfLength > length - 12 || memcmp(payload + 12, "%PDF-", 5))
@@ -4717,7 +4808,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
      // Cocoa AppKit always returns the same shared cached image
      return image;
  }
-@@ -543,6 +1221,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -543,6 +1234,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  
  - (void) dealloc {
      [_name release];
@@ -4727,7 +4818,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
      [_backgroundColor release];
      [_representations release];
      [super dealloc];
-@@ -552,6 +1233,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -552,6 +1246,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      NSImage *result = NSCopyObject(self, 0, zone);
  
      result->_name = [_name copy];
@@ -4737,7 +4828,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
      result->_backgroundColor = [_backgroundColor copy];
      result->_representations = [_representations mutableCopy];
  
-@@ -897,6 +1581,61 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -897,6 +1594,61 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      return [_representations lastObject];
  }
  
@@ -4799,7 +4890,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
  - (void) recache {
      // This doesn't actually remove the cache, it just marks it as invalid
      // This is important because you can change the size of a drawn image
-@@ -1142,12 +1881,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -1142,12 +1894,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
            operation: (NSCompositingOperation) operation
             fraction: (CGFloat) fraction
  {
@@ -4822,7 +4913,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b1687fad572710e07ca5410067c62d6d
              retain] autorelease];
      NSImageRep *cachedRep = nil;
      CGContextRef context;
-@@ -1251,12 +1999,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -1251,12 +2012,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
       respectFlipped: (BOOL) respectFlipped
                   hints: (NSDictionary<NSString *, id> *) hints
  {
@@ -7758,10 +7849,10 @@ index 7180b0afab78ad552f2e7675fbdb54a6b11e035b..40d3069d92af022ae4d6cc3da8a826bd
  {
      return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 diff --git a/AppKit/NSStackView.m b/AppKit/NSStackView.m
-index 4c3afb3f674d577713f11d47b3f4b534e9fd19cb..1f3d91f98874e78019d42b62a930ac782cd7a0fd 100644
+index 4c3afb3f674d577713f11d47b3f4b534e9fd19cb..49d31d32e6a8b73882c4575d6eb69b093bf8bb9f 100644
 --- a/AppKit/NSStackView.m
 +++ b/AppKit/NSStackView.m
-@@ -18,9 +18,286 @@
+@@ -18,9 +18,322 @@
  */
  
  #import <AppKit/NSStackView.h>
@@ -7936,13 +8027,48 @@ index 4c3afb3f674d577713f11d47b3f4b534e9fd19cb..1f3d91f98874e78019d42b62a930ac78
 +    return views;
 +}
 +
-+- (NSSize)_measureViews:(NSArray *)views gaps:(CGFloat *)gaps {
++static NSSize arrangedSize(NSView *view, NSSize size, NSArray *constraints, NSStackView *stack) {
++    if ([view isKindOfClass:[NSStackView class]]) {
++        NSSize fitting = [view fittingSize];
++        if (fitting.width > 0)
++            size.width = fitting.width;
++        if (fitting.height > 0)
++            size.height = fitting.height;
++    }
++    NSLayoutPriority widthPriority = 0, heightPriority = 0;
++    for (NSLayoutConstraint *constraint in constraints) {
++        if (constraint.firstItem != view || constraint.relation != 0)
++            continue;
++        CGFloat dimension = constraint.constant;
++        if (constraint.secondItem) {
++            if (constraint.secondItem != stack)
++                continue;
++            if (constraint.secondAttribute == NSLayoutAttributeWidth)
++                dimension += NSWidth(stack.bounds) * constraint.multiplier;
++            else if (constraint.secondAttribute == NSLayoutAttributeHeight)
++                dimension += NSHeight(stack.bounds) * constraint.multiplier;
++            else
++                continue;
++        }
++        if (constraint.firstAttribute == NSLayoutAttributeWidth && constraint.priority >= widthPriority) {
++            size.width = MAX(0, dimension);
++            widthPriority = constraint.priority;
++        } else if (constraint.firstAttribute == NSLayoutAttributeHeight && constraint.priority >= heightPriority) {
++            size.height = MAX(0, dimension);
++            heightPriority = constraint.priority;
++        }
++    }
++    return size;
++}
++
++- (NSSize)_measureViews:(NSArray *)views constraints:(NSArray *)constraints
++                bounded:(BOOL)bounded gaps:(CGFloat *)gaps {
 +    BOOL vertical = _orientation == NSUserInterfaceLayoutOrientationVertical;
 +    CGFloat along = 0, cross = 0;
 +    *gaps = 0;
 +    for (NSUInteger i = 0; i < [views count]; i++) {
 +        NSView *view = views[i];
-+        NSSize size = [[_arrangedSizes objectForKey:view] sizeValue];
++        NSSize size = arrangedSize(view, [[_arrangedSizes objectForKey:view] sizeValue], constraints, bounded ? self : nil);
 +        along += vertical ? size.height : size.width;
 +        cross = MAX(cross, vertical ? size.width : size.height);
 +        if (i + 1 < [views count])
@@ -7953,7 +8079,7 @@ index 4c3afb3f674d577713f11d47b3f4b534e9fd19cb..1f3d91f98874e78019d42b62a930ac78
 +
 +- (NSSize)fittingSize {
 +    CGFloat gaps;
-+    NSSize measured = [self _measureViews:[self _viewsForLayout] gaps:&gaps];
++    NSSize measured = [self _measureViews:[self _viewsForLayout] constraints:[self constraints] bounded:NO gaps:&gaps];
 +    measured.width += gaps;
 +    BOOL vertical = _orientation == NSUserInterfaceLayoutOrientationVertical;
 +    return NSMakeSize((vertical ? measured.height : measured.width) + _edgeInsets.left + _edgeInsets.right,
@@ -7968,7 +8094,8 @@ index 4c3afb3f674d577713f11d47b3f4b534e9fd19cb..1f3d91f98874e78019d42b62a930ac78
 +    BOOL vertical = _orientation == NSUserInterfaceLayoutOrientationVertical;
 +    NSRect bounds = [self bounds];
 +    CGFloat gaps;
-+    NSSize measured = [self _measureViews:views gaps:&gaps];
++    NSArray *constraints = [self constraints];
++    NSSize measured = [self _measureViews:views constraints:constraints bounded:YES gaps:&gaps];
 +    CGFloat along = vertical ? NSHeight(bounds) - _edgeInsets.top - _edgeInsets.bottom
 +        : NSWidth(bounds) - _edgeInsets.left - _edgeInsets.right;
 +    CGFloat cross = vertical ? NSWidth(bounds) - _edgeInsets.left - _edgeInsets.right
@@ -7981,7 +8108,7 @@ index 4c3afb3f674d577713f11d47b3f4b534e9fd19cb..1f3d91f98874e78019d42b62a930ac78
 +        extraSpacing = excess / (count - 1);
 +    CGFloat cursor = vertical ? _edgeInsets.top : _edgeInsets.left;
 +    for (NSView *view in views) {
-+        NSSize size = [[_arrangedSizes objectForKey:view] sizeValue];
++        NSSize size = arrangedSize(view, [[_arrangedSizes objectForKey:view] sizeValue], constraints, self);
 +        CGFloat length = vertical ? size.height : size.width;
 +        CGFloat breadth = vertical ? size.width : size.height;
 +        if (along > 0 && _distribution == NSStackViewDistributionFillEqually)
@@ -10736,7 +10863,7 @@ index 59e8340003244c1d4b854d529c362e80b99c26de..64f8a718b7b07a62942b67ee169e7adb
              }
              [[item _enclosingView] setToolTip: [item toolTip]];
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4de4ee4265 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe1bd24009 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
 @@ -20,6 +20,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -10747,17 +10874,25 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  #import <AppKit/NSClipView.h>
  #import <AppKit/NSColor.h>
  #import <AppKit/NSCursor.h>
-@@ -38,7 +39,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -36,17 +37,44 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSPrintOperation.h>
+ #import <AppKit/NSRaise.h>
  #import <AppKit/NSScrollView.h>
++#import <AppKit/NSStackView.h>
  #import <AppKit/NSTrackingArea.h>
  #import <AppKit/NSView.h>
++#import <AppKit/NSViewController.h>
++#import <objc/runtime.h>
 +#import <AppKit/NSLayoutGuide.h>
  #import <AppKit/NSViewBackingLayer.h>
 +#import <AppKit/NSTextInput_Internal.h>
  #import <AppKit/NSWindow-Private.h>
  #import <CoreGraphics/CGWindow.h>
  #import <Foundation/NSKeyedArchiver.h>
-@@ -47,6 +50,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <Onyx2D/O2Context.h>
+ #import <QuartzCore/CALayerContext.h>
++#import <QuartzCore/CAMetalLayer.h>
++#import <QuartzCore/CAOpenGLLayer.h>
  #import <QuartzCore/CATransaction.h>
  #import <AppKit/NSLayoutConstraint.h>
  
@@ -10784,7 +10919,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  @class IBMetricsTable;
  
  NSString *const NSViewFrameDidChangeNotification =
-@@ -68,12 +91,61 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
+@@ -68,12 +96,61 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
  - (void) _trackingAreasChanged;
  @end
  
@@ -10846,7 +10981,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  static BOOL NSViewLayersEnabled = YES;
  static BOOL NSShowAllViews = NO;
  
-@@ -179,8 +251,8 @@ typedef struct __VFlags {
+@@ -179,8 +256,8 @@ typedef struct __VFlags {
          //[coder encodeObject: _backgroundFilters
          //             forKey: @"NSViewBackgroundFilters"];
          [coder encodeObject: _animations forKey: @"NSViewAnimations"];
@@ -10857,7 +10992,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          [coder encodeBool: _wantsLayer forKey: @"NSViewIsLayerTreeHost"];
          [coder encodeInteger: _layerContentsRedrawPolicy
                        forKey: @"NSViewLayerContentsRedrawPolicy"];
-@@ -267,7 +339,18 @@ typedef struct __VFlags {
+@@ -267,7 +344,18 @@ typedef struct __VFlags {
          [self setCanDrawConcurrently:
                          [keyed decodeBoolForKey: @"NSViewCanDrawConcurrently"]];
  
@@ -10877,7 +11012,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
          _needsDisplay = YES;
          _invalidRectCount = 0;
-@@ -432,6 +515,13 @@ typedef struct __VFlags {
+@@ -432,6 +520,13 @@ typedef struct __VFlags {
  }
  
  - (void) dealloc {
@@ -10891,7 +11026,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
      // Do this first?
      [self _unbindAllBindings];
-@@ -458,16 +548,40 @@ typedef struct __VFlags {
+@@ -458,16 +553,43 @@ typedef struct __VFlags {
  
      [_layerContext invalidate];
      [_layerContext release];
@@ -10918,7 +11053,10 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +}
 +
 +- (BOOL) _compositesLayerIntoWindow {
-+    return [_layer isKindOfClass: [NSViewBackingLayer class]] &&
++    // X11 child windows are opaque. Composite layer trees into the backing
++    // store unless the layer needs its own native GPU drawable.
++    return _layer && ![_layer isKindOfClass: [CAOpenGLLayer class]] &&
++           ![_layer isKindOfClass: [CAMetalLayer class]] &&
 +           [[_window platformWindow] isKindOfClass: NSClassFromString(@"X11Window")];
 +}
 +
@@ -10932,7 +11070,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      for (NSView *check in self->_subviews)
          invalidateTransform(check);
  }
-@@ -485,8 +599,8 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
+@@ -485,8 +607,8 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
  
      // Apply bounds scaling to fit in the frame
      CGAffineTransform scale =
@@ -10943,7 +11081,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      result = CGAffineTransformConcat(scale, result);
  
      if (flip) {
-@@ -536,6 +650,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
+@@ -536,6 +658,49 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
      return result;
  }
  
@@ -10993,7 +11131,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  - (NSRect) calculateVisibleRect {
      if ([self isHiddenOrHasHiddenAncestor])
          return NSZeroRect;
-@@ -617,6 +774,133 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -617,6 +782,152 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return 0.;
  }
  
@@ -11076,6 +11214,18 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +    return _safeAreaLayoutGuide;
 +}
 +
++static char LayoutControllerKey;
++
++- (NSViewController *) _layoutController {
++    return objc_getAssociatedObject(self, &LayoutControllerKey);
++}
++
++- (void) _setLayoutController: (NSViewController *) controller {
++    objc_setAssociatedObject(self, &LayoutControllerKey, controller, OBJC_ASSOCIATION_ASSIGN);
++    if (controller)
++        [self setNeedsLayout: YES];
++}
++
 +- (void) setNeedsLayout: (BOOL) flag {
 +    _needsLayout = flag;
 +    if (flag)
@@ -11105,7 +11255,11 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +        [child updateConstraintsForSubtreeIfNeeded];
 +    if (_needsUpdateConstraints) {
 +        _needsUpdateConstraints = NO;
-+        [self updateConstraints];
++        NSViewController *controller = [self _layoutController];
++        if (controller)
++            [controller updateViewConstraints];
++        else
++            [self updateConstraints];
 +    }
 +}
 +
@@ -11113,7 +11267,10 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +    BOOL safeAreaChanged = [(NSSafeAreaLayoutGuide *)_safeAreaLayoutGuide _updateLayoutFrame];
 +    if (_needsLayout || safeAreaChanged) {
 +        _needsLayout = NO;
++        NSViewController *controller = [[[self _layoutController] retain] autorelease];
++        [controller viewWillLayout];
 +        [self layout];
++        [controller viewDidLayout];
 +    }
 +    for (NSView *child in [self subviews])
 +        [child _layoutSubtree];
@@ -11127,7 +11284,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  - (NSRect) bounds {
      return _bounds;
  }
-@@ -725,12 +1009,20 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -725,12 +1036,20 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (CGFloat) alphaValue {
@@ -11151,7 +11308,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (int) gState {
-@@ -749,14 +1041,41 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -749,14 +1068,41 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSBitmapImageRep *) bitmapImageRepForCachingDisplayInRect: (NSRect) rect {
@@ -11196,7 +11353,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (BOOL) isHidden {
-@@ -975,6 +1294,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -975,6 +1321,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              CGSizeApplyAffineTransform(size, toWindow), fromWindow);
  }
  
@@ -11232,7 +11389,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
      NSView *fromView =
              (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-@@ -1028,18 +1376,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1028,18 +1403,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return NSMakeRect(minx, miny, maxx - minx, maxy - miny);
  }
  
@@ -11259,7 +11416,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      } else {
          // Get the bounds->frame transform
          CGAffineTransform transform = concatViewTransform(
-@@ -1048,27 +1399,45 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1048,27 +1426,46 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          // frame size
          transform = CGAffineTransformInvert(transform);
  
@@ -11278,7 +11435,8 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +    if (self->_autoresizesSubviews && !NSEqualSizes(oldSize, self->_bounds.size)) {
          [self resizeSubviewsWithOldSize: oldSize];
      }
-+    if ([self->_layoutConstraints count] && !NSEqualSizes(oldSize, self->_bounds.size))
++    if (!NSEqualSizes(oldSize, self->_bounds.size) &&
++            ([self->_layoutConstraints count] || [self _layoutController]))
 +        [self setNeedsLayout: YES];
  
 -    NSRect layerFrame = _frame;
@@ -11299,8 +11457,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 -    invalidateTransform(self);
 +    if (NSEqualRects(oldFrame, frame))
 +        return;
- 
--    if (_postsNotificationOnFrameChange)
++
 +    _settingFrame++;
 +    @try {
 +        if (!NSEqualPoints(oldFrame.origin, frame.origin))
@@ -11310,13 +11467,14 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +    } @finally {
 +        _settingFrame--;
 +    }
-+
+ 
+-    if (_postsNotificationOnFrameChange)
 +    if (_postsNotificationOnFrameChange && _settingFrame == 0 &&
 +        !NSEqualRects(oldFrame, _frame))
          [[NSNotificationCenter defaultCenter]
                  postNotificationName: NSViewFrameDidChangeNotification
                                object: self];
-@@ -1078,14 +1447,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1078,14 +1475,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      NSRect frame = _frame;
  
      frame.size = size;
@@ -11334,7 +11492,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) setFrameRotation: (CGFloat) angle {
-@@ -1100,6 +1469,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1100,6 +1497,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      if (!NSEqualRects(bounds, _bounds)) {
          _bounds = bounds;
          invalidateTransform(self);
@@ -11343,7 +11501,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
          [_window invalidateCursorRectsForView: self]; // this also invalidates
                                                        // tracking areas
-@@ -1151,7 +1522,10 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1151,7 +1550,10 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          _window = window;
  
          if (_layerContext) {
@@ -11355,7 +11513,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          }
  
          [_subviews makeObjectsPerformSelector: _cmd withObject: window];
-@@ -1176,15 +1550,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1176,15 +1578,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (void) _insertSubview: (NSView *) view atIndex: (NSInteger) index {
@@ -11373,7 +11531,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          [view viewWillMoveToSuperview: self];
          [view _setSuperview: self];
      }
-@@ -1193,16 +1564,19 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1193,16 +1592,19 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          [_subviews addObject: view];
      else
          [_subviews insertObject: view atIndex: index];
@@ -11398,7 +11556,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) addSubview: (NSView *) view {
-@@ -1511,8 +1885,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1511,8 +1913,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSTextInputContext *) inputContext {
@@ -11410,7 +11568,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) registerForDraggedTypes: (NSArray *) types {
-@@ -1542,7 +1917,199 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1542,7 +1945,209 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      [self removeFromSuperviewWithoutNeedingDisplay];
  }
  
@@ -11489,6 +11647,8 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +        NSRect frame = [view frame];
 +        CGFloat left = NAN, right = NAN, top = NAN, bottom = NAN;
 +        CGFloat centerX = NAN, centerY = NAN;
++        BOOL measureStack = ![view translatesAutoresizingMaskIntoConstraints] &&
++            [view isKindOfClass: [NSStackView class]];
 +        for (NSLayoutConstraint *constraint in _layoutConstraints) {
 +            id other = [constraint secondItem];
 +            NSLayoutAttribute attribute = [constraint firstAttribute];
@@ -11522,6 +11682,14 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
 +                rect = [other frame];
 +            } else if (other) {
 +                continue;
++            }
++            if (measureStack) {
++                NSSize fitting = [view fittingSize];
++                if (frame.size.width <= 0)
++                    frame.size.width = fitting.width;
++                if (frame.size.height <= 0)
++                    frame.size.height = fitting.height;
++                measureStack = NO;
 +            }
 +            CGFloat value = constant + multiplier * LayoutAttributeValue(rect, otherAttribute, flipped);
 +            if (relation != 0) {
@@ -11610,7 +11778,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      [_subviews removeObjectIdenticalTo: view];
  }
  
-@@ -1584,6 +2151,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1584,6 +2189,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  
      for (i = 0; i < count; i++)
          [[_subviews objectAtIndex: i] resizeWithOldSuperviewSize: oldSize];
@@ -11618,7 +11786,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
-@@ -1798,6 +2366,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1798,6 +2404,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      // do nothing
  }
  
@@ -11627,7 +11795,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  - (BOOL) wantsLayer {
      return _wantsLayer;
  }
-@@ -1817,12 +2387,18 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1817,12 +2425,18 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      _layerContext = nil;
  }
  
@@ -11650,7 +11818,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          }
      }
  }
-@@ -1848,6 +2424,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1848,6 +2462,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
              [_layer release];
              _layer = nil;
@@ -11659,7 +11827,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          }
  
          [_subviews makeObjectsPerformSelector: _cmd];
-@@ -1860,6 +2438,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1860,6 +2476,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  
      if (_layer == nil) {
          _layer = [[self makeBackingLayer] retain];
@@ -11668,16 +11836,24 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          configureLayerGeometry(self);
      }
  
-@@ -1901,6 +2481,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1901,14 +2519,25 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              [self _removeLayerFromSuperlayer];
              [_layer release];
              _layer = nil;
 +            CGContextRelease(_layerBackingContext);
 +            _layerBackingContext = NULL;
          } else {
++            BOOL composited = _layerContext && [self _compositesLayerIntoWindow];
              [[_superview layer] replaceSublayer: _layer with: value];
              [_layer release];
-@@ -1909,6 +2491,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+             _layer = value;
++            [_layerContext setLayer: value];
++            if (_layerContext && _window && composited != [self _compositesLayerIntoWindow]) {
++                [_layerContext setSubwindow: composited ?
++                    [_window _createSubWindowWithFrame: layerContextFrame(self)] : nil];
++            }
++            [self setNeedsDisplay: YES];
+         }
  
          [_subviews
                  makeObjectsPerformSelector: @selector(_addLayerToSuperlayer)];
@@ -11686,7 +11862,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      }
  }
  
-@@ -2114,9 +2698,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2114,9 +2743,10 @@ static NSView *viewBeingPrinted = nil;
             (_window != nil && ![self isHiddenOrHasHiddenAncestor]);
  }
  
@@ -11699,7 +11875,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) viewWillDraw {
-@@ -2124,7 +2709,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2124,7 +2754,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -11708,7 +11884,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) _lockFocusInContext: (NSGraphicsContext *) context {
-@@ -2134,17 +2719,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2134,17 +2764,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -11740,7 +11916,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          } else {
              context = windowContext;
          }
-@@ -2161,7 +2749,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2161,7 +2794,7 @@ static NSView *viewBeingPrinted = nil;
  
      if (context == windowContext) {
          CGContextSetCTM(graphicsPort, [self transformToWindow]);
@@ -11749,7 +11925,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      } else {
          CGAffineTransform transform = CGAffineTransformIdentity;
          if (viewBeingPrinted != nil) {
-@@ -2202,7 +2790,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2835,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -11758,7 +11934,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2848,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2893,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -11766,7 +11942,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2899,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2944,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -11777,7 +11953,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2354,6 +2947,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2354,6 +2992,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) displayIfNeeded {
@@ -11785,7 +11961,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
      [self viewWillDraw];
      [self _displayIfNeededWithoutViewWillDraw];
  }
-@@ -2421,7 +3015,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2421,7 +3060,7 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect {
      NSRect visibleRect = [self visibleRect];
  
@@ -11794,7 +11970,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
      if (NSIsEmptyRect(rect))
          return;
-@@ -2439,25 +3033,37 @@ static NSView *viewBeingPrinted = nil;
+@@ -2439,25 +3078,37 @@ static NSView *viewBeingPrinted = nil;
          shouldFlush = [context isDrawingToScreen];
  
          CGContextClipToRect(graphicsPort, rect);
@@ -11849,7 +12025,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          }
  
          [self unlockFocus];
-@@ -2468,14 +3074,26 @@ static NSView *viewBeingPrinted = nil;
+@@ -2468,14 +3119,26 @@ static NSView *viewBeingPrinted = nil;
          while ((child = [viewEnumerator nextObject])) {
              NSRect check = [self convertRect: rect toView: child];
  
@@ -11878,7 +12054,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
      // Don't do anything to interfere with what will be drawn in non-debug mode
      if ([NSGraphicsContext inQuartzDebugMode] == NO) {
-@@ -2486,8 +3104,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +3149,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -11887,7 +12063,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
          // We do the flushWindow here. If any of the display* methods are being
          // used, you want it to update on screen immediately. If the view
          // hierarchy is being displayed as needed at the end of an event,
-@@ -2501,7 +3117,65 @@ static NSView *viewBeingPrinted = nil;
+@@ -2501,7 +3162,65 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect
                            inContext: (NSGraphicsContext *) context
  {
@@ -11954,7 +12130,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  }
  
  - (void) drawRect: (NSRect) rect {
-@@ -2721,10 +3395,16 @@ static NSView *viewBeingPrinted = nil;
+@@ -2721,10 +3440,16 @@ static NSView *viewBeingPrinted = nil;
          NSRect visible = [documentView visibleRect];
          CGFloat direction = [documentView isFlipped] ? -1 : 1;
  
@@ -11975,7 +12151,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
          // Something equivalent to this should be in scrollRectToVisible:
          if (visible.origin.y < bounds.origin.y)
-@@ -2844,9 +3524,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2844,9 +3569,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - animator {
@@ -11987,18 +12163,25 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..d0a334096a16ab3eb594495ba729de4d
  
  - (NSDictionary *) animations {
 diff --git a/AppKit/NSViewController.m b/AppKit/NSViewController.m
-index 27ccda2c335d483cd66df80bdb77b3180c896c2f..969b57f7fc08da8919456a495b1be7d9aedd8d99 100644
+index 27ccda2c335d483cd66df80bdb77b3180c896c2f..a7f24ceda22aa258613472f59be6c799b1c95721 100644
 --- a/AppKit/NSViewController.m
 +++ b/AppKit/NSViewController.m
-@@ -3,9 +3,17 @@
+@@ -2,10 +2,24 @@
+ #import <AppKit/NSNibLoading.h>
  #import <AppKit/NSRaise.h>
  #import <AppKit/NSViewController.h>
- 
++#import <AppKit/NSView.h>
++
 +@interface NSNib (NSViewControllerDecoding)
 +- (NSDictionary *) externalNameTable;
 +- (id) _storyboardCreatorPlaceholder;
 +@end
 +
++@interface NSView (NSViewControllerLayout)
++- (NSViewController *) _layoutController;
++- (void) _setLayoutController: (NSViewController *) controller;
++@end
+ 
  @implementation NSViewController
  
 +@synthesize preferredContentSize = _preferredContentSize;
@@ -12008,7 +12191,7 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..969b57f7fc08da8919456a495b1be7d9
  
  - initWithNibName: (NSString *) name bundle: (NSBundle *) bundle {
      _nibName = [name copy];
-@@ -21,17 +29,101 @@
+@@ -21,17 +35,104 @@
                  [coder decodeObjectForKey: @"NSNibBundleIdentifier"];
          if (bundleIdentifier != nil)
              _nibBundle = [NSBundle bundleWithIdentifier: bundleIdentifier];
@@ -12039,6 +12222,9 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..969b57f7fc08da8919456a495b1be7d9
  }
  
  - (void) dealloc {
++    if ([_view _layoutController] == self)
++        [_view _setLayoutController: nil];
++    [_view release];
 +    for (NSViewController *child in _childViewControllers)
 +        child->_parentViewController = nil;
 +    [_childViewControllers release];
@@ -12110,7 +12296,7 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..969b57f7fc08da8919456a495b1be7d9
  - (NSString *) nibName {
      return _nibName;
  }
-@@ -41,12 +133,44 @@
+@@ -41,12 +142,45 @@
  }
  
  - (NSView *) view {
@@ -12151,12 +12337,25 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..969b57f7fc08da8919456a495b1be7d9
 +}
 +
 +- (void) updateViewConstraints {
++    [_view updateConstraints];
 +}
 +
  - (NSString *) title {
      return _title;
  }
-@@ -87,14 +211,19 @@
+@@ -69,8 +203,11 @@
+ 
+ - (void) setView: (NSView *) value {
+     value = [value retain];
++    if ([_view _layoutController] == self)
++        [_view _setLayoutController: nil];
+     [_view release];
+     _view = value;
++    [_view _setLayoutController: self];
+ }
+ 
+ - (void) loadView {
+@@ -87,14 +224,19 @@
      if (bundle == nil)
          bundle = [NSBundle mainBundle];
  
