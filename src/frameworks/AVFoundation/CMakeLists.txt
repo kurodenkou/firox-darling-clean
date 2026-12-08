@@ -518,6 +518,14 @@ set(AVFoundation_sources
 	    constants.m
 )
 
+if (COMPONENT_gui)
+    find_package(FFmpeg REQUIRED)
+    include_directories(${FFMPEG_INCLUDE_DIR})
+    list(APPEND AVFoundation_sources src/AVVideoDecoder.c)
+    set(AVFoundation_gui_dependencies avformat avcodec avutil CoreGraphics)
+    add_compile_definitions(DARLING_AV_VIDEO)
+endif()
+
 add_framework(AVFoundation
     FAT
     CURRENT_VERSION
@@ -530,6 +538,7 @@ add_framework(AVFoundation
         objc
         Foundation
         QuartzCore
+        ${AVFoundation_gui_dependencies}
 )
 
 if (BUILD_TARGET_ARM64)

@@ -27,6 +27,7 @@
 @private
     AVPlayerItem *_currentItem;
     CMTime _currentTime;
+    id _videoPlayback;
 }
 
 - (instancetype)initWithPlayerItem:(AVPlayerItem *)item;

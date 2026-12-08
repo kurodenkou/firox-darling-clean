@@ -63,10 +63,18 @@ index 81f91858f2607e44416ecbe568af371101740d7a..4f886166200a0e33e2079742fb33c542
  + (id)characterSetWithCharactersInString:(NSString *)string;
  + (id)characterSetWithBitmapRepresentation:(NSData *)data;
 diff --git a/include/Foundation/NSError.h b/include/Foundation/NSError.h
-index 98f4f426fa8da9e36eeaa28b534fb61b427bae20..0a04a031648b78a96491aa0efc346b86f49688e1 100644
+index 98f4f426fa8da9e36eeaa28b534fb61b427bae20..1516e1f34ec1b648d6e733fdb038e5786ea9ca6e 100644
 --- a/include/Foundation/NSError.h
 +++ b/include/Foundation/NSError.h
-@@ -32,6 +32,8 @@ typedef NSString *NSErrorUserInfoKey;
+@@ -9,6 +9,7 @@ FOUNDATION_EXPORT NSString *const NSPOSIXErrorDomain;
+ FOUNDATION_EXPORT NSString *const NSOSStatusErrorDomain;
+ FOUNDATION_EXPORT NSString *const NSMachErrorDomain;
+ FOUNDATION_EXPORT NSString *const NSUnderlyingErrorKey;
++FOUNDATION_EXPORT NSString *const NSMultipleUnderlyingErrorsKey;
+ FOUNDATION_EXPORT NSString *const NSLocalizedDescriptionKey;
+ FOUNDATION_EXPORT NSString *const NSLocalizedFailureReasonErrorKey;
+ FOUNDATION_EXPORT NSString *const NSLocalizedRecoverySuggestionErrorKey;
+@@ -32,6 +33,8 @@ typedef NSString *NSErrorUserInfoKey;
  }
  
  + (id)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict;
@@ -449,10 +457,38 @@ index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a
          return NO;
      }
 diff --git a/src/NSBundle.m b/src/NSBundle.m
-index ce2819c620ce5471429d4155354e816410d99ae8..f77fb5d1d901373d22031d368f9e07607f72e241 100644
+index ce2819c620ce5471429d4155354e816410d99ae8..b18b40fa7a67dbefadf38de1bfc2c2897e6febdf 100644
 --- a/src/NSBundle.m
 +++ b/src/NSBundle.m
-@@ -772,7 +772,7 @@ static void __NSBundleMainBundleDealloc()
+@@ -254,13 +254,22 @@ static NSString* frameworkPathForPath(NSString *filePath) {
+ 
+ + (NSBundle *)bundleWithIdentifier:(NSString *)identifier
+ {
+-    NSBundle *bundle = nil;
+-    @synchronized(bundlesByIdentifier)
+-    {
++    if (!identifier)
++        return nil;
++
++    NSBundle *bundle;
++    @synchronized(bundlesByIdentifier) {
+         bundle = [bundlesByIdentifier[identifier] retain];
+-        // TODO: we should be doing some searching if the bundle is nil
+     }
+-    return [bundle autorelease];
++    if (bundle)
++        return [bundle autorelease];
++
++    CFBundleRef discovered = CFBundleGetBundleWithIdentifier((CFStringRef)identifier);
++    if (!discovered)
++        return nil;
++
++    NSURL *url = [(NSURL *)CFBundleCopyBundleURL(discovered) autorelease];
++    return [self bundleWithURL:url];
+ }
+ 
+ + (NSArray *)allBundles
+@@ -772,7 +781,7 @@ static void __NSBundleMainBundleDealloc()
  
  - (NSString *)developmentLocalization
  {
@@ -1354,10 +1390,10 @@ index 2314f579f3c50ea8e489f50df81a3ffabd89eb07..388c75579442ddf40b4ce908239f2e90
  
  @end
 diff --git a/src/NSLayoutConstraint.m b/src/NSLayoutConstraint.m
-index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1c007bc3d 100644
+index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..4b7d6ff3fd3d07a3fff5bfd5da62f866cc92877c 100644
 --- a/src/NSLayoutConstraint.m
 +++ b/src/NSLayoutConstraint.m
-@@ -18,8 +18,18 @@
+@@ -18,8 +18,19 @@
  */
  
  #import <Foundation/NSLayoutConstraint.h>
@@ -1369,6 +1405,7 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1
 +// AppKit supplies the layout owner. Foundation only stores the constraint.
 +@interface NSObject (NSLayoutConstraintOwner)
 +- (id)superview;
++- (id)owningView;
 +- (void)addConstraint:(NSLayoutConstraint *)constraint;
 +- (void)removeConstraint:(NSLayoutConstraint *)constraint;
 +- (void)_applyFrameConstraints;
@@ -1376,7 +1413,7 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1
  
  #warning TODO: $ld$hide$os 10.4 through 10.7, also METACLASS
  
-@@ -29,11 +39,109 @@
+@@ -29,11 +40,111 @@
      return [NSMethodSignature signatureWithObjCTypes: "v@:"];
  }
  
@@ -1426,11 +1463,13 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1
 +        [_owningView removeConstraint:self];
 +        return;
 +    }
-+    id owner = [_firstItem superview];
-+    if (_secondItem == _firstItem || !_secondItem || _secondItem == owner ||
-+            [_secondItem superview] == owner)
++    id owner = [_firstItem respondsToSelector:@selector(owningView)]
++            ? [_firstItem owningView] : [_firstItem superview];
++    id secondOwner = [_secondItem respondsToSelector:@selector(owningView)]
++            ? [_secondItem owningView] : [_secondItem superview];
++    if (_secondItem == _firstItem || !_secondItem || _secondItem == owner || secondOwner == owner)
 +        [owner addConstraint:self];
-+    else if ([_secondItem superview] == _firstItem)
++    else if (secondOwner == _firstItem)
 +        [_firstItem addConstraint:self];
 +}
 +

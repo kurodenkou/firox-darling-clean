@@ -18,11 +18,55 @@
 */
 
 #import <AVFoundation/AVPlayerLayer.h>
+#import "AVPlayerVideoPrivate.h"
+#import <QuartzCore/CALayerContext.h>
 
 @implementation AVPlayerLayer
 
-@synthesize player = _player;
-@synthesize videoGravity = _videoGravity;
+- (AVPlayer *)player
+{
+    return _player;
+}
+
+- (void)_videoFrameChanged:(NSNotification *)notification
+{
+    self.contents = (id)[_player _currentVideoFrame];
+    [_context _requestDisplay];
+}
+
+- (void)setPlayer:(AVPlayer *)player
+{
+    if (_player == player)
+        return;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    if (_player)
+        [center removeObserver:self name:@"DarlingAVPlayerVideoFrameChanged" object:_player];
+    [player retain];
+    [_player release];
+    _player = player;
+    if (player)
+        [center addObserver:self selector:@selector(_videoFrameChanged:)
+                       name:@"DarlingAVPlayerVideoFrameChanged" object:player];
+    [self _videoFrameChanged:nil];
+}
+
+- (AVLayerVideoGravity)videoGravity
+{
+    return _videoGravity;
+}
+
+- (void)setVideoGravity:(AVLayerVideoGravity)gravity
+{
+    gravity = [(gravity ?: AVLayerVideoGravityResizeAspect) copy];
+    [_videoGravity release];
+    _videoGravity = gravity;
+    if ([gravity isEqualToString:AVLayerVideoGravityResize])
+        self.contentsGravity = kCAGravityResize;
+    else if ([gravity isEqualToString:AVLayerVideoGravityResizeAspectFill])
+        self.contentsGravity = kCAGravityResizeAspectFill;
+    else
+        self.contentsGravity = kCAGravityResizeAspect;
+}
 
 + (instancetype)playerLayerWithPlayer:(AVPlayer *)player
 {
@@ -35,12 +79,13 @@
 {
     self = [super init];
     if (self)
-        _videoGravity = [AVLayerVideoGravityResizeAspect copy];
+        self.videoGravity = AVLayerVideoGravityResizeAspect;
     return self;
 }
 
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_player release];
     [_videoGravity release];
     [super dealloc];

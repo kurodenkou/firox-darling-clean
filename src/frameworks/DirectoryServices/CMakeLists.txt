@@ -19,7 +19,11 @@ add_framework(DirectoryService
 
     SOURCES
         src/DirectoryService.c
+        src/LocalDirectory.c
 
     DEPENDENCIES
         system
+        CoreFoundation
 )
+
+target_include_directories(DirectoryService PRIVATE "${CMAKE_SOURCE_DIR}/src/external/Libinfo/lookup.subproj")
