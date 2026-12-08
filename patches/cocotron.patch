@@ -1859,10 +1859,10 @@ index 0000000000000000000000000000000000000000..aeacf316f7b5a933272b56f112e6932c
 +
 +@end
 diff --git a/AppKit/NSCollectionView/NSCollectionView.m b/AppKit/NSCollectionView/NSCollectionView.m
-index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818854c3f81 100644
+index 7e65510bd9689b70df4992fe61bb43f2c7baf411..d4e0cf4e4e1e2c94087ba1990115741a5f0db124 100644
 --- a/AppKit/NSCollectionView/NSCollectionView.m
 +++ b/AppKit/NSCollectionView/NSCollectionView.m
-@@ -17,11 +17,31 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+@@ -17,11 +17,39 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
  IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <AppKit/NSCollectionView.h>
@@ -1872,6 +1872,14 @@ index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818
  #import <AppKit/NSRaise.h>
  #import <AppKit/NSWindow.h>
  
++@interface NSCollectionViewLayout (DecorationViews)
++- (NSView *) _makeDecorationViewForKind: (NSString *) kind;
++@end
++
++@interface NSView (CollectionViewLayout)
++- (void) applyLayoutAttributes: (NSCollectionViewLayoutAttributes *) attributes;
++@end
++
  @implementation NSCollectionView
  
 +@synthesize delegate = _delegate;
@@ -1894,7 +1902,7 @@ index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818
  - initWithCoder: (NSCoder *) coder {
      [super initWithCoder: coder];
  
-@@ -35,6 +55,122 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -35,6 +63,122 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      return self;
  }
  
@@ -2017,7 +2025,7 @@ index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818
  - (NSArray *) content {
      return _content;
  }
-@@ -79,6 +215,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -79,6 +223,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      value = [value retain];
      [_content release];
      _content = value;
@@ -2026,7 +2034,7 @@ index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818
  }
  
  - (void) setItemPrototype: (NSCollectionViewItem *) value {
-@@ -117,7 +255,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -117,7 +263,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      _allowsMultipleSelection = value;
  }
  
@@ -2046,7 +2054,7 @@ index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818
      value = [value copy];
      [_selectionIndexes release];
      _selectionIndexes = value;
-@@ -132,4 +282,111 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -132,4 +290,126 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      return nil;
  }
  
@@ -2124,21 +2132,36 @@ index 7e65510bd9689b70df4992fe61bb43f2c7baf411..b92cac0d3814363fa67a0233e6e7d818
 +    NSRect document = NSMakeRect(0, 0, size.width, size.height);
 +    if (!_shownItems)
 +        _shownItems = [NSMutableArray new];
-+    for (NSCollectionViewLayoutAttributes *attributes in [_collectionViewLayout layoutAttributesForElementsInRect: document]) {
++    NSArray *layoutAttributes = [_collectionViewLayout layoutAttributesForElementsInRect: document];
++    layoutAttributes = [layoutAttributes sortedArrayWithOptions: NSSortStable
++        usingComparator: ^NSComparisonResult(NSCollectionViewLayoutAttributes *a, NSCollectionViewLayoutAttributes *b) {
++            if (a.zIndex < b.zIndex)
++                return NSOrderedAscending;
++            if (a.zIndex > b.zIndex)
++                return NSOrderedDescending;
++            return NSOrderedSame;
++        }];
++    for (NSCollectionViewLayoutAttributes *attributes in layoutAttributes) {
 +        NSRect frame = attributes.frame;
 +        if (![self isFlipped])
 +            frame.origin.y = NSHeight(self.bounds) - NSMaxY(frame);
-+        if (attributes.representedElementKind) {
-+            if ([_dataSource respondsToSelector: @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:)]) {
-+                NSView *view = [_dataSource collectionView: self
-+                     viewForSupplementaryElementOfKind: attributes.representedElementKind atIndexPath: attributes.indexPath];
-+                if (view) {
-+                    view.frame = frame;
-+                    view.alphaValue = attributes.alpha;
-+                    view.hidden = attributes.hidden;
-+                    [self addSubview: view];
-+                    [_shownItems addObject: view];
-+                }
++        if (attributes.representedElementCategory == NSCollectionElementCategoryDecorationView ||
++            attributes.representedElementKind) {
++            NSView *view = nil;
++            if (attributes.representedElementCategory == NSCollectionElementCategoryDecorationView) {
++                view = [_collectionViewLayout _makeDecorationViewForKind: attributes.representedElementKind];
++            } else if ([_dataSource respondsToSelector: @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:)]) {
++                view = [_dataSource collectionView: self
++                    viewForSupplementaryElementOfKind: attributes.representedElementKind atIndexPath: attributes.indexPath];
++            }
++            if (view) {
++                view.frame = frame;
++                view.alphaValue = attributes.alpha;
++                view.hidden = attributes.hidden;
++                if ([view respondsToSelector: @selector(applyLayoutAttributes:)])
++                    [view applyLayoutAttributes: attributes];
++                [self addSubview: view];
++                [_shownItems addObject: view];
 +            }
 +            continue;
 +        }
@@ -2319,14 +2342,73 @@ index 1a657ddce0f6189fb4d6798fde567fd793e8f502..22908f743c6b68b40d364de97275b69d
  
  @end
 diff --git a/AppKit/NSCollectionViewLayout.m b/AppKit/NSCollectionViewLayout.m
-index b989b25be8c97946cae09e3afff5de8faf67eed8..aa0c3eddbffd8ffa13f6fab6612a71dae9eaca95 100644
+index b989b25be8c97946cae09e3afff5de8faf67eed8..2917f966b5d3ad623f48dbac94ad13755c22fb71 100644
 --- a/AppKit/NSCollectionViewLayout.m
 +++ b/AppKit/NSCollectionViewLayout.m
-@@ -28,6 +28,27 @@ NSCollectionViewSupplementaryElementKind const
+@@ -18,6 +18,7 @@
+ */
+ 
+ #import <AppKit/NSCollectionViewLayout.h>
++#import <AppKit/NSNib.h>
+ 
+ @interface NSCollectionViewGridLayout : NSCollectionViewLayout
+ @end
+@@ -28,6 +29,78 @@ NSCollectionViewSupplementaryElementKind const
  
  @implementation NSCollectionViewLayout
  
 +@synthesize collectionView = _collectionView;
++
++- (void) dealloc {
++    [_registeredDecorationViews release];
++    [super dealloc];
++}
++
++- (void) _registerDecorationView: (id) registration forKind: (NSString *) kind {
++    if (![kind length])
++        [NSException raise: NSInvalidArgumentException format: @"Expected a decoration view kind"];
++    if (!registration) {
++        [_registeredDecorationViews removeObjectForKey: kind];
++        return;
++    }
++    if (!_registeredDecorationViews)
++        _registeredDecorationViews = [NSMutableDictionary new];
++    [_registeredDecorationViews setObject: registration forKey: kind];
++}
++
++- (void) registerClass: (Class) viewClass forDecorationViewOfKind: (NSString *) kind {
++    if (viewClass && ![viewClass isSubclassOfClass: [NSView class]])
++        [NSException raise: NSInvalidArgumentException format: @"Expected a decoration view class"];
++    [self _registerDecorationView: viewClass forKind: kind];
++}
++
++- (void) registerNib: (NSNib *) nib forDecorationViewOfKind: (NSString *) kind {
++    [self _registerDecorationView: nib forKind: kind];
++}
++
++- (NSView *) _makeDecorationViewForKind: (NSString *) kind {
++    id registration = kind ? [_registeredDecorationViews objectForKey: kind] : nil;
++    if ([registration isKindOfClass: [NSNib class]]) {
++        NSArray *objects = nil;
++        if (![registration instantiateNibWithOwner: nil topLevelObjects: &objects])
++            return nil;
++        NSView *result = nil;
++        for (id object in objects) {
++            if (![object isKindOfClass: [NSView class]])
++                continue;
++            if (result)
++                return nil;
++            result = object;
++        }
++        return result;
++    }
++    return [[[registration alloc] initWithFrame: NSZeroRect] autorelease];
++}
++
++- (NSCollectionViewLayoutAttributes *) layoutAttributesForDecorationViewOfKind: (NSString *) kind
++                                                                   atIndexPath: (NSIndexPath *) indexPath {
++    return nil;
++}
 +
 +- (NSSize) collectionViewContentSize {
 +    return NSZeroSize;
@@ -2350,7 +2432,7 @@ index b989b25be8c97946cae09e3afff5de8faf67eed8..aa0c3eddbffd8ffa13f6fab6612a71da
  - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
  {
      return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-@@ -53,3 +74,174 @@ NSCollectionViewSupplementaryElementKind const
+@@ -53,3 +126,174 @@ NSCollectionViewSupplementaryElementKind const
  }
  
  @end
@@ -2526,16 +2608,17 @@ index b989b25be8c97946cae09e3afff5de8faf67eed8..aa0c3eddbffd8ffa13f6fab6612a71da
 +
 +@end
 diff --git a/AppKit/NSCollectionViewLayoutAttributes.m b/AppKit/NSCollectionViewLayoutAttributes.m
-index c6641c540809c523b2a82948a5d574da609ee978..5dd811e96171e53433056358923b42095d689c75 100644
+index c6641c540809c523b2a82948a5d574da609ee978..71428e9b54d337602099bc31b782aa1054a727ee 100644
 --- a/AppKit/NSCollectionViewLayoutAttributes.m
 +++ b/AppKit/NSCollectionViewLayoutAttributes.m
-@@ -20,15 +20,55 @@
+@@ -20,15 +20,66 @@
  #import <AppKit/NSCollectionViewLayoutAttributes.h>
  
  @implementation NSCollectionViewLayoutAttributes
 +@synthesize frame = _frame, indexPath = _indexPath;
 +@synthesize representedElementKind = _representedElementKind, zIndex = _zIndex;
 +@synthesize alpha = _alpha, hidden = _hidden;
++@synthesize representedElementCategory = _representedElementCategory;
  
 -- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 -{
@@ -2566,6 +2649,7 @@ index c6641c540809c523b2a82948a5d574da609ee978..5dd811e96171e53433056358923b4209
 +    copy->_indexPath = [_indexPath copyWithZone: zone];
 +    copy->_representedElementKind = [_representedElementKind copyWithZone: zone];
 +    copy->_zIndex = _zIndex;
++    copy->_representedElementCategory = _representedElementCategory;
 +    copy->_alpha = _alpha;
 +    copy->_hidden = _hidden;
 +    return copy;
@@ -2581,6 +2665,15 @@ index c6641c540809c523b2a82948a5d574da609ee978..5dd811e96171e53433056358923b4209
 +                                              withIndexPath: (NSIndexPath *) indexPath {
 +    NSCollectionViewLayoutAttributes *attributes = [self layoutAttributesForItemWithIndexPath: indexPath];
 +    attributes->_representedElementKind = [kind copy];
++    attributes->_representedElementCategory = NSCollectionElementCategorySupplementaryView;
++    return attributes;
++}
++
+++ (instancetype) layoutAttributesForDecorationViewOfKind: (NSString *) kind
++                                           withIndexPath: (NSIndexPath *) indexPath {
++    NSCollectionViewLayoutAttributes *attributes = [self layoutAttributesForItemWithIndexPath: indexPath];
++    attributes->_representedElementKind = [kind copy];
++    attributes->_representedElementCategory = NSCollectionElementCategoryDecorationView;
 +    return attributes;
 +}
 +
@@ -14526,10 +14619,10 @@ index 51f85cb551b3c600969abc3151f7ca771dfb2d3e..2afcd1cc8719df816794dc691ce0a6f3
  
  - (BOOL) isSelected;
 diff --git a/AppKit/include/AppKit/NSCollectionViewLayout.h b/AppKit/include/AppKit/NSCollectionViewLayout.h
-index 4b38914b5b44257680d7c938d9f467ab3d294668..2e6f7965ab78975479d6ce57e160d813d0db1195 100644
+index 4b38914b5b44257680d7c938d9f467ab3d294668..3e4b070efaf3e59e77dce7f892d701a348c139cd 100644
 --- a/AppKit/include/AppKit/NSCollectionViewLayout.h
 +++ b/AppKit/include/AppKit/NSCollectionViewLayout.h
-@@ -26,6 +26,56 @@ typedef NSString *NSCollectionViewDecorationElementKind;
+@@ -26,6 +26,61 @@ typedef NSString *NSCollectionViewDecorationElementKind;
  APPKIT_EXPORT NSCollectionViewSupplementaryElementKind const
          NSCollectionElementKindInterItemGapIndicator;
  
@@ -14538,9 +14631,14 @@ index 4b38914b5b44257680d7c938d9f467ab3d294668..2e6f7965ab78975479d6ce57e160d813
  
 +@interface NSCollectionViewLayout : NSObject {
 +    NSCollectionView *_collectionView;
++    NSMutableDictionary *_registeredDecorationViews;
 +}
 +@property(assign) NSCollectionView *collectionView;
 +@property(readonly) NSSize collectionViewContentSize;
++- (void) registerClass: (Class) viewClass forDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind;
++- (void) registerNib: (NSNib *) nib forDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind;
++- (NSCollectionViewLayoutAttributes *) layoutAttributesForDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind
++                                                                   atIndexPath: (NSIndexPath *) indexPath;
 +- (void) prepareLayout;
 +- (void) invalidateLayout;
 +- (NSArray<NSCollectionViewLayoutAttributes *> *) layoutAttributesForElementsInRect: (NSRect) rect;
@@ -14588,18 +14686,26 @@ index 4b38914b5b44257680d7c938d9f467ab3d294668..2e6f7965ab78975479d6ce57e160d813
 +- (NSCollectionViewLayoutAttributes *) layoutAttributesForItemAtIndexPath: (NSIndexPath *) indexPath;
  @end
 diff --git a/AppKit/include/AppKit/NSCollectionViewLayoutAttributes.h b/AppKit/include/AppKit/NSCollectionViewLayoutAttributes.h
-index 61420fc8cd60d140ad09cb2903263b6256af485c..bae99c47a5f263439d6bf517587abb626fe6fb84 100644
+index 61420fc8cd60d140ad09cb2903263b6256af485c..7297ae1f42b2010b1208fb8b17434be9a00270da 100644
 --- a/AppKit/include/AppKit/NSCollectionViewLayoutAttributes.h
 +++ b/AppKit/include/AppKit/NSCollectionViewLayoutAttributes.h
-@@ -20,6 +20,23 @@
+@@ -20,6 +20,34 @@
  #import <AppKit/AppKitExport.h>
  #import <Foundation/Foundation.h>
  
 -@interface NSCollectionViewLayoutAttributes : NSObject
++typedef NS_ENUM(NSInteger, NSCollectionElementCategory) {
++    NSCollectionElementCategoryItem,
++    NSCollectionElementCategorySupplementaryView,
++    NSCollectionElementCategoryDecorationView,
++    NSCollectionElementCategoryInterItemGap,
++};
++
 +@interface NSCollectionViewLayoutAttributes : NSObject <NSCopying> {
 +    NSRect _frame;
 +    NSIndexPath *_indexPath;
 +    NSString *_representedElementKind;
++    NSCollectionElementCategory _representedElementCategory;
 +    NSInteger _zIndex;
 +    CGFloat _alpha;
 +    BOOL _hidden;
@@ -14611,9 +14717,12 @@ index 61420fc8cd60d140ad09cb2903263b6256af485c..bae99c47a5f263439d6bf517587abb62
 +@property(copy) NSIndexPath *indexPath;
 +@property(readonly, copy) NSString *representedElementKind;
 +@property NSInteger zIndex;
++@property(readonly) NSCollectionElementCategory representedElementCategory;
 ++ (instancetype) layoutAttributesForItemWithIndexPath: (NSIndexPath *) indexPath;
 ++ (instancetype) layoutAttributesForSupplementaryViewOfKind: (NSString *) kind
 +                                              withIndexPath: (NSIndexPath *) indexPath;
+++ (instancetype) layoutAttributesForDecorationViewOfKind: (NSString *) kind
++                                           withIndexPath: (NSIndexPath *) indexPath;
  
  @end
 diff --git a/AppKit/include/AppKit/NSColor.h b/AppKit/include/AppKit/NSColor.h
