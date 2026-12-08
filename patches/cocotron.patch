@@ -19295,7 +19295,7 @@ index a069a726c49d72f3cfd71cf1f5a6efbb9a9f2e00..45e9afedb907ec23544699348fbfe51b
 +
  @end
 diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
-index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..682869787d55b49e40f0cf50fb06d48bd9e35059 100644
+index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a52901f50993 100644
 --- a/QuartzCore/CALayer.m
 +++ b/QuartzCore/CALayer.m
 @@ -3,6 +3,9 @@
@@ -19415,12 +19415,15 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..682869787d55b49e40f0cf50fb06d48b
      value = [value retain];
      [_contents release];
      _contents = value;
-@@ -225,8 +303,12 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -225,8 +303,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      _position = CGPointZero;
      _bounds = CGRectZero;
      _opacity = 1.0;
 +    _cornerCurve = [kCACornerCurveCircular retain];
 +    _borderColor = CGColorRetain(CGColorGetConstantColor(kCGColorBlack));
++    _shadowColor = CGColorRetain(CGColorGetConstantColor(kCGColorBlack));
++    _shadowOffset = CGSizeMake(0, -3);
++    _shadowRadius = 3;
 +    _contentsScale = 1.0;
      _opaque = YES;
      _contents = nil;
@@ -19428,7 +19431,7 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..682869787d55b49e40f0cf50fb06d48b
      _transform = CATransform3DIdentity;
      _sublayerTransform = CATransform3DIdentity;
      _minificationFilter = kCAFilterLinear;
-@@ -236,6 +318,13 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -236,6 +321,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
  }
  
  - (void) dealloc {
@@ -19437,15 +19440,54 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..682869787d55b49e40f0cf50fb06d48b
 +    [_mask release];
 +    CGColorRelease(_backgroundColor);
 +    CGColorRelease(_borderColor);
++    CGColorRelease(_shadowColor);
++    CGPathRelease(_shadowPath);
 +    [_cornerCurve release];
 +    [_contentsGravity release];
      [_sublayers release];
      [_animations release];
      [_minificationFilter release];
-@@ -243,6 +332,78 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -243,6 +337,115 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      [super dealloc];
  }
  
++@synthesize shadowColor = _shadowColor, shadowPath = _shadowPath;
++@synthesize shadowOffset = _shadowOffset, shadowRadius = _shadowRadius, shadowOpacity = _shadowOpacity;
++
++- (void) setShadowColor: (CGColorRef) color {
++    if (color == _shadowColor)
++        return;
++    if (color)
++        CGColorRetain(color);
++    CGColorRelease(_shadowColor);
++    _shadowColor = color;
++    [self setNeedsDisplay];
++}
++
++- (void) setShadowPath: (CGPathRef) path {
++    if (path == _shadowPath)
++        return;
++    CGPathRef copy = path ? CGPathCreateCopy(path) : NULL;
++    CGPathRelease(_shadowPath);
++    _shadowPath = copy;
++    [self setNeedsDisplay];
++}
++
++- (void) setShadowOffset: (CGSize) offset {
++    _shadowOffset = offset;
++    [self setNeedsDisplay];
++}
++
++- (void) setShadowRadius: (CGFloat) radius {
++    _shadowRadius = radius;
++    [self setNeedsDisplay];
++}
++
++- (void) setShadowOpacity: (float) opacity {
++    _shadowOpacity = opacity;
++    [self setNeedsDisplay];
++}
++
 +- (CGColorRef) backgroundColor {
 +    return _backgroundColor;
 +}
@@ -19521,7 +19563,7 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..682869787d55b49e40f0cf50fb06d48b
  - (void) _setSuperLayer: (CALayer *) parent {
      _superlayer = parent;
  }
-@@ -258,6 +419,24 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -258,6 +461,24 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      [self setSublayers: [_sublayers arrayByAddingObject: layer]];
  }
  
@@ -19546,7 +19588,7 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..682869787d55b49e40f0cf50fb06d48b
  - (void) replaceSublayer: (CALayer *) layer with: (CALayer *) other {
      NSMutableArray *layers = [_sublayers mutableCopy];
      NSUInteger index = [_sublayers indexOfObjectIdenticalTo: layer];
-@@ -285,6 +464,32 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -285,6 +506,32 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      }
  }
  
@@ -19945,10 +19987,15 @@ index bed8c6f492e1687fafe38f9ddabcd46ad2cebaf8..bd5ff4b8ec7cab9903c5b2e786429707
 +
  @end
 diff --git a/QuartzCore/CARenderer.m b/QuartzCore/CARenderer.m
-index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a7260c879880 100644
+index dd0a1270dac1bcf2459a9461830c963276e46e45..382e4cee1e6cd26fcaa0340b0b7670f85c220b20 100644
 --- a/QuartzCore/CARenderer.m
 +++ b/QuartzCore/CARenderer.m
-@@ -5,6 +5,7 @@
+@@ -1,10 +1,12 @@
+ #import <CoreVideo/CoreVideo.h>
++#import <CoreGraphics/CGBitmapContext.h>
+ #import <Onyx2D/O2Surface.h>
+ #import <OpenGL/OpenGL.h>
+ #import <QuartzCore/CAAnimation.h>
  #import <QuartzCore/CAMediaTimingFunction.h>
  #import <QuartzCore/CARenderer.h>
  #import "CALayerInternal.h"
@@ -19956,7 +20003,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
  
  NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
  
-@@ -221,12 +222,16 @@ static GLint interpolationFromName(NSString *name) {
+@@ -221,12 +223,16 @@ static GLint interpolationFromName(NSString *name) {
  }
  
  void CATexImage2DCGImage(CGImageRef image) {
@@ -19973,7 +20020,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
      const uint8_t *pixelBytes = CFDataGetBytePtr(data);
  
      GLenum glFormat = GL_BGRA;
-@@ -272,12 +277,166 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -272,12 +278,286 @@ void CATexImage2DCGImage(CGImageRef image) {
  
      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, imageWidth, imageHeight, 0,
                   glFormat, glType, pixelBytes);
@@ -20109,6 +20156,126 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
 +    return CGRectMake(x, y, width, height);
 +}
 +
++static void drawLayerShadow(CALayer *layer, CGImageRef image, CGRect bounds, CGFloat opacity, GLfloat z)
++{
++    CGColorRef color = layer.shadowColor;
++    CGPathRef path = layer.shadowPath;
++    CGFloat alpha = layer.shadowOpacity * opacity;
++    if (!color || !(alpha > 0) || (!path && !image && !layer.backgroundColor &&
++        !(layer.borderWidth > 0 && layer.borderColor)))
++        return;
++
++    CGSize offset = layer.shadowOffset;
++    CGFloat radius = layer.shadowRadius;
++    if (!isfinite(offset.width) || !isfinite(offset.height) || !isfinite(radius))
++        return;
++    radius = MAX(0, MIN(radius, 128));
++
++    CGRect shape = {CGPointZero, bounds.size};
++    CGRect maskBounds = path ? CGRectOffset(CGPathGetPathBoundingBox(path),
++        -bounds.origin.x, -bounds.origin.y) : shape;
++    if (CGRectIsEmpty(maskBounds))
++        return;
++
++    CGRect region = CGRectIntegral(CGRectInset(maskBounds, -ceil(radius * 3), -ceil(radius * 3)));
++    if (!(region.size.width > 0 && region.size.height > 0 &&
++        isfinite(region.origin.x) && isfinite(region.origin.y)))
++        return;
++    // Rasterize large masks at a lower scale to bound the software blur cost.
++    CGFloat scale = MIN(1, 1024 / MAX(region.size.width, region.size.height));
++    if (!(scale > 0))
++        return;
++    size_t width = ceil(region.size.width * scale);
++    size_t height = ceil(region.size.height * scale);
++    if (!width || !height)
++        return;
++    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
++    CGBitmapInfo format = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little;
++    CGContextRef mask = CGBitmapContextCreate(NULL, width, height, 8, 0, space, format);
++    O2Surface *shadow = mask ? [[O2Surface alloc] initWithBytes: NULL width: width height: height
++        bitsPerComponent: 8 bytesPerRow: 0 colorSpace: (O2ColorSpaceRef)space bitmapInfo: format] : nil;
++    CGColorSpaceRelease(space);
++    if (!shadow) {
++        if (mask)
++            CGContextRelease(mask);
++        return;
++    }
++
++    CGContextClearRect(mask, CGRectMake(0, 0, width, height));
++    CGContextScaleCTM(mask, scale, scale);
++    CGContextTranslateCTM(mask, -region.origin.x, -region.origin.y);
++    if (path) {
++        CGContextTranslateCTM(mask, -bounds.origin.x, -bounds.origin.y);
++        CGContextSetGrayFillColor(mask, 1, 1);
++        CGContextAddPath(mask, path);
++        CGContextFillPath(mask);
++    } else {
++        CGColorRef background = layer.backgroundColor;
++        if (background) {
++            CGContextSetGrayFillColor(mask, 1, CGColorGetAlpha(background));
++            CGFloat corner = MIN(layer.cornerRadius, MIN(shape.size.width, shape.size.height) / 2);
++            if (corner > 0) {
++                CGPathRef rounded = CGPathCreateWithRoundedRect(shape, corner, corner, NULL);
++                CGContextAddPath(mask, rounded);
++                CGContextFillPath(mask);
++                CGPathRelease(rounded);
++            } else {
++                CGContextFillRect(mask, shape);
++            }
++        }
++        if (image) {
++            CGContextClipToRect(mask, shape);
++            CGRect content = contentRectangle(layer, image, bounds.size);
++            if (!CGRectIsEmpty(content))
++                CGContextDrawImage(mask, content, image);
++        }
++        if (layer.borderWidth > 0 && layer.borderColor) {
++            CGContextSetGrayStrokeColor(mask, 1, CGColorGetAlpha(layer.borderColor));
++            CGFloat width = layer.borderWidth;
++            CGContextStrokeRectWithWidth(mask, CGRectInset(shape, width / 2, width / 2), width);
++        }
++    }
++    CGImageRef source = CGBitmapContextCreateImage(mask);
++    CGContextRelease(mask);
++    if (!source) {
++        [shadow release];
++        return;
++    }
++    CGColorRef tint = CGColorCreateCopyWithAlpha(color, CGColorGetAlpha(color) * MIN(1, alpha));
++    O2GaussianKernelRef kernel = O2CreateGaussianKernelWithDeviation(MAX(0.05, radius * scale));
++    O2SurfaceGaussianBlur(shadow, (O2Image *)source, kernel, (O2ColorRef)tint);
++    O2GaussianKernelRelease(kernel);
++    CGColorRelease(tint);
++    CGImageRelease(source);
++
++    CGImageRef filtered = (CGImageRef)O2SurfaceCreateImage(shadow);
++    [shadow release];
++    if (!filtered)
++        return;
++    GLint previousTexture;
++    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
++    GLuint texture;
++    glGenTextures(1, &texture);
++    glBindTexture(GL_TEXTURE_2D, texture);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    CATexImage2DCGImage(filtered);
++    CGImageRelease(filtered);
++    CGRect frame = CGRectOffset(region, offset.width, offset.height);
++    GLfloat verts[] = {CGRectGetMinX(frame), CGRectGetMinY(frame), z,
++        CGRectGetMaxX(frame), CGRectGetMinY(frame), z, CGRectGetMinX(frame), CGRectGetMaxY(frame), z,
++        CGRectGetMaxX(frame), CGRectGetMaxY(frame), z};
++    const GLfloat tex[] = {0, 1, 1, 1, 0, 0, 1, 0};
++    glColor4f(1, 1, 1, 1);
++    glTexCoordPointer(2, GL_FLOAT, 0, tex);
++    glVertexPointer(3, GL_FLOAT, 0, verts);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    glBindTexture(GL_TEXTURE_2D, previousTexture);
++    glDeleteTextures(1, &texture);
++}
++
 +static void clipLayerBounds(CGRect bounds, GLboolean inheritedClip, const GLint previous[4])
 +{
 +    GLfloat model[16];
@@ -20140,7 +20307,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
      NSNumber *textureId = [layer _textureId];
      GLuint texture = [textureId unsignedIntValue];
      GLboolean loadPixelData = GL_FALSE;
-@@ -292,9 +451,8 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -292,9 +572,8 @@ void CATexImage2DCGImage(CGImageRef image) {
          glBindTexture(GL_TEXTURE_2D, texture);
      }
  
@@ -20151,7 +20318,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
          CATexImage2DCGImage(image);
  
          GLint minFilter = interpolationFromName(layer.minificationFilter);
-@@ -353,14 +511,81 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -353,14 +632,85 @@ void CATexImage2DCGImage(CGImageRef image) {
      // glTranslatef(position.x,position.y,0);
      // glScalef(bounds.size.width,bounds.size.height,1);
  
@@ -20173,6 +20340,12 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
 +    }
  
 -    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    drawLayerShadow(layer, image, bounds, opacity, z);
++    glTexCoordPointer(2, GL_FLOAT, 0, textureVertices);
++    glVertexPointer(3, GL_FLOAT, 0, vertices);
+ 
+-    for (CALayer *child in layer.sublayers)
+-        [self _renderLayer: child z: z + 1 currentTime: currentTime];
 +    CGColorRef background = layer.backgroundColor;
 +    if (background) {
 +        CGColorSpaceModel model = CGColorSpaceGetModel(CGColorGetColorSpace(background));
@@ -20195,8 +20368,6 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
 +        }
 +    }
  
--    for (CALayer *child in layer.sublayers)
--        [self _renderLayer: child z: z + 1 currentTime: currentTime];
 +    glColor4f(opacity, opacity, opacity, opacity);
 +    CGRect content = contentRectangle(layer, image, bounds.size);
 +    CGRect visible = CGRectIntersection(content, (CGRect){CGPointZero, bounds.size});
@@ -20211,7 +20382,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
 +        textureVertices[5] = textureVertices[7] = 1 - (CGRectGetMaxY(visible) - content.origin.y) / content.size.height;
 +        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 +    }
- 
++
 +    drawLayerBorder(layer, bounds.size, opacity, z);
 +
 +    NSArray *children = layer.sublayers;
@@ -20238,7 +20409,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..b412edebb208a529b8e12bed8923a726
      glPopMatrix();
  }
  
-@@ -368,11 +593,10 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -368,11 +718,10 @@ void CATexImage2DCGImage(CGImageRef image) {
      glMatrixMode(GL_MODELVIEW);
      glLoadIdentity();
  
@@ -20489,7 +20660,7 @@ index 22b5bfdc329c1bafa1be4de015be04f60ac3e1a4..2f26a5bd667f74f9e53efe08dcf30283
 +@property(copy) NSString *type;
  @end
 diff --git a/QuartzCore/include/QuartzCore/CALayer.h b/QuartzCore/include/QuartzCore/CALayer.h
-index 49b034833d103125546a5f03c3bad8b34f1983fb..0555b1ec06c92d45b18255f6cdac62fc4196e12d 100644
+index 49b034833d103125546a5f03c3bad8b34f1983fb..ff32bfc9b46959d02742294a323975a18a0e4f1c 100644
 --- a/QuartzCore/include/QuartzCore/CALayer.h
 +++ b/QuartzCore/include/QuartzCore/CALayer.h
 @@ -6,7 +6,7 @@
@@ -20522,7 +20693,7 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..0555b1ec06c92d45b18255f6cdac62fc
      CATransform3D _transform;
      CATransform3D _sublayerTransform;
      NSString *_minificationFilter;
-@@ -78,20 +84,48 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
+@@ -78,20 +84,58 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
      BOOL _needsDisplay;
      NSMutableDictionary *_animations;
      NSNumber *_textureId;
@@ -20533,6 +20704,11 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..0555b1ec06c92d45b18255f6cdac62fc
 +    BOOL _masksToBounds;
 +    CGFloat _borderWidth;
 +    CGColorRef _borderColor;
++    CGColorRef _shadowColor;
++    CGPathRef _shadowPath;
++    CGSize _shadowOffset;
++    CGFloat _shadowRadius;
++    float _shadowOpacity;
 +    CALayerCornerCurve _cornerCurve;
 +    CAAutoresizingMask _autoresizingMask;
 +    CALayer *_mask;
@@ -20562,6 +20738,11 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..0555b1ec06c92d45b18255f6cdac62fc
 +@property BOOL masksToBounds;
 +@property CGFloat borderWidth;
 +@property CGColorRef borderColor;
++@property CGColorRef shadowColor;
++@property CGPathRef shadowPath;
++@property CGSize shadowOffset;
++@property CGFloat shadowRadius;
++@property float shadowOpacity;
 +@property(copy) CALayerCornerCurve cornerCurve;
  @property BOOL opaque;
 +@property(copy) NSString *contentsGravity;
@@ -20571,7 +20752,7 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..0555b1ec06c92d45b18255f6cdac62fc
  //@property CATransform3D transform;
  @property CATransform3D sublayerTransform;
  
-@@ -101,6 +135,7 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
+@@ -101,6 +145,7 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
  - init;
  
  - (void) addSublayer: (CALayer *) layer;
