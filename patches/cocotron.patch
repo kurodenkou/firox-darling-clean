@@ -7039,10 +7039,189 @@ index cbabe76f633a02b7ba617b646871707090b0d7a6..07081fefc3f2acd32f4977317bf98872
      NSUnimplementedMethod();
      return NO;
 diff --git a/AppKit/NSSplitView.m b/AppKit/NSSplitView.m
-index 58c95c2567cbf16a5c717370c2e407898f290c6e..01f0de5d71b9e6d542c8fee6a20dd6b5dc20643f 100644
+index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f0d56bcb6 100644
 --- a/AppKit/NSSplitView.m
 +++ b/AppKit/NSSplitView.m
-@@ -657,7 +657,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
+@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSImage.h>
+ #import <AppKit/NSRaise.h>
+ #import <AppKit/NSSplitView.h>
++#import <AppKit/NSSplitViewController.h>
++#import <AppKit/NSWindow-Private.h>
+ #import <AppKit/NSWindow.h>
+ #import <Foundation/NSKeyedArchiver.h>
+ #import <Foundation/NSRaise.h>
+@@ -35,8 +37,17 @@ NSString *const NSSplitViewDidResizeSubviewsNotification =
+ NSString *const NSSplitViewWillResizeSubviewsNotification =
+         @"NSSplitViewWillResizeSubviewsNotification";
+ 
++@interface NSSplitViewController (NSSplitViewResize)
++- (void) _collapseItemsForResizeFromSize: (NSSize) oldSize;
++@end
++
+ @implementation NSSplitView
+ 
++- (void) _setSplitViewController: (NSSplitViewController *) controller {
++    _splitViewController = controller;
++}
++
++
+ - (void) encodeWithCoder: (NSCoder *) coder {
+     NSUnimplementedMethod();
+ }
+@@ -74,6 +85,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+ }
+ 
+ - (void) _postNoteDidResize {
++    [[self window] _invalidateTitlebarSeparator];
+     [[NSNotificationCenter defaultCenter]
+             postNotificationName: NSSplitViewDidResizeSubviewsNotification
+                           object: self];
+@@ -142,84 +154,48 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+     return _dividerStyle;
+ }
+ 
+-/** adjust all the non-collapsed subviews so that they are equally spaced
+- * horizontally within the splitview */
+-- (void) _adjustSubviewWidths {
+-    // Set all the subview heights to the bounds height of the split view
+-    CGFloat height = NSHeight([self bounds]);
+-
+-    int i, count = [_subviews count];
+-
+-    CGFloat totalWidthBefore = 0.;
+-
+-    // The available width to the subviews
+-    CGFloat totalWidthAfter =
+-            [self bounds].size.width - [self dividerThickness] * (count - 1);
+-
+-    for (i = 0; i < count; i++) {
+-        NSView *subview = [_subviews objectAtIndex: i];
+-        if ([self isSubviewCollapsed: subview] == NO) {
+-            totalWidthBefore += NSWidth([subview frame]);
+-        }
+-    }
+-
+-    CGFloat delta = totalWidthAfter / totalWidthBefore;
+-
+-    NSRect frame = [self bounds];
+-    for (i = 0; i < count; i++) {
+-        NSView *subview = [_subviews objectAtIndex: i];
+-        if ([self isSubviewCollapsed: subview] == NO) {
+-            frame.size.width = NSWidth([subview frame]) * delta;
+-            frame.size.width = floor(frame.size.width);
+-            frame.size.height = height;
+-
+-            NSSize oldSize = [subview frame].size;
+-
+-            [subview setFrame: frame];
+-
+-            frame.origin.x += NSWidth(frame);
+-            frame.origin.x += [self dividerThickness];
+-        }
+-    }
+-}
+-
+-- (void) _adjustSubviewHeights {
+-    // Set all the subview widths to the bounds width of the split view
+-    CGFloat width = NSWidth([self bounds]);
+-
+-    int i, count = [_subviews count];
++- (void) _adjustVisibleSubviews {
++    NSRect bounds = [self bounds];
++    CGFloat extent = _isVertical ? NSWidth(bounds) : NSHeight(bounds);
++    if (extent <= 0 || !isfinite(extent))
++        return;
+ 
+-    // We've got to figure out how much the delta is between the old and new
+-    // heights and multiply all the heights to the new delta to get them to fit
+-    // (or something like that...) Apple says They resize proportionally
+-    CGFloat totalHeightBefore = 0.;
+-    CGFloat totalHeightAfter =
+-            [self bounds].size.height - [self dividerThickness] * (count - 1);
+-
+-    for (i = 0; i < count; i++) {
+-        NSView *subview = [_subviews objectAtIndex: i];
+-        if ([self isSubviewCollapsed: subview] == NO) {
+-            NSRect subviewFrame = [subview frame];
+-            totalHeightBefore += NSHeight(subviewFrame);
++    NSUInteger visible = 0, sized = 0;
++    CGFloat weight = 0;
++    for (NSView *pane in _subviews) {
++        if ([self isSubviewCollapsed: pane])
++            continue;
++        visible++;
++        CGFloat thickness = _isVertical ? NSWidth([pane frame]) : NSHeight([pane frame]);
++        if (isfinite(thickness) && thickness > 0) {
++            weight += thickness;
++            sized++;
+         }
+     }
++    if (!visible)
++        return;
+ 
+-    CGFloat delta = totalHeightAfter / totalHeightBefore;
+-
+-    NSRect frame = [self bounds];
+-    for (i = 0; i < count; i++) {
+-        NSView *subview = [_subviews objectAtIndex: i];
+-        if ([self isSubviewCollapsed: subview] == NO) {
+-            frame.size.height = NSHeight([subview frame]) * delta;
+-            frame.size.height = floor(frame.size.height);
+-            frame.size.width = width;
+-
+-            NSSize oldSize = [subview frame].size;
+-
+-            [subview setFrame: frame];
+-
+-            frame.origin.y += NSHeight(frame);
+-            frame.origin.y += [self dividerThickness];
++    CGFloat fallback = sized ? weight / sized : 1;
++    weight += fallback * (visible - sized);
++    CGFloat divider = [self dividerThickness];
++    CGFloat remaining = MAX(0, extent - divider * (visible - 1));
++    CGFloat available = remaining;
++    NSRect frame = bounds;
++    for (NSView *pane in _subviews) {
++        if ([self isSubviewCollapsed: pane])
++            continue;
++        CGFloat thickness = _isVertical ? NSWidth([pane frame]) : NSHeight([pane frame]);
++        CGFloat share = isfinite(thickness) && thickness > 0 ? thickness : fallback;
++        CGFloat size = --visible ? MIN(remaining, floor(available * share / weight)) : remaining;
++        remaining -= size;
++        if (_isVertical) {
++            frame.size.width = size;
++            [pane setFrame: frame];
++            frame.origin.x += size + divider;
++        } else {
++            frame.size.height = size;
++            [pane setFrame: frame];
++            frame.origin.y += size + divider;
+         }
+     }
+ }
+@@ -241,11 +217,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+ 
+     [self _postNoteWillResize];
+ 
+-    if ([self isVertical]) {
+-        [self _adjustSubviewWidths];
+-    } else {
+-        [self _adjustSubviewHeights];
+-    }
++    [self _adjustVisibleSubviews];
+     [self setNeedsDisplay: YES];
+     [self _postNoteDidResize];
+ }
+@@ -298,6 +270,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+ }
+ 
+ - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
++    [_splitViewController _collapseItemsForResizeFromSize: oldSize];
+     NSSize size = [self bounds].size;
+     NSPoint origin = [self bounds].origin;
+     int i, count = [_subviews count];
+@@ -657,7 +630,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
  }
  
  - (BOOL) isOpaque {
@@ -7051,19 +7230,29 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..01f0de5d71b9e6d542c8fee6a20dd6b5
  }
  
 diff --git a/AppKit/NSSplitViewController.m b/AppKit/NSSplitViewController.m
-index 31cf113fcace48459184b89b9703c4c82b8d98d4..552cabad51c2b2e56207dc809d5d3548ed3ac1d4 100644
+index 31cf113fcace48459184b89b9703c4c82b8d98d4..1ba5d046b4cb082a08659392736db42af092d9a1 100644
 --- a/AppKit/NSSplitViewController.m
 +++ b/AppKit/NSSplitViewController.m
-@@ -18,9 +18,92 @@
+@@ -18,9 +18,146 @@
  */
  
  #import <AppKit/NSSplitViewController.h>
 +#import <AppKit/NSSplitView.h>
 +#import <AppKit/NSSplitViewItem.h>
++
++@interface NSSplitView (NSSplitViewResize)
++- (void) _setSplitViewController: (NSSplitViewController *) controller;
++@end
++
++@interface NSSplitViewItem (NSSplitViewResize)
++- (void) _setCollapsed: (BOOL) collapsed relayout: (BOOL) relayout;
++@end
  
  @implementation NSSplitViewController
  
 +- (void) dealloc {
++    if ([_view isKindOfClass: [NSSplitView class]])
++        [(NSSplitView *)_view _setSplitViewController: nil];
 +    [_splitViewItems release];
 +    [super dealloc];
 +}
@@ -7084,6 +7273,50 @@ index 31cf113fcace48459184b89b9703c4c82b8d98d4..552cabad51c2b2e56207dc809d5d3548
 +
 +- (void) setSplitView: (NSSplitView *) splitView {
 +    [self setView: splitView];
++}
++
++- (void) setView: (NSView *) view {
++    if ([_view isKindOfClass: [NSSplitView class]])
++        [(NSSplitView *)_view _setSplitViewController: nil];
++    [super setView: view];
++    if ([view isKindOfClass: [NSSplitView class]])
++        [(NSSplitView *)view _setSplitViewController: self];
++}
++
++- (void) _collapseItemsForResizeFromSize: (NSSize) oldSize {
++    NSSplitView *splitView = [self splitView];
++    BOOL vertical = [splitView isVertical];
++    NSSize size = [splitView bounds].size;
++    CGFloat extent = vertical ? size.width : size.height;
++    CGFloat oldExtent = vertical ? oldSize.width : oldSize.height;
++    if (!(extent > 0 && extent < oldExtent))
++        return;
++
++    NSArray *panes = [splitView subviews];
++    NSMutableArray<NSSplitViewItem *> *candidates = [NSMutableArray array];
++    CGFloat required = 0;
++    NSUInteger visible = 0;
++    for (NSSplitViewItem *item in _splitViewItems) {
++        if (![item.viewController isViewLoaded] ||
++            ![panes containsObject: [item.viewController view]] ||
++            [splitView isSubviewCollapsed: [item.viewController view]])
++            continue;
++        visible++;
++        required += MAX(0, item.minimumThickness);
++        if (item.canCollapseFromWindowResize)
++            [candidates addObject: item];
++    }
++
++    CGFloat divider = [splitView dividerThickness];
++    if (visible > 1)
++        required += divider * (visible - 1);
++    for (NSSplitViewItem *item in candidates) {
++        if (required <= extent || visible <= 1)
++            break;
++        [item _setCollapsed: YES relayout: NO];
++        required -= MAX(0, item.minimumThickness) + divider;
++        visible--;
++    }
 +}
 +
 +- (NSArray *) splitViewItems {
@@ -7148,13 +7381,15 @@ index 31cf113fcace48459184b89b9703c4c82b8d98d4..552cabad51c2b2e56207dc809d5d3548
  {
      return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 diff --git a/AppKit/NSSplitViewItem.m b/AppKit/NSSplitViewItem.m
-index 7180b0afab78ad552f2e7675fbdb54a6b11e035b..5dbe2ded399544c095522370db712dc8416d1334 100644
+index 7180b0afab78ad552f2e7675fbdb54a6b11e035b..40d3069d92af022ae4d6cc3da8a826bdca02f045 100644
 --- a/AppKit/NSSplitViewItem.m
 +++ b/AppKit/NSSplitViewItem.m
-@@ -18,9 +18,57 @@
+@@ -18,9 +18,90 @@
  */
  
  #import <AppKit/NSSplitViewItem.h>
++#import <AppKit/NSSplitView.h>
++#import <AppKit/NSWindow-Private.h>
 +#import <AppKit/NSViewController.h>
 +
 +const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
@@ -7165,6 +7400,16 @@ index 7180b0afab78ad552f2e7675fbdb54a6b11e035b..5dbe2ded399544c095522370db712dc8
 +@synthesize behavior = _behavior;
 +@synthesize collapsed = _collapsed;
 +@synthesize canCollapse = _canCollapse;
++@synthesize canCollapseFromWindowResize = _canCollapseFromWindowResize;
++@synthesize titlebarSeparatorStyle = _titlebarSeparatorStyle;
++
++- (void) setTitlebarSeparatorStyle: (NSTitlebarSeparatorStyle) style {
++    if (_titlebarSeparatorStyle == style)
++        return;
++    _titlebarSeparatorStyle = style;
++    if ([_viewController isViewLoaded])
++        [[[_viewController view] window] _invalidateTitlebarSeparator];
++}
 +@synthesize springLoaded = _springLoaded;
 +@synthesize minimumThickness = _minimumThickness;
 +@synthesize maximumThickness = _maximumThickness;
@@ -7178,6 +7423,27 @@ index 7180b0afab78ad552f2e7675fbdb54a6b11e035b..5dbe2ded399544c095522370db712dc8
 +        _preferredThicknessFraction = NSSplitViewItemUnspecifiedDimension;
 +    }
 +    return self;
++}
++
++- (void) setCanCollapse: (BOOL) canCollapse {
++    _canCollapse = canCollapse;
++    if (_behavior == NSSplitViewItemBehaviorSidebar)
++        _canCollapseFromWindowResize = canCollapse;
++}
++
++- (void) _setCollapsed: (BOOL) collapsed relayout: (BOOL) relayout {
++    _collapsed = collapsed;
++    if (![_viewController isViewLoaded])
++        return;
++
++    NSView *view = [_viewController view];
++    [view setHidden: collapsed];
++    if (relayout && [[view superview] isKindOfClass: [NSSplitView class]])
++        [(NSSplitView *)[view superview] adjustSubviews];
++}
++
++- (void) setCollapsed: (BOOL) collapsed {
++    [self _setCollapsed: collapsed relayout: YES];
 +}
 +
 +- (void) dealloc {
@@ -9128,7 +9394,7 @@ index 824bd7e90c5c4a92bc52d62d193381965a3c4c34..65c285234ee8e985ab96125a89ba84a4
  #if DEBUGLAYOUTGLYPHSINLAYOUTMANAGER
              NSLog(@"_scanRect is zero - bailing...");
 diff --git a/AppKit/NSThemeFrame.h b/AppKit/NSThemeFrame.h
-index d983aefbc392238a236911fa80e59522ca29428a..ca0dc93e1cb1a0d469e417552a3a5739f8fd5200 100644
+index d983aefbc392238a236911fa80e59522ca29428a..1f90d652fe2cda1796587fac05eca0e268c21f4d 100644
 --- a/AppKit/NSThemeFrame.h
 +++ b/AppKit/NSThemeFrame.h
 @@ -19,6 +19,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -9140,23 +9406,34 @@ index d983aefbc392238a236911fa80e59522ca29428a..ca0dc93e1cb1a0d469e417552a3a5739
  typedef enum {
      NSWindowNoBorderType = 0,
      NSWindowSheetBorderType,
-@@ -27,7 +29,11 @@ typedef enum {
+@@ -27,7 +29,13 @@ typedef enum {
  
  @interface NSThemeFrame : NSView {
      NSWindowBorderType _borderType;
 +    NSView *_titlebarContainerView;
 +    NSView *_titlebarView;
++    NSView *_titlebarSeparatorView;
 +    NSToolbarView *_toolbarView;
  }
++- (void) _updateTitlebarSeparator;
 +- (void) _setToolbarView: (NSToolbarView *) view;
  - (NSWindowBorderType) windowBorderType;
  - (void) setWindowBorderType: (NSWindowBorderType) borderType;
  
 diff --git a/AppKit/NSThemeFrame.m b/AppKit/NSThemeFrame.m
-index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b1e019c5415978fa7bb318edb334209c57e1c737 100644
+index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b181f5af3e266e7a340dede7f663df5f474025a7 100644
 --- a/AppKit/NSThemeFrame.m
 +++ b/AppKit/NSThemeFrame.m
-@@ -31,8 +31,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -22,6 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSMainMenuView.h>
+ #import <AppKit/NSMenuView.h>
+ #import <AppKit/NSThemeFrame.h>
++#import <AppKit/NSSplitViewController.h>
++#import <AppKit/NSSplitViewItem.h>
+ #import <AppKit/NSToolbarView.h>
+ #import <AppKit/NSWindow-Private.h>
+ #import <AppKit/NSWindow.h>
+@@ -31,8 +33,123 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
  @end
  
@@ -9170,8 +9447,96 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b1e019c5415978fa7bb318edb334209c
 +@implementation NSTitlebarView
 +@end
 +
++@interface NSTitlebarSeparatorView : NSView
++@end
++
++@implementation NSTitlebarSeparatorView
++
++- (NSView *) hitTest: (NSPoint) point {
++    return nil;
++}
++
++static void drawSeparator(NSRect rect, NSTitlebarSeparatorStyle style, CGFloat pixel) {
++    if (style == NSTitlebarSeparatorStyleLine) {
++        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.24] setFill];
++        NSRectFillUsingOperation(NSMakeRect(NSMinX(rect), NSMaxY(rect) - pixel,
++            NSWidth(rect), pixel), NSCompositeSourceOver);
++    } else if (style == NSTitlebarSeparatorStyleShadow) {
++        const NSInteger bands = 4;
++        for (NSInteger band = 0; band < bands; band++) {
++            [[NSColor colorWithCalibratedWhite: 0 alpha: 0.24 * (bands - band) / bands] setFill];
++            NSRectFillUsingOperation(NSMakeRect(NSMinX(rect), NSMaxY(rect) - (band + 1) * pixel,
++                NSWidth(rect), pixel), NSCompositeSourceOver);
++        }
++    }
++}
++
++- (void) drawRect: (NSRect) dirtyRect {
++    NSWindow *window = [self window];
++    NSRect bounds = [self bounds];
++    CGFloat pixel = 1.0 / MAX(1.0, [window backingScaleFactor]);
++    NSTitlebarSeparatorStyle windowStyle = [window titlebarSeparatorStyle];
++    if (windowStyle != NSTitlebarSeparatorStyleAutomatic) {
++        drawSeparator(bounds, windowStyle, pixel);
++        return;
++    }
++
++    NSViewController *controller = [window contentViewController];
++    if (![controller isKindOfClass: [NSSplitViewController class]])
++        return;
++    for (NSSplitViewItem *item in [(NSSplitViewController *)controller splitViewItems]) {
++        if ([item titlebarSeparatorStyle] == NSTitlebarSeparatorStyleAutomatic ||
++            ![[item viewController] isViewLoaded])
++            continue;
++        NSView *pane = [[item viewController] view];
++        if ([pane isHiddenOrHasHiddenAncestor] || [pane window] != window)
++            continue;
++        NSRect region = [self convertRect: [pane bounds] fromView: pane];
++        if (NSMaxY(region) < NSMaxY(bounds) - pixel / 2.0)
++            continue;
++        drawSeparator(NSIntersectionRect(bounds, region), [item titlebarSeparatorStyle], pixel);
++    }
++}
++
++@end
++
  @implementation NSThemeFrame
  
++- (void) dealloc {
++    [_titlebarSeparatorView release];
++    [super dealloc];
++}
++
++- (void) _updateTitlebarSeparator {
++    NSWindow *window = [self window];
++    NSView *content = [window contentView];
++    BOOL titled = ([window styleMask] & NSTitledWindowMask) != 0;
++    NSTitlebarSeparatorStyle style = [window titlebarSeparatorStyle];
++    BOOL visible = titled && content && (style == NSTitlebarSeparatorStyleLine ||
++        style == NSTitlebarSeparatorStyleShadow ||
++        (style == NSTitlebarSeparatorStyleAutomatic &&
++            [[window contentViewController] isKindOfClass: [NSSplitViewController class]]));
++    if (!visible) {
++        [_titlebarSeparatorView setHidden: YES];
++        return;
++    }
++    if (!_titlebarSeparatorView) {
++        _titlebarSeparatorView = [[NSTitlebarSeparatorView alloc] initWithFrame: NSZeroRect];
++        [self addSubview: _titlebarSeparatorView];
++    } else if (![[self subviews] containsObject: _titlebarSeparatorView] ||
++               [[self subviews] indexOfObjectIdenticalTo: content] >
++               [[self subviews] indexOfObjectIdenticalTo: _titlebarSeparatorView]) {
++        [_titlebarSeparatorView removeFromSuperview];
++        [self addSubview: _titlebarSeparatorView];
++    }
++    NSRect frame = [content frame];
++    CGFloat height = MIN(4.0, NSHeight(frame));
++    [_titlebarSeparatorView setFrame: NSMakeRect(NSMinX(frame), NSMaxY(frame) - height,
++        NSWidth(frame), height)];
++    [_titlebarSeparatorView setHidden: NO];
++    [_titlebarSeparatorView setNeedsDisplay: YES];
++}
++
 +- (instancetype) initWithFrame: (NSRect) frame {
 +    self = [super initWithFrame: frame];
 +    if (self) {
@@ -9192,7 +9557,7 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b1e019c5415978fa7bb318edb334209c
  - (BOOL) isOpaque {
      return YES;
  }
-@@ -84,17 +111,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -84,17 +201,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  
  - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
      NSView *menuView = nil;
@@ -9211,7 +9576,7 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b1e019c5415978fa7bb318edb334209c
      }
  
      // subtracts menu height but not toolbar height
-@@ -113,23 +134,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -113,23 +224,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      }
  
      NSRect menuFrame = (menuView != nil) ? [menuView frame] : NSZeroRect;
@@ -9241,6 +9606,7 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b1e019c5415978fa7bb318edb334209c
  
      contentFrame.size.height -= toolbarFrame.size.height;
      [contentView setFrame: contentFrame];
++    [self _updateTitlebarSeparator];
 +    [[self window] _layoutStandardWindowButtons];
  }
  
@@ -11465,7 +11831,7 @@ index c48382a390063923b2b8b36ec0129488b27c5ff2..f7e5cb90826bf8c3bac90bb8c292d8ab
  
  @end
 diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
-index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29872c0927 100644
+index d545120a4bcb18cf1bd72343564745f1d4563088..9cd24b9f146b81f988344ad357943509f1b71510 100644
 --- a/AppKit/NSWindow.m
 +++ b/AppKit/NSWindow.m
 @@ -19,7 +19,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -11498,7 +11864,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  #import <ApplicationServices/ApplicationServices.h>
  #import <CoreGraphics/CGWindow.h>
  
-@@ -204,8 +216,60 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
+@@ -204,8 +216,73 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
  
  @end
  
@@ -11533,6 +11899,19 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
 +@synthesize restorationClass = _restorationClass;
 +@synthesize appearance = _appearance;
 +@synthesize titlebarAppearsTransparent = _titlebarAppearsTransparent;
++@synthesize titlebarSeparatorStyle = _titlebarSeparatorStyle;
++
++- (void) setTitlebarSeparatorStyle: (NSTitlebarSeparatorStyle) style {
++    if (_titlebarSeparatorStyle == style)
++        return;
++    _titlebarSeparatorStyle = style;
++    [self _invalidateTitlebarSeparator];
++}
++
++- (void) _invalidateTitlebarSeparator {
++    if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
++        [(NSThemeFrame *)_backgroundView _updateTitlebarSeparator];
++}
 +
 +- (void) invalidateRestorableState {
 +    // Darling does not persist window restoration state.
@@ -11559,7 +11938,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  @synthesize identifier = _identifier;
  @synthesize accessibilityElement = _isAccessible;
  
-@@ -274,11 +338,58 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -274,11 +351,58 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSUnimplementedMethod();
  }
  
@@ -11620,7 +11999,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  + (void) menuChanged: (NSMenu *) menu {
-@@ -328,7 +439,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -328,7 +452,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      _level = NSNormalWindowLevel;
      _minSize = NSZeroSize;
      // "The default maximum size of a window is {FLT_MAX, FLT_MAX}"
@@ -11629,7 +12008,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      _title = @"";
      _miniwindowTitle = @"";
      _backgroundColor = [[NSColor windowBackgroundColor] copy];
-@@ -399,17 +510,26 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -399,17 +523,26 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) dealloc {
@@ -11656,7 +12035,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      [_sharedFieldEditor release];
      [_draggedTypes release];
      [_trackingAreas release];
-@@ -431,7 +551,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -431,7 +564,9 @@ static BOOL _allowsAutomaticWindowTabbing;
      else
          title = [self title];
  
@@ -11667,7 +12046,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
          title = [@"* " stringByAppendingString: title];
  
      [_platformWindow setTitle: title];
-@@ -577,6 +699,24 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -577,6 +712,24 @@ static BOOL _allowsAutomaticWindowTabbing;
      return _contentMaxSize;
  }
  
@@ -11692,7 +12071,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (BOOL) isOneShot {
      return _isOneShot;
  }
-@@ -977,10 +1117,30 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -977,10 +1130,30 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -11723,7 +12102,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      [self setFrame: frame display: YES];
  }
  
-@@ -1001,19 +1161,24 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1001,19 +1174,24 @@ static BOOL _allowsAutomaticWindowTabbing;
  
  - (void) setMinSize: (NSSize) size {
      _minSize = size;
@@ -11749,7 +12128,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (void) setContentBorderThickness: (CGFloat) thickness
-@@ -1101,15 +1266,32 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1101,15 +1279,33 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) setContentView: (NSView *) view {
@@ -11768,6 +12147,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
 +    if (_contentView)
 +        [_backgroundView addSubview: _contentView];
 +    [self _layoutStandardWindowButtons];
++    [self _invalidateTitlebarSeparator];
 +}
 +
 +- (NSViewController *) contentViewController {
@@ -11784,7 +12164,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (void) setInitialFirstResponder: (NSView *) view {
-@@ -1145,7 +1327,6 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1145,7 +1341,6 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) _toolbarSizeDidChangeFromOldHeight: (CGFloat) oldHeight {
@@ -11792,7 +12172,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      NSAutoresizingMaskOptions mask = [[self contentView] autoresizingMask];
      NSRect frame = [self frame];
  
-@@ -1157,18 +1338,203 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1157,18 +1352,203 @@ static BOOL _allowsAutomaticWindowTabbing;
      frame.size.height += contentHeightDelta;
      frame.origin.y -= contentHeightDelta;
  
@@ -12002,7 +12382,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (void) setToolbar: (NSToolbar *) toolbar {
      if (toolbar == _toolbar) {
          return;
-@@ -1177,7 +1543,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1177,7 +1557,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      CGFloat oldHeight = [_toolbar visibleHeight];
      [_toolbar _setWindow: nil];
@@ -12011,7 +12391,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      [_toolbar release];
      if (_toolbar != nil) {
          [[self _backgroundView] setNeedsDisplay: YES];
-@@ -1187,7 +1553,9 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1187,7 +1567,9 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      if (_toolbar != nil) {
          [_toolbar _setWindow: self];
@@ -12022,7 +12402,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
          [[self _backgroundView] setNeedsDisplay: YES];
      }
      [self _toolbarSizeDidChangeFromOldHeight: oldHeight];
-@@ -1254,7 +1622,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1254,7 +1636,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (void) setCollectionBehavior: (NSWindowCollectionBehavior) behavior {
@@ -12031,7 +12411,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (void) setLevel: (NSInteger) value {
-@@ -1296,7 +1664,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1296,7 +1678,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  
  - (void) setShowsToolbarButton: (BOOL) value {
      _showsToolbarButton = value;
@@ -12040,7 +12420,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (void) setContentResizeIncrements: (NSSize) value {
-@@ -1388,6 +1756,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1388,6 +1770,7 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSRect rect = NSRectFromString(value);
  
      if (!NSIsEmptyRect(rect)) {
@@ -12048,7 +12428,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
          [self setFrame: rect display: YES];
      }
  }
-@@ -1412,19 +1781,91 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1412,19 +1795,91 @@ static BOOL _allowsAutomaticWindowTabbing;
          return _firstResponder;
  }
  
@@ -12142,7 +12522,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (id) windowController {
      return _windowController;
  }
-@@ -1464,12 +1905,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1464,12 +1919,13 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSColorSpace *) colorSpace {
@@ -12159,7 +12539,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (BOOL) isOnActiveSpace {
-@@ -1495,6 +1937,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1495,6 +1951,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return NSEqualRects(_frame, zoomedFrame);
  }
  
@@ -12170,7 +12550,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (BOOL) isVisible {
      return _isVisible;
  }
-@@ -1539,8 +1985,17 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1539,8 +1999,17 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSWindowCollectionBehavior) collectionBehavior {
@@ -12190,7 +12570,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point {
-@@ -1594,6 +2049,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1594,6 +2063,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      return result;
  }
  
@@ -12201,7 +12581,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (NSRect) constrainFrameRect: (NSRect) rect toScreen: (NSScreen *) screen {
      if (!screen) {
          return rect;
-@@ -1948,6 +2407,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1948,6 +2421,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -12212,7 +12592,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (void) displayIfNeeded {
      if (![self isVisible] || [self isMiniaturized] ||
          ![self viewsNeedDisplay]) {
-@@ -2152,6 +2615,23 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2152,6 +2629,23 @@ static BOOL _allowsAutomaticWindowTabbing;
      [self setFrame: frame display: YES];
  }
  
@@ -12236,7 +12616,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (void) orderWindow: (NSWindowOrderingMode) place
            relativeTo: (NSInteger) relativeTo
  {
-@@ -2162,6 +2642,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2162,6 +2656,10 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      [self postNotificationName: NSWindowWillMoveNotification];
  
@@ -12247,7 +12627,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      switch (place) {
      case NSWindowAbove:
          [self update];
-@@ -2208,6 +2692,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2208,6 +2706,7 @@ static BOOL _allowsAutomaticWindowTabbing;
          break;
      }
  
@@ -12255,7 +12635,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
      [self postNotificationName: NSWindowDidMoveNotification];
  }
  
-@@ -2245,7 +2730,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2245,7 +2744,7 @@ static BOOL _allowsAutomaticWindowTabbing;
                                     untilDate: untilDate
                                        inMode: mode
                                       dequeue: dequeue];
@@ -12264,7 +12644,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  
      return event;
  }
-@@ -2256,6 +2741,44 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2256,6 +2755,44 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSUnimplementedMethod();
  }
  
@@ -12309,7 +12689,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  - (void) sendEvent: (NSEvent *) event {
      // Some events can cause our window to be destroyed
      // So make sure self lives at least through this current run loop...
-@@ -2300,35 +2823,48 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2300,35 +2837,48 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      case NSLeftMouseDown: {
          NSView *view = [_backgroundView hitTest: [event locationInWindow]];
@@ -12372,7 +12752,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  
      case NSMouseMoved: {
          NSView *hit = [_backgroundView hitTest: [event locationInWindow]];
-@@ -2342,13 +2878,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2342,13 +2892,13 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  
      case NSLeftMouseDragged:
@@ -12390,7 +12770,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
          break;
  
      case NSMouseEntered:
-@@ -2530,12 +3066,15 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2530,12 +3080,15 @@ static BOOL _allowsAutomaticWindowTabbing;
      if (_isVisible == visible) {
          return;
      }
@@ -12406,7 +12786,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  }
  
  - (void) orderFront: (id) sender {
-@@ -3034,18 +3573,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3034,18 +3587,10 @@ static BOOL _allowsAutomaticWindowTabbing;
             frameChanged: (NSRect) frame
                  didSize: (BOOL) didSize
  {
@@ -12429,7 +12809,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..568c51e2c1dd7e1e2b672e4ef72e2f29
  
      // We don't want the miniaturized frame.
      if (![self isMiniaturized]) {
-@@ -3459,7 +3990,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3459,7 +4004,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
@@ -15383,11 +15763,14 @@ index 8049e8217b949108f1de5b791f15d95a4999b56d..957ee17f56384209d27e5716d2e5c8ff
  
  @end
 diff --git a/AppKit/include/AppKit/NSSplitViewItem.h b/AppKit/include/AppKit/NSSplitViewItem.h
-index 32cadc86e094847eeb0786ac5df041f39c671ff4..26dac844b50b0f5b4478907f197c84ab9ee61eb9 100644
+index 32cadc86e094847eeb0786ac5df041f39c671ff4..6825cc515cfc70f3d35be7e4dbd754800fc775c4 100644
 --- a/AppKit/include/AppKit/NSSplitViewItem.h
 +++ b/AppKit/include/AppKit/NSSplitViewItem.h
-@@ -20,6 +20,38 @@
+@@ -18,8 +18,45 @@
+ */
+ 
  #import <AppKit/AppKitExport.h>
++#import <AppKit/NSWindow.h>
  #import <Foundation/Foundation.h>
  
 -@interface NSSplitViewItem : NSObject <NSCoding>
@@ -15406,6 +15789,8 @@ index 32cadc86e094847eeb0786ac5df041f39c671ff4..26dac844b50b0f5b4478907f197c84ab
 +    NSSplitViewItemBehavior _behavior;
 +    BOOL _collapsed;
 +    BOOL _canCollapse;
++    BOOL _canCollapseFromWindowResize;
++    NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
 +    BOOL _springLoaded;
 +    CGFloat _minimumThickness;
 +    CGFloat _maximumThickness;
@@ -15420,6 +15805,8 @@ index 32cadc86e094847eeb0786ac5df041f39c671ff4..26dac844b50b0f5b4478907f197c84ab
 +@property(readonly) NSSplitViewItemBehavior behavior;
 +@property(getter=isCollapsed) BOOL collapsed;
 +@property BOOL canCollapse;
++@property BOOL canCollapseFromWindowResize;
++@property NSTitlebarSeparatorStyle titlebarSeparatorStyle;
 +@property(getter=isSpringLoaded) BOOL springLoaded;
 +@property CGFloat minimumThickness;
 +@property CGFloat maximumThickness;
@@ -16210,7 +16597,7 @@ index 6de23f2174532913b732aaa36cdc6c4982b16610..729bb7faac553f802f5e7aceaf17df56
 +@property(retain) NSImage *maskImage;
  @end
 diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
-index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af1e493c74 100644
+index a83c4d75cf68018a59635f03a1e6b28c82d591c5..eaffe1887cd4d2be69578ad7ad27b027ef15af67 100644
 --- a/AppKit/include/AppKit/NSWindow.h
 +++ b/AppKit/include/AppKit/NSWindow.h
 @@ -28,11 +28,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -16251,7 +16638,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  APPKIT_EXPORT const NSNotificationName NSWindowDidChangeOcclusionStateNotification;
  APPKIT_EXPORT const NSNotificationName NSWindowDidChangeScreenNotification;
  APPKIT_EXPORT const NSNotificationName NSWindowDidEndSheetNotification;
-@@ -147,9 +158,23 @@ APPKIT_EXPORT const NSNotificationName NSWindowWillEnterFullScreenNotification;
+@@ -147,9 +158,30 @@ APPKIT_EXPORT const NSNotificationName NSWindowWillEnterFullScreenNotification;
  APPKIT_EXPORT const NSNotificationName NSWindowWillExitFullScreenNotification;
  APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  
@@ -16261,6 +16648,13 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
 +    NSWindowToolbarStylePreference,
 +    NSWindowToolbarStyleUnified,
 +    NSWindowToolbarStyleUnifiedCompact
++};
++
++typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
++    NSTitlebarSeparatorStyleAutomatic = 0,
++    NSTitlebarSeparatorStyleNone = 1,
++    NSTitlebarSeparatorStyleLine = 2,
++    NSTitlebarSeparatorStyleShadow = 3,
 +};
 +
 +typedef NS_ENUM(NSInteger, NSWindowTitleVisibility) {
@@ -16275,7 +16669,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
      NSBackingStoreType _backingType;
      NSWindowLevel _level;
  
-@@ -157,6 +182,12 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -157,6 +189,12 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSSize _maxSize;
      NSSize _contentMinSize;
      NSSize _contentMaxSize;
@@ -16288,7 +16682,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
      NSWindow *_parentWindow;
      NSMutableArray<NSWindow *> *_childWindows;
-@@ -170,7 +201,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -170,7 +208,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSMenu *_menu;
      NSView *_menuView;
      NSView *_contentView;
@@ -16298,7 +16692,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
      id<NSWindowDelegate> _delegate;
      NSResponder *_firstResponder;
-@@ -215,6 +248,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -215,6 +255,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      BOOL _hasShadow;
      BOOL _showsResizeIndicator;
      BOOL _showsToolbarButton;
@@ -16307,7 +16701,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
      BOOL _ignoresMouseEvents;
      BOOL _isMovableByWindowBackground;
      BOOL _allowsToolTipsWhenApplicationIsInactive;
-@@ -239,6 +274,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -239,6 +281,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSWindowController *_windowController;
      NSMutableArray *_drawers;
      NSToolbar *_toolbar;
@@ -16316,12 +16710,13 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
      NSWindowAnimationContext *_animationContext;
  
      NSRect _savedFrame;
-@@ -247,8 +284,28 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -247,8 +291,30 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
      NSUserInterfaceItemIdentifier _identifier;
  
      BOOL _isAccessible;
 +    BOOL _restorable;
 +    BOOL _titlebarAppearsTransparent;
++    NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
 +    NSAppearance *_appearance;
 +    Class _restorationClass;
 +    NSMutableArray *_titlebarAccessoryViewControllers;
@@ -16331,6 +16726,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
 +@property(nonatomic, retain) NSAppearance *appearance;
 +@property(nonatomic) BOOL titlebarAppearsTransparent;
++@property(nonatomic) NSTitlebarSeparatorStyle titlebarSeparatorStyle;
 +@property(copy) NSArray *titlebarAccessoryViewControllers;
 +- (void) addTitlebarAccessoryViewController: (NSTitlebarAccessoryViewController *) controller;
 +- (void) insertTitlebarAccessoryViewController: (NSTitlebarAccessoryViewController *) controller
@@ -16345,7 +16741,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  @property(class) BOOL allowsAutomaticWindowTabbing;
  
  + (NSWindowDepth) defaultDepthLimit;
-@@ -307,6 +364,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -307,6 +373,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSSize) maxSize;
  - (NSSize) contentMinSize;
  - (NSSize) contentMaxSize;
@@ -16354,7 +16750,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
  - (BOOL) isOneShot;
  - (BOOL) isOpaque;
-@@ -347,6 +406,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -347,6 +415,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSSize) resizeIncrements;
  - (NSSize) contentResizeIncrements;
  - (BOOL) preservesContentDuringLiveResize;
@@ -16364,7 +16760,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  - (NSToolbar *) toolbar;
  - (NSView *) initialFirstResponder;
  
-@@ -378,6 +440,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -378,6 +449,9 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (void) setTitle: (NSString *) title;
  - (void) setTitleWithRepresentedFilename: (NSString *) filename;
  - (void) setContentView: (NSView *) view;
@@ -16374,7 +16770,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
  - (void) setInitialFirstResponder: (NSView *) view;
  - (void) setMiniwindowImage: (NSImage *) image;
-@@ -425,6 +490,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -425,6 +499,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (NSButton *) standardWindowButton: (NSWindowButton) value;
  - (NSButtonCell *) defaultButtonCell;
  - (NSWindow *) attachedSheet;
@@ -16383,7 +16779,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
  - (id) windowController;
  - (NSArray *) drawers;
-@@ -446,6 +513,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -446,6 +522,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (BOOL) isDocumentEdited;
  - (BOOL) isZoomed;
  - (BOOL) isVisible;
@@ -16391,7 +16787,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  - (BOOL) isKeyWindow;
  - (BOOL) isMainWindow;
  - (BOOL) isMiniaturized;
-@@ -458,6 +526,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -458,6 +535,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point;
  - (NSPoint) convertScreenToBase: (NSPoint) point;
@@ -16400,7 +16796,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..fcbad4f293315be2d81f3ade5d4998af
  
  - (NSRect) frameRectForContentRect: (NSRect) rect;
  - (NSRect) contentRectForFrameRect: (NSRect) rect;
-@@ -503,6 +573,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -503,6 +582,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (void) flushWindow;
  - (void) flushWindowIfNeeded;
  - (void) displayIfNeeded;
@@ -20595,13 +20991,14 @@ index 6a9c926ea48a60c08a9fd9c33b99ae6ac2707fa1..20b49f50a56c57d03c5674360b1b2076
  
      O2GStateSetFillColor(O2ContextCurrentGState(self), color);
 diff --git a/AppKit/NSWindow-Private.h b/AppKit/NSWindow-Private.h
-index 9a4e8efa36b06a3c101259103a6b09ffa922efbc..d8dd74d1d383a7699915a60f72e3d502b3ba5912 100644
+index 9a4e8efa36b06a3c101259103a6b09ffa922efbc..bd98c6f5755477abb74a75558005a4b7a8820844 100644
 --- a/AppKit/NSWindow-Private.h
 +++ b/AppKit/NSWindow-Private.h
-@@ -56,6 +56,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -56,6 +56,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  - (void) _attachDrawer: (NSDrawer *) drawer;
  - (void) _detachDrawer: (NSDrawer *) drawer;
  - (NSView *) _backgroundView;
++- (void) _invalidateTitlebarSeparator;
 +- (BOOL) _hasAppKitWindowButtons;
 +- (void) _layoutStandardWindowButtons;
  - (void) _hideMenuViewIfNeeded;
@@ -20791,3 +21188,18 @@ index 8e23218f58502472e2ecf4c33a1e838d7b4e7637..4a34aa5c69af2db32574d84a21b08123
  extern void CGSInitialize(void);
  extern CGError CGSNewConnection(_Nullable CGSDictionaryObj attribs, CGSConnectionID* connId);
  extern CGError CGSReleaseConnection(CGSConnectionID connId);
+diff --git a/AppKit/include/AppKit/NSSplitView.h b/AppKit/include/AppKit/NSSplitView.h
+index 9b637b725eb91c14401c649abd8f1dfcfe71345a..9b0df499198882a52f94466f302043c272aa8998 100644
+--- a/AppKit/include/AppKit/NSSplitView.h
++++ b/AppKit/include/AppKit/NSSplitView.h
+@@ -28,7 +28,10 @@ typedef enum {
+     NSSplitViewDividerStylePaneSplitter,
+ } NSSplitViewDividerStyle;
+ 
++@class NSSplitViewController;
++
+ @interface NSSplitView : NSView {
++    NSSplitViewController *_splitViewController;
+     id _delegate;
+     BOOL _isVertical;
+     NSSplitViewDividerStyle _dividerStyle;
