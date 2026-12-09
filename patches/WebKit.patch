@@ -538,3 +538,91 @@ index df2ece895..7f565fbdb 100644
  #import <wtf/SoftLinking.h>
 
  SOFT_LINK_FRAMEWORK_FOR_SOURCE_WITH_EXPORT(PAL, CoreML, PAL_EXPORT)
+diff --git a/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h b/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h
+index 847e4dc85..6628ad272 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h
+@@ -58,6 +58,8 @@ DECLARE_SYSTEM_HEADER
+ @end
+ #endif
+
++@class NSPersonNameComponents;
++
+ @interface DDActionContext : NSObject <NSCopying, NSSecureCoding>
+
+ @property NSRect highlightFrame;
+diff --git a/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h b/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h
+index 163c8a82c..16a3ec018 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h
+@@ -63,8 +63,10 @@ enum {
+
+ #endif
+
++#if !defined(DARLING)
+ extern NSNotificationName NSWindowDidOrderOffScreenNotification;
+ extern NSNotificationName NSWindowDidOrderOnScreenNotification;
++#endif
+ extern NSNotificationName NSWindowWillOrderOffScreenNotification;
+ extern NSNotificationName NSWindowWillOrderOnScreenNotification;
+ extern NSNotificationName const _NSWindowDidChangeContentsHostedInLayerSurfaceNotification;
+diff --git a/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h b/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h
+index e891af7a6..6ff7441e9 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h
+@@ -33,6 +33,10 @@ DECLARE_SYSTEM_HEADER
+ #if PLATFORM(MAC)
+
+ #import <Quartz/Quartz.h>
++#if defined(DARLING)
++#import <AppKit/AppKit.h>
++@protocol QLPreviewItem;
++#endif
+
+ // FIXME: (rdar://167376152) Remove the `__has_feature(modules)` condition when possible.
+ #if USE(APPLE_INTERNAL_SDK) && !__has_feature(modules)
+diff --git a/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm b/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm
+index f3f7cc528..121bd346e 100644
+--- a/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm
++++ b/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm
+@@ -43,6 +43,10 @@ namespace PAL {
+
+ void popUpMenu(NSMenu *menu, NSPoint location, float width, NSView *view, int selectedItem, NSFont *font, NSControlSize controlSize, bool usesCustomAppearance)
+ {
++#if defined(DARLING)
++    NSMenuItem *item = selectedItem >= 0 && selectedItem < [menu numberOfItems] ? [menu itemAtIndex:selectedItem] : nil;
++    [menu popUpMenuPositioningItem:item atLocation:location inView:view];
++#else
+     NSRect adjustedPopupBounds = [view.window convertRectToScreen:[view convertRect:view.bounds toView:nil]];
+     if (controlSize != NSControlSizeMini) {
+         adjustedPopupBounds.origin.x -= 3;
+@@ -65,6 +69,7 @@ void popUpMenu(NSMenu *menu, NSPoint location, float width, NSView *view, int se
+         [options setObject:@"" forKey:NSPopUpMenuPopupButtonWidget];
+
+     [[menu _menuImpl] popUpMenu:menu atLocation:location width:width forView:view withSelectedItem:selectedItem withFont:font withFlags:(usesCustomAppearance ? 0 : NSPopUpMenuIsPopupButton) withOptions:options.get()];
++#endif
+ }
+
+ } // namespace PAL
+diff --git a/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm b/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm
+index be4f50ade..c077b60b9 100644
+--- a/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm
++++ b/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm
+@@ -35,6 +35,9 @@ namespace PAL {
+
+ CFStringEncoding webDefaultCFStringEncoding()
+ {
++#if defined(DARLING)
++    return CFStringGetSystemEncoding();
++#else
+     UInt32 script = 0;
+     UInt32 region = 0;
+     ::TextEncoding encoding;
+@@ -52,6 +55,7 @@ CFStringEncoding webDefaultCFStringEncoding()
+     if (err != noErr)
+         encoding = kCFStringEncodingISOLatin1;
+     return encoding;
++#endif
+ }
+
+ } // namespace WebCore
