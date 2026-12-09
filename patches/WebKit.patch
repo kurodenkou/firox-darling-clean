@@ -971,17 +971,19 @@ index b002b237e..4502525e1 100644
          return;
 
 diff --git a/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h b/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h
-index 77d4a2934..4a88ad95a 100644
+index 77d4a2934..cd1291333 100644
 --- a/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h
 +++ b/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h
-@@ -77,6 +77,11 @@ NS_ASSUME_NONNULL_END
+@@ -77,6 +77,13 @@ NS_ASSUME_NONNULL_END
  #import <AVFoundation/AVPlayer.h>
  #import <AVFoundation/AVPlayerItem.h>
  #import <AVFoundation/AVPlayerItemOutput.h>
 +#if defined(DARLING)
 +#import <AVFoundation/AVAssetTrack.h>
++#import <AVFoundation/AVCaptureDevice.h>
 +#import <AVFoundation/AVMediaSelectionOption.h>
 +#import <AVFoundation/AVPlayerItemVideoOutput.h>
++#import <AVFoundation/AVURLAsset.h>
 +#endif
 
  #if HAVE(AVFOUNDATION_INTERSTITIAL_EVENTS)
