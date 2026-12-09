@@ -224,7 +224,10 @@ public:
                 return -EBADMSG;
             const auto& request = call.mmap;
             auto& response = *static_cast<dserver_s2c_reply_mmap_t*>(reply);
-            response = {header, static_cast<uint64_t>(-1), EINVAL};
+            response = {};
+            response.header = header;
+            response.address = static_cast<uint64_t>(-1);
+            response.errno_result = EINVAL;
             if (!request.length || page_round(request.length) < request.length)
                 return sizeof(response);
             if ((request.fd == 0 && fd < 0) || (request.fd != 0 && request.fd != -1))
@@ -245,7 +248,8 @@ public:
                     boxarm::Cpu::invalidate_all(address, page_round(request.length));
                 }
                 add_mapping(address, page_round(request.length), static_cast<uint8_t*>(result));
-                response = {header, address, 0};
+                response.address = address;
+                response.errno_result = 0;
             }
             return sizeof(response);
         }

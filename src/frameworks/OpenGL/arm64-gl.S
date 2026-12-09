@@ -106,3 +106,9 @@ GL_BRIDGE glTexBuffer, 93
 GL_BRIDGE glTexStorage2D, 94
 GL_BRIDGE glUniform1ui, 95
 GL_BRIDGE glDeleteVertexArrays, 96
+GL_BRIDGE glFramebufferTexture2D, 97
+GL_BRIDGE glCheckFramebufferStatus, 98
+GL_BRIDGE glDisableClientState, 99
+GL_BRIDGE glIsEnabled, 100
+GL_BRIDGE glGetFloatv, 101
+GL_BRIDGE glReadPixels, 102
