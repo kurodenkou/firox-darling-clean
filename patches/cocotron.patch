@@ -34804,3 +34804,55 @@ index 8368999b9..4bfa7942e 100644
  
  @end
  
+diff --git a/CoreGraphics/CGS.m b/CoreGraphics/CGS.m
+index 813e44eb4..669c3a306 100644
+--- a/CoreGraphics/CGS.m
++++ b/CoreGraphics/CGS.m
+@@ -46,6 +46,7 @@ typedef struct
+ 
+ CGError CGSSetDenyWindowServerConnections(Boolean deny)
+ {
++	CGSInitialize();
+ 	NSUInteger connectionCount;
+ 	@synchronized(g_connections)
+ 	{
+@@ -63,6 +64,7 @@ CGError CGSSetDenyWindowServerConnections(Boolean deny)
+ 
+ void CGSShutdownServerConnections(void)
+ {
++	CGSInitialize();
+ 	@synchronized(g_connections)
+ 	{
+ 		[g_connections removeAllObjects];
+@@ -70,7 +72,6 @@ void CGSShutdownServerConnections(void)
+ 	g_defaultConnection = -1;
+ }
+ 
+-__attribute__((constructor))
+ void CGSInitialize(void)
+ {
+ 	static dispatch_once_t once;
+@@ -113,6 +114,7 @@ static void _CGSLoadBackend(void)
+ 
+ CGError CGSNewConnection(CGSDictionaryObj attribs, CGSConnectionID* connId)
+ {
++	CGSInitialize();
+ 	*connId = -1;
+ 
+ 	if (g_denyConnections)
+@@ -145,6 +147,7 @@ CGError CGSNewConnection(CGSDictionaryObj attribs, CGSConnectionID* connId)
+ 
+ CGSConnection* _CGSConnectionForID(CGSConnectionID connId)
+ {
++	CGSInitialize();
+ 	@synchronized(g_connections)
+ 	{
+ 		return [g_connections objectForKey:[NSNumber numberWithInt: connId]];
+@@ -170,6 +173,7 @@ void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CG
+ 
+ CGError CGSReleaseConnection(CGSConnectionID connId)
+ {
++	CGSInitialize();
+ 	NSNumber* num = [NSNumber numberWithInt:connId];
+ 
+ 	@synchronized(g_connections)
