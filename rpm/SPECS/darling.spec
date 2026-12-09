@@ -227,9 +227,9 @@ pushd build
 	           -DJSC_UNIFIED_BUILD=ON \
 	           ..
 	if [ -n "${DARLING_BUILD_JOBS:-}" ]; then
-		make -j "$DARLING_BUILD_JOBS"
+		make --output-sync=line -j "$DARLING_BUILD_JOBS"
 	else
-		%{make_build}
+		%{make_build} --output-sync=line
 	fi
 popd
 
