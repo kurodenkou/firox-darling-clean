@@ -472,3 +472,12 @@
 [submodule "src/external/webkit-runtime/icu"]
 	path = src/external/webkit-runtime/icu
 	url = https://github.com/darlinghq/darling-icu.git
+[submodule "src/external/webkit-runtime/cfnetwork"]
+	path = src/external/webkit-runtime/cfnetwork
+	url = https://github.com/darlinghq/darling-cfnetwork.git
+[submodule "src/external/webkit-runtime/curl"]
+	path = src/external/webkit-runtime/curl
+	url = https://github.com/darlinghq/darling-curl.git
+[submodule "src/external/webkit-runtime/libressl"]
+	path = src/external/webkit-runtime/libressl
+	url = https://github.com/darlinghq/darling-libressl.git

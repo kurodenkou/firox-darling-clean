@@ -1,0 +1,370 @@
+Firox changes to src/external/webkit-runtime/cfnetwork
+Upstream: https://github.com/darlinghq/darling-cfnetwork.git @ 0f036e36edee4392caa5a67935d8e5c073e18661
+Apply inside src/external/webkit-runtime/cfnetwork (tools/firox-patches apply does it for every patch).
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 20d3b57..7c60a52 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -34,9 +34,14 @@ include_directories(
+ 	${CMAKE_SOURCE_DIR}/src/external/security/OSX/libsecurity_ssl/lib
+ 	${CMAKE_SOURCE_DIR}/src/external/security/darling/include/macOS
+ 	${CMAKE_SOURCE_DIR}/src/external/foundation/internal_include
+-	${CMAKE_SOURCE_DIR}/src/external/curl/curl/include
++	${CMAKE_SOURCE_DIR}/src/startup/mldr
++	${CMAKE_SOURCE_DIR}/src/external/webkit-runtime/curl/curl/include
+ )
+
++# The checked-in SDK points at the legacy CFNetwork by default.
++include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/../darling-framework/include")
++add_compile_definitions(DARLING_WEBKIT_NETWORK)
++
+ set(cfnetwork_sources
+ 	resolv_stub.c
+ 	Stream/CFSocketStream.c
+@@ -182,3 +187,11 @@ if (DARLING_PPC)
+ 	# the ppc slice goes into the framework's fat file once the other slices have been joined
+ 	darling_ppc_merge(CFNetwork CFNetwork)
+ endif ()
++
++if (BUILD_TARGET_ARM64)
++	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/CFNetwork.framework/Versions/${FRAMEWORK_VERSION}/CFNetwork")
++	add_darling_arm64_library(CFNetwork_arm64_firstpass ${cfnetwork_sources})
++	target_link_options(CFNetwork_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	target_link_libraries(CFNetwork_arm64_firstpass PRIVATE
++		SystemConfiguration_arm64_firstpass z_arm64_firstpass)
++endif ()
+diff --git a/src/Cookies/CFHTTPCookie.c b/src/Cookies/CFHTTPCookie.c
+index 83f7f2e..9f3d4c8 100644
+--- a/src/Cookies/CFHTTPCookie.c
++++ b/src/Cookies/CFHTTPCookie.c
+@@ -81,10 +81,10 @@ static void __CFHTTPCookieInitialize(void) {
+ }
+
+ CFTypeID CFHTTPCookieGetTypeID(void) {
+-    static __CFOnceToken once;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         __CFHTTPCookieInitialize();
+-    CF_ONCE_END(once);
++    });
+     return __kCFHTTPCookieTypeID;
+ }
+
+diff --git a/src/Cookies/CFHTTPCookieStorage.c b/src/Cookies/CFHTTPCookieStorage.c
+index cfe4a91..2b0890b 100644
+--- a/src/Cookies/CFHTTPCookieStorage.c
++++ b/src/Cookies/CFHTTPCookieStorage.c
+@@ -98,10 +98,10 @@ static void __CFHTTPCookieStorageInitialize(void) {
+ }
+
+ CFTypeID CFHTTPCookieStorageGetTypeID(void) {
+-    static __CFOnceToken once;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         __CFHTTPCookieStorageInitialize();
+-    CF_ONCE_END(once);
++    });
+     return __kCFHTTPCookieStorageTypeID;
+ }
+
+@@ -124,10 +124,10 @@ CFHTTPCookieStorageRef __CFHTTPCookieStorageCreateInMemory(CFAllocatorRef alloca
+
+ CFHTTPCookieStorageRef CFHTTPCookieStorageGetDefault() {
+     static struct __CFHTTPCookieStorage *sharedStorage = NULL;
+-    static __CFOnceToken once = 0L;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         sharedStorage = _CFHTTPCookieStorageCreate(kCFAllocatorDefault, true);
+-    CF_ONCE_END(once);
++    });
+     return (CFHTTPCookieStorageRef)sharedStorage;
+ }
+
+diff --git a/src/Host/CFHostPublicSuffix.c b/src/Host/CFHostPublicSuffix.c
+index 94810f4..0deef8b 100644
+--- a/src/Host/CFHostPublicSuffix.c
++++ b/src/Host/CFHostPublicSuffix.c
+@@ -127,7 +127,7 @@ Boolean _CFHostIsDomainTopLevel(CFStringRef domain) {
+     static pthread_once_t once = PTHREAD_ONCE_INIT;
+     pthread_once(&once, loadRulesOnce);
+ #else
+-    static __CFOnceToken once;
++    static dispatch_once_t once;
+     dispatch_once_f(&once, NULL, loadRules);
+ #endif
+
+diff --git a/src/URL/CFURLRequest.c b/src/URL/CFURLRequest.c
+index 5fc662f..1775613 100644
+--- a/src/URL/CFURLRequest.c
++++ b/src/URL/CFURLRequest.c
+@@ -5,6 +5,7 @@
+ //  Copyright (c) 2014 Apportable. All rights reserved.
+ //
+
++#include <dispatch/dispatch.h>
+ #include "CFURLRequest.h"
+ #include <CoreFoundation/CFBundle.h>
+ #include <CoreFoundation/CFLocale.h>
+@@ -193,8 +194,8 @@ static void __CFURLRequestInitialize(void) {
+
+ static CFStringRef CFURLRequestDefaultUserAgent() {
+     static CFStringRef agent = NULL;
+-    static __CFOnceToken once = 0L;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         CFBundleRef bundle = CFBundleGetMainBundle();
+         CFStringRef name = CFBundleGetValueForInfoDictionaryKey(bundle, kCFBundleExecutableKey);
+         CFStringRef ver = CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("CFBundleShortVersionString"));
+@@ -203,7 +204,7 @@ static CFStringRef CFURLRequestDefaultUserAgent() {
+ #else
+         agent = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@/%@ CFNetwork/672.0.2 Darwin/13.0.0"), name, ver);
+ #endif
+-    CF_ONCE_END(once);
++    });
+     return agent;
+ }
+
+diff --git a/src/URL/NSCFURLSession.m b/src/URL/NSCFURLSession.m
+index 87105ca..48f47c9 100644
+--- a/src/URL/NSCFURLSession.m
++++ b/src/URL/NSCFURLSession.m
+@@ -10,6 +10,7 @@
+ //  Library Exception).
+ //
+
++#include <dispatch/dispatch.h>
+ #import "NSCFURLSession.h"
+ #import "NSURLSessionCurl.h"
+ #import "NSURLSessionCurlErrors.h"
+@@ -345,11 +346,11 @@ static void deliverFlushCompletion(void (^completionHandler)(void))
+ {
+     if (completionHandler == nil)
+         return;
+-    static __CFOnceToken once;
++    static dispatch_once_t once;
+     static dispatch_queue_t queue;
+-    CF_ONCE_BEGIN(once)
++    dispatch_once(&once, ^{
+         queue = dispatch_queue_create("org.darlinghq.NSURLSession.work", DISPATCH_QUEUE_SERIAL);
+-    CF_ONCE_END(once);
++    });
+     dispatch_async(queue, completionHandler);
+ }
+
+@@ -444,8 +445,8 @@ static void deliverFlushCompletion(void (^completionHandler)(void))
+ NSString *_NSURLSessionDefaultUserAgent(void)
+ {
+     static NSString *agent = nil;
+-    static __CFOnceToken once;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         NSString *name = [[NSProcessInfo processInfo] processName];
+         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+         if (version == nil)
+@@ -455,7 +456,7 @@ NSString *_NSURLSessionDefaultUserAgent(void)
+         uname(&host);
+         agent = [[NSString alloc] initWithFormat:@"%@/%@ CFNetwork/%d.%d.%d Darwin/%s", name, version,
+                  cfnetwork >> 16, (cfnetwork >> 8) & 0xff, cfnetwork & 0xff, host.release];
+-    CF_ONCE_END(once);
++    });
+     return agent;
+ }
+
+@@ -529,11 +530,11 @@ static BOOL isRedirectStatus(NSInteger status)
+ static BOOL isValidHeaderField(NSString *name, NSString *value)
+ {
+     static NSCharacterSet *badNameCharacters, *badValueCharacters;
+-    static __CFOnceToken once;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         badNameCharacters = [[NSCharacterSet characterSetWithCharactersInString:@"\r\n: \t"] retain];
+         badValueCharacters = [[NSCharacterSet characterSetWithCharactersInString:@"\r\n"] retain];
+-    CF_ONCE_END(once);
++    });
+     return [name length] != 0 &&
+         [name rangeOfCharacterFromSet:badNameCharacters].location == NSNotFound &&
+         [value rangeOfCharacterFromSet:badValueCharacters].location == NSNotFound;
+diff --git a/src/URL/NSURLConnection.m b/src/URL/NSURLConnection.m
+index c03099a..6141c9d 100644
+--- a/src/URL/NSURLConnection.m
++++ b/src/URL/NSURLConnection.m
+@@ -239,12 +239,12 @@ static CFURLRequestRef redirect(const void *info, CFURLRequestRef request, CFURL
+ #else
+     { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+ #endif
+-        NS_AUTORELEASEPOOL_BEGIN
++        @autoreleasepool {
+             NSURLRequest *urlRequest = [[NSURLRequest alloc] _initWithCFURLRequest:request];
+             NSHTTPURLResponse *urlResponse = [NSHTTPURLResponse _responseWithCFURLResponse:response];
+             redirection = [[connectionInternal->_delegate connection:connectionInternal->_connection willSendRequest:urlRequest redirectResponse:urlResponse] retain];
+             [urlRequest release];
+-        NS_AUTORELEASEPOOL_END
++        }
+ #if __BLOCKS__
+     };
+     if (connectionInternal->_delegateQueue == nil) {
+@@ -280,10 +280,10 @@ static void response(const void *info, CFURLResponseRef response) {
+ #else
+     { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+ #endif
+-        NS_AUTORELEASEPOOL_BEGIN
++        @autoreleasepool {
+             NSHTTPURLResponse *urlResponse = [NSHTTPURLResponse _responseWithCFURLResponse:response];
+             [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveResponse:urlResponse];
+-        NS_AUTORELEASEPOOL_END
++        }
+ #if __BLOCKS__
+     };
+     if (connectionInternal->_delegateQueue == nil) {
+@@ -660,9 +660,9 @@ static void *loaderThreadMain(void *unused)
+     dispatch_semaphore_signal(loaderStarted);
+ #endif
+     while (true) {
+-        NS_AUTORELEASEPOOL_BEGIN
++        @autoreleasepool {
+             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0e10, false);
+-        NS_AUTORELEASEPOOL_END
++        }
+     }
+     return NULL;
+ }
+@@ -674,8 +674,8 @@ static void *loaderThreadMain(void *unused)
+ // common modes too). Observed on macOS 26.7.3.
+ + (CFRunLoopRef)resourceLoaderRunLoop
+ {
+-    static __CFOnceToken once;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+ #if __BLOCKS__
+         loaderStarted = dispatch_semaphore_create(0);
+ #endif
+@@ -693,7 +693,7 @@ static void *loaderThreadMain(void *unused)
+ #endif
+         }
+         pthread_attr_destroy(&attributes);
+-    CF_ONCE_END(once);
++    });
+     return loaderRunLoop;
+ }
+
+diff --git a/src/URL/NSURLCredentialStorage.m b/src/URL/NSURLCredentialStorage.m
+index 7593eca..f2d0b37 100644
+--- a/src/URL/NSURLCredentialStorage.m
++++ b/src/URL/NSURLCredentialStorage.m
+@@ -5,6 +5,7 @@
+ //  Copyright (c) 2014 Apportable. All rights reserved.
+ //
+
++#include <dispatch/dispatch.h>
+ #import <Foundation/Foundation.h>
+ #import <Foundation/NSURLCredentialStorage.h>
+ #import <Foundation/NSURLCredential.h>
+@@ -67,11 +68,11 @@ static BOOL isStorable(NSURLCredential *credential)
+
+ + (NSURLCredentialStorage *)sharedCredentialStorage
+ {
+-    static __CFOnceToken once;
++    static dispatch_once_t once;
+     static NSURLCredentialStorage *shared;
+-    CF_ONCE_BEGIN(once)
++    dispatch_once(&once, ^{
+         shared = [[NSURLCredentialStorage alloc] init];
+-    CF_ONCE_END(once);
++    });
+     return shared;
+ }
+
+diff --git a/src/URL/NSURLSession.m b/src/URL/NSURLSession.m
+index 760c307..8f47be0 100644
+--- a/src/URL/NSURLSession.m
++++ b/src/URL/NSURLSession.m
+@@ -5,6 +5,7 @@
+ //  Copyright (c) 2014 Apportable. All rights reserved.
+ //
+
++#include <dispatch/dispatch.h>
+ #import <Foundation/NSURLSession.h>
+ #import <Foundation/NSHTTPCookieStorage.h>
+ #import <Foundation/NSURLCache.h>
+@@ -34,12 +35,12 @@ static const NSInteger kDefaultMaximumConnectionsPerHost = 6;
+
+ + (NSURLSession *)sharedSession
+ {
+-    static __CFOnceToken once = 0L;
++    static dispatch_once_t once;
+     static __NSCFURLSession *sharedSession = nil;
+-    CF_ONCE_BEGIN(once)
++    dispatch_once(&once, ^{
+         sharedSession = [[__NSCFURLSession alloc] initWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration] delegate:nil delegateQueue:nil];
+         [sharedSession _markShared];
+-    CF_ONCE_END(once);
++    });
+     return sharedSession;
+ }
+
+diff --git a/src/URL/NSURLSessionCurl.m b/src/URL/NSURLSessionCurl.m
+index 8146a8c..927a387 100644
+--- a/src/URL/NSURLSessionCurl.m
++++ b/src/URL/NSURLSessionCurl.m
+@@ -223,10 +223,10 @@ static void startTransport(void)
+
+ const _NSURLSessionCurlAPI *_NSURLSessionCurlGetAPI(NSString **errorDescription)
+ {
+-    static __CFOnceToken once;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         startTransport();
+-    CF_ONCE_END(once);
++    });
+     if (curlLoadError != nil)
+     {
+         *errorDescription = curlLoadError;
+diff --git a/src/Utils/CFHTTPUtils.c b/src/Utils/CFHTTPUtils.c
+index 26ac739..5a31e13 100644
+--- a/src/Utils/CFHTTPUtils.c
++++ b/src/Utils/CFHTTPUtils.c
+@@ -5,6 +5,7 @@
+ //  Copyright (c) 2014 Apportable. All rights reserved.
+ //
+
++#include <dispatch/dispatch.h>
+ #include "CFHTTPUtils.h"
+ #include "CFHTTPMessagePriv.h"
+
+@@ -144,12 +145,12 @@ Boolean _CFHTTPParseContentTypeField(CFStringRef* textEncoding,
+     static CFCharacterSetRef semicolonSet;
+     static CFCharacterSetRef equalSignSet;
+     static CFCharacterSetRef notSpaceSet;
+-    static __CFOnceToken once = 0L;
+-    CF_ONCE_BEGIN(once)
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
+         semicolonSet = CFCharacterSetCreateWithCharactersInString(kCFAllocatorDefault, CFSTR(";"));
+         equalSignSet = CFCharacterSetCreateWithCharactersInString(kCFAllocatorDefault, CFSTR("="));
+         notSpaceSet = CFCharacterSetCreateInvertedSet(kCFAllocatorDefault, CFCharacterSetGetPredefined(kCFCharacterSetWhitespace));
+-    CF_ONCE_END(once);
++    });
+     CFRange found = CFRangeMake(0, 0);
+     CFIndex length = CFStringGetLength(content_type);
+     CFRange needle = CFRangeMake(0, length);
+diff --git a/private_include/CFNetwork/CFHTTPCookie.h b/private_include/CFNetwork/CFHTTPCookie.h
+index 35e0ee5..ec2624d 100644
+--- a/private_include/CFNetwork/CFHTTPCookie.h
++++ b/private_include/CFNetwork/CFHTTPCookie.h
+@@ -19,6 +19,7 @@ extern const CFStringRef kCFHTTPCookieLocalFileDomain;
+
+ typedef struct __CFHTTPCookie *CFHTTPCookieRef;
+
++CFTypeID CFHTTPCookieGetTypeID(void);
+ CFHTTPCookieRef CFHTTPCookieCreateWithProperties(CFDictionaryRef properties);
+ CFNumberRef CFHTTPCookieGetVersion(CFHTTPCookieRef cookie);
+ CFStringRef CFHTTPCookieGetValue(CFHTTPCookieRef cookie);

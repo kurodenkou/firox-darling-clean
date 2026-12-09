@@ -335,7 +335,7 @@ index 5d753ffe6..7980fd788 100644
          link = os.path.join(root, name.lstrip("/"))
          os.makedirs(os.path.dirname(link), exist_ok=True)
 diff --git a/darling/toolchain.cmake.in b/darling/toolchain.cmake.in
-index c8b6b5860..3b47b124e 100644
+index c8b6b5860..fd386a793 100644
 --- a/darling/toolchain.cmake.in
 +++ b/darling/toolchain.cmake.in
 @@ -21,7 +21,7 @@ set(CMAKE_ASM_COMPILER "@CMAKE_C_COMPILER@")
@@ -353,7 +353,7 @@ index c8b6b5860..3b47b124e 100644
  set(_darling_cxx "-nostdinc++ -isystem @DARLING_LIBCXX_INCLUDE@ -isystem @DARLING_LIBCXXABI_INCLUDE@")
 -set(_darling_slice "@DARLING_WEBKIT_ARCH_FLAGS@")
 +# Darling's BSD headers select the macOS symbol aliases with this define.
-+set(_darling_slice "-DDARLING -DPLATFORM_MacOSX @DARLING_WEBKIT_ARCH_FLAGS@")
++set(_darling_slice "-DDARLING -DPLATFORM_MacOSX -DDARLING_WEBKIT_NETWORK @DARLING_WEBKIT_ARCH_FLAGS@ -isystem @CMAKE_SOURCE_DIR@/src/external/webkit-runtime/cfnetwork/darling-framework/include")
  foreach (lang C OBJC ASM)
      set(CMAKE_${lang}_FLAGS_INIT "${_darling_slice} ${_darling_frameworks}")
  endforeach ()
@@ -989,10 +989,20 @@ index 77d4a2934..cd1291333 100644
  #if HAVE(AVFOUNDATION_INTERSTITIAL_EVENTS)
  #import <AVFoundation/AVPlayerInterstitialEventController.h>
 diff --git a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
-index d9211c549..52f7e568d 100644
+index d9211c549..ee87d7d09 100644
 --- a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
 +++ b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
-@@ -174,19 +174,35 @@ enum CFURLCacheStoragePolicy {
+@@ -31,6 +31,9 @@
+ DECLARE_SYSTEM_HEADER
+
+ #include <CFNetwork/CFNetwork.h>
++#if defined(DARLING_WEBKIT_NETWORK)
++#include <CFNetwork/CFSocketStream.h>
++#endif
+ #include <dispatch/dispatch.h>
+ #include <os/object.h>
+ #include <pal/spi/cf/CFNetworkConnectionCacheSPI.h>
+@@ -174,19 +177,35 @@ enum CFURLCacheStoragePolicy {
  };
  typedef enum CFURLCacheStoragePolicy CFURLCacheStoragePolicy;
 
