@@ -178,11 +178,17 @@ add_subdirectory(vchroot)
 
 add_subdirectory(lib)
 
+# Apple WebKit uses C++23 and needs the matching libc++ runtime.
+set(darling_cxx_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/external")
+if (ENABLE_APPLE_WEBKIT)
+	set(darling_cxx_source_dir "${darling_cxx_source_dir}/webkit-runtime")
+endif ()
+
 # libstdc++ doesn't use the libc++ headers included below
 add_subdirectory(external/libstdcxx)
 
 include_directories(BEFORE
-	${CMAKE_SOURCE_DIR}/src/external/libcxx/include
+	${darling_cxx_source_dir}/libcxx/include
 )
 
 add_definitions(-D_LIBC_NO_FEATURE_VERIFICATION)
@@ -446,7 +452,7 @@ add_subdirectory(private-frameworks)
 # Subprojects after this line need C++ headers
 
 include_directories(BEFORE
-	${CMAKE_CURRENT_SOURCE_DIR}/external/libcxxabi/include
+	${darling_cxx_source_dir}/libcxxabi/include
 )
 
 #
@@ -455,8 +461,8 @@ include_directories(BEFORE
 
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "core")
 
-add_subdirectory(external/libcxxabi)
-add_subdirectory(external/libcxx)
+add_subdirectory("${darling_cxx_source_dir}/libcxxabi" external/libcxxabi)
+add_subdirectory("${darling_cxx_source_dir}/libcxx" external/libcxx)
 
 add_subdirectory(external/libdispatch)
 add_subdirectory(external/cctools)

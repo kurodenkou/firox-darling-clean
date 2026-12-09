@@ -151,10 +151,31 @@ index 0000000000000000000000000000000000000000..828b837a9ced3171a93e037d541e3cd3
 +    return result;
 +}
 diff --git a/src/ImageLoader.h b/src/ImageLoader.h
-index 60dd9a887a79567f7f35d15bbf4a4f1b8690436f..0f099cb84960ad50a2ad0b275958f4c3553f60bd 100644
+index 60dd9a8..1c025aa 100644
 --- a/src/ImageLoader.h
 +++ b/src/ImageLoader.h
-@@ -193,6 +193,10 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
+@@ -103,6 +103,12 @@
+ 
+ 
+ // <rdar://problem/13590567> optimize away dyld's initializers
++#if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 15000
++// libc++ 15 removed the internal vector base class.
++#define VECTOR_NEVER_DESTRUCTED(type)
++#define VECTOR_NEVER_DESTRUCTED_EXTERN(type)
++#define VECTOR_NEVER_DESTRUCTED_IMPL(type)
++#else
+ #define VECTOR_NEVER_DESTRUCTED(type) \
+ 	namespace std { \
+ 		template <> \
+@@ -118,6 +124,7 @@
+                template <> \
+                __vector_base<type, std::allocator<type> >::~__vector_base() { } \
+        }
++#endif
+ 
+ // utilities
+ namespace dyld {
+@@ -193,6 +200,10 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
  //
  //
  class ImageLoader {

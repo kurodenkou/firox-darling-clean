@@ -33,7 +33,7 @@ index 141b3e483..77d46dfa3 100644
      list(APPEND WebKit_LIBRARIES ${AVFAUDIO_LIBRARY})
  endif ()
 diff --git a/darling/CMakeLists.txt b/darling/CMakeLists.txt
-index 891e11e97..12ae88819 100644
+index 891e11e97..b2fc1e27f 100644
 --- a/darling/CMakeLists.txt
 +++ b/darling/CMakeLists.txt
 @@ -14,6 +14,8 @@
@@ -45,6 +45,17 @@ index 891e11e97..12ae88819 100644
  
  set(WEBKIT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
  
+@@ -41,8 +43,8 @@ set(DARLING_WEBKIT_DARWIN_VERSION 25.4.0)
+ set(DARLING_SDK "${CMAKE_SOURCE_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk")
+ set(DARLING_CCTOOLS "${CMAKE_BINARY_DIR}/src/external/cctools-port/cctools")
+ set(DARLING_LD64 "${DARLING_CCTOOLS}/ld64/src/${APPLE_TARGET_TRIPLET_PRIMARY}-ld")
+-set(DARLING_LIBCXX_INCLUDE "${CMAKE_SOURCE_DIR}/src/external/libcxx/include")
+-set(DARLING_LIBCXXABI_INCLUDE "${CMAKE_SOURCE_DIR}/src/external/libcxxabi/include")
++set(DARLING_LIBCXX_INCLUDE "${darling_cxx_source_dir}/libcxx/include")
++set(DARLING_LIBCXXABI_INCLUDE "${darling_cxx_source_dir}/libcxxabi/include")
+ set(DARLING_LINK_ROOT "${CMAKE_CURRENT_BINARY_DIR}/link-root")
+ 
+ find_program(RUBY_EXECUTABLE ruby REQUIRED)
 @@ -66,6 +68,8 @@ find_program(UNIFDEF_EXECUTABLE unifdef REQUIRED)
  
  set(_link_root_list "${CMAKE_CURRENT_BINARY_DIR}/link-root.list")
@@ -201,7 +212,7 @@ index 5d753ffe6..7980fd788 100644
          link = os.path.join(root, name.lstrip("/"))
          os.makedirs(os.path.dirname(link), exist_ok=True)
 diff --git a/darling/toolchain.cmake.in b/darling/toolchain.cmake.in
-index c8b6b5860..92f8beccf 100644
+index c8b6b5860..24217f4f4 100644
 --- a/darling/toolchain.cmake.in
 +++ b/darling/toolchain.cmake.in
 @@ -21,7 +21,7 @@ set(CMAKE_ASM_COMPILER "@CMAKE_C_COMPILER@")
@@ -213,6 +224,15 @@ index c8b6b5860..92f8beccf 100644
  set(CMAKE_LIPO "@DARLING_CCTOOLS@/misc/lipo")
  
  # The SDK's umbrella frameworks keep their subframeworks in Frameworks/;
+@@ -33,7 +33,7 @@ foreach (_umbrella IN LISTS _darling_umbrellas)
+ endforeach ()
+ 
+ set(_darling_cxx "-nostdinc++ -isystem @DARLING_LIBCXX_INCLUDE@ -isystem @DARLING_LIBCXXABI_INCLUDE@")
+-set(_darling_slice "@DARLING_WEBKIT_ARCH_FLAGS@")
++set(_darling_slice "-DDARLING @DARLING_WEBKIT_ARCH_FLAGS@")
+ foreach (lang C OBJC ASM)
+     set(CMAKE_${lang}_FLAGS_INIT "${_darling_slice} ${_darling_frameworks}")
+ endforeach ()
 @@ -46,7 +46,7 @@ set(CMAKE_OBJCXX_FLAGS_INIT "${_darling_slice} ${_darling_cxx} ${_darling_framew
  # ld64 looks in the root's /System/Library/Frameworks by itself; private
  # frameworks (CoreUI, ...) need their directory named, which it also looks up

@@ -1,0 +1,20 @@
+Firox changes to src/external/webkit-runtime/libcxxabi
+Upstream: https://github.com/darlinghq/darling-libcxxabi.git @ e39adff5ef119bc52e66290a87b19c2459fd494e
+Apply inside src/external/webkit-runtime/libcxxabi (tools/firox-patches apply does it for every patch).
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6999866..b34a207 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -73,3 +73,12 @@ make_fat(cxxabi)
+ 
+ install(TARGETS cxxabi DESTINATION libexec/darling/usr/lib)
+ 
++if (BUILD_TARGET_ARM64)
++	add_library(cxxabi_arm64_obj OBJECT ${cxxabi_sources})
++	target_compile_options(cxxabi_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
++	add_darling_static_library(cxxabi_static_arm64 ARM64_ONLY SOURCES $<TARGET_OBJECTS:cxxabi_arm64_obj>)
++	add_darling_arm64_library(cxxabi_arm64_firstpass $<TARGET_OBJECTS:cxxabi_arm64_obj>)
++	target_link_options(cxxabi_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	add_darling_arm64_library(cxxabi_arm64 $<TARGET_OBJECTS:cxxabi_arm64_obj>)
++	target_link_libraries(cxxabi_arm64 PRIVATE system_arm64_firstpass cxx_arm64_firstpass)
++endif ()
