@@ -22656,28 +22656,30 @@ index a069a726c49d72f3cfd71cf1f5a6efbb9a9f2e00..45e9afedb907ec23544699348fbfe51b
 +
  @end
 diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
-index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a52901f50993 100644
+index 5dcac115c..d6d2ea722 100644
 --- a/QuartzCore/CALayer.m
 +++ b/QuartzCore/CALayer.m
-@@ -3,6 +3,9 @@
+@@ -2,7 +2,11 @@
+ #import <QuartzCore/CAAnimation.h>
  #import <QuartzCore/CALayer.h>
  #import <QuartzCore/CALayerContext.h>
++#import <QuartzCore/CAScrollLayer.h>
  #import <QuartzCore/CATransaction.h>
 +#import <CoreGraphics/CGBitmapContext.h>
 +#import <CoreGraphics/CGContext.h>
 +#include <math.h>
- 
+
  NSString *const kCAFilterLinear = @"linear";
  NSString *const kCAFilterNearest = @"nearest";
-@@ -29,9 +32,35 @@ NSString *const kCATransition = @"transition";
+@@ -29,9 +33,35 @@ NSString *const kCATransition = @"transition";
  NSString *const kCAContentsFormatRGBA8Uint = @"RGBA8";
  NSString *const kCAContentsFormatRGBA16Float = @"RGBAh";
  NSString *const kCAContentsFormatGray8Uint = @"Gray8";
 +CALayerCornerCurve const kCACornerCurveCircular = @"circular";
 +CALayerCornerCurve const kCACornerCurveContinuous = @"continuous";
- 
+
  @implementation CALayer
- 
+
 +@synthesize name = _name;
 +@synthesize fillMode = _fillMode;
 +
@@ -22705,10 +22707,10 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
  + layer {
      return [[[self alloc] init] autorelease];
  }
-@@ -107,6 +136,28 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -107,6 +137,28 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      return _bounds;
  }
- 
+
 +static void ResizeLayerAxis(CGFloat oldLength, CGFloat newLength, unsigned mask,
 +                            CGFloat *origin, CGFloat *length) {
 +    CGFloat segments[] = {*origin, *length, oldLength - *origin - *length};
@@ -22733,11 +22735,11 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
 +
  - (void) setBounds: (CGRect) value {
      CAAnimation *animation = [self animationForKey: @"bounds"];
- 
-@@ -117,7 +168,30 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+
+@@ -117,7 +169,30 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
              [self addAnimation: action forKey: @"bounds"];
      }
- 
+
 +    CGRect oldBounds = _bounds;
 +    BOOL changed = !CGRectEqualToRect(oldBounds, value);
      _bounds = value;
@@ -22763,11 +22765,11 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
 +    if (changed && _needsDisplayOnBoundsChange)
 +        [self setNeedsDisplay];
  }
- 
+
  - (CGRect) frame {
-@@ -176,6 +250,10 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -176,6 +251,10 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
  }
- 
+
  - (void) setContents: (id) value {
 +    if (_contents == value)
 +        return;
@@ -22776,7 +22778,7 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
      value = [value retain];
      [_contents release];
      _contents = value;
-@@ -225,8 +303,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -225,8 +304,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      _position = CGPointZero;
      _bounds = CGRectZero;
      _opacity = 1.0;
@@ -22792,9 +22794,9 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
      _transform = CATransform3DIdentity;
      _sublayerTransform = CATransform3DIdentity;
      _minificationFilter = kCAFilterLinear;
-@@ -236,6 +321,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -236,6 +322,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
  }
- 
+
  - (void) dealloc {
 +    [_name release];
 +    [_fillMode release];
@@ -22808,10 +22810,10 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
      [_sublayers release];
      [_animations release];
      [_minificationFilter release];
-@@ -243,6 +337,115 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -243,6 +338,115 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      [super dealloc];
  }
- 
+
 +@synthesize shadowColor = _shadowColor, shadowPath = _shadowPath;
 +@synthesize shadowOffset = _shadowOffset, shadowRadius = _shadowRadius, shadowOpacity = _shadowOpacity;
 +
@@ -22924,10 +22926,10 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
  - (void) _setSuperLayer: (CALayer *) parent {
      _superlayer = parent;
  }
-@@ -258,6 +461,24 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -258,6 +462,24 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      [self setSublayers: [_sublayers arrayByAddingObject: layer]];
  }
- 
+
 +- (void) insertSublayer: (CALayer *) layer atIndex: (unsigned int) index {
 +    if (!layer)
 +        return;
@@ -22949,10 +22951,10 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
  - (void) replaceSublayer: (CALayer *) layer with: (CALayer *) other {
      NSMutableArray *layers = [_sublayers mutableCopy];
      NSUInteger index = [_sublayers indexOfObjectIdenticalTo: layer];
-@@ -285,6 +506,32 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -285,6 +507,32 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      }
  }
- 
+
 +- (void) _displayBitmap {
 +    CGRect bounds = self.bounds;
 +    CGFloat scale = self.contentsScale;
@@ -22981,7 +22983,129 @@ index 5dcac115c559cc7f90173b40f8b3d12f74256cb9..981b48804f174d5df476870794c0a529
 +
  - (void) displayIfNeeded {
  }
- 
+
+@@ -303,6 +551,121 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+     [self _setContext: nil];
+ }
+
++// Maps the layer's coordinates to those of its superlayer, after the
++// superlayer's sublayerTransform, or, for a layer without one, to the space
++// the layer is placed in. This is the geometry CARenderer draws with:
++// - the bounds origin is removed from local coordinates;
++// - the anchor point goes to the position, through the layer's transform;
++// - the superlayer's sublayerTransform applies about its anchor point, in
++//   its own coordinates.
++static CATransform3D layerToSuperlayerTransform(CALayer *layer) {
++    CGRect bounds = [layer bounds];
++    CGPoint anchor = [layer anchorPoint];
++    CGPoint position = [layer position];
++    CATransform3D m = CATransform3DMakeTranslation(-bounds.origin.x, -bounds.origin.y, 0);
++
++    m = CATransform3DConcat(m, CATransform3DMakeTranslation(-bounds.size.width * anchor.x,
++                                                            -bounds.size.height * anchor.y, 0));
++    m = CATransform3DConcat(m, [layer transform]);
++    m = CATransform3DConcat(m, CATransform3DMakeTranslation(position.x, position.y, 0));
++
++    CALayer *superlayer = [layer superlayer];
++    if (superlayer != nil) {
++        CATransform3D sublayerTransform = [superlayer sublayerTransform];
++        if (!CATransform3DIsIdentity(sublayerTransform)) {
++            CGRect superBounds = [superlayer bounds];
++            CGPoint superAnchor = [superlayer anchorPoint];
++            CGFloat ax = superBounds.origin.x + superBounds.size.width * superAnchor.x;
++            CGFloat ay = superBounds.origin.y + superBounds.size.height * superAnchor.y;
++            m = CATransform3DConcat(m, CATransform3DMakeTranslation(-ax, -ay, 0));
++            m = CATransform3DConcat(m, sublayerTransform);
++            m = CATransform3DConcat(m, CATransform3DMakeTranslation(ax, ay, 0));
++        }
++    }
++    return m;
++}
++
++// Maps the layer's coordinates to the space its tree's root layer is placed
++// in. A nil layer stands for that space.
++static CATransform3D layerToTreeSpaceTransform(CALayer *layer) {
++    CATransform3D m = CATransform3DIdentity;
++    for (; layer != nil; layer = [layer superlayer])
++        m = CATransform3DConcat(m, layerToSuperlayerTransform(layer));
++    return m;
++}
++
++// The transform from the coordinates of one layer to another's. Layers of
++// different trees are related through the space their roots are placed in.
++static CATransform3D transformBetweenLayers(CALayer *from, CALayer *to) {
++    return CATransform3DConcat(layerToTreeSpaceTransform(from),
++                               CATransform3DInvert(layerToTreeSpaceTransform(to)));
++}
++
++static CGPoint applyToPoint(CATransform3D m, CGPoint p) {
++    CGFloat w = p.x * m.m14 + p.y * m.m24 + m.m44;
++    CGFloat x = p.x * m.m11 + p.y * m.m21 + m.m41;
++    CGFloat y = p.x * m.m12 + p.y * m.m22 + m.m42;
++    if (w != 0 && w != 1) {
++        x /= w;
++        y /= w;
++    }
++    return CGPointMake(x, y);
++}
++
++// The bounding box of the rect's corners.
++static CGRect applyToRect(CATransform3D m, CGRect rect) {
++    if (CGRectIsNull(rect))
++        return rect;
++    CGPoint corners[4] = {
++        applyToPoint(m, CGPointMake(CGRectGetMinX(rect), CGRectGetMinY(rect))),
++        applyToPoint(m, CGPointMake(CGRectGetMaxX(rect), CGRectGetMinY(rect))),
++        applyToPoint(m, CGPointMake(CGRectGetMinX(rect), CGRectGetMaxY(rect))),
++        applyToPoint(m, CGPointMake(CGRectGetMaxX(rect), CGRectGetMaxY(rect))),
++    };
++    CGFloat minX = corners[0].x, maxX = corners[0].x;
++    CGFloat minY = corners[0].y, maxY = corners[0].y;
++    for (int i = 1; i < 4; i++) {
++        minX = MIN(minX, corners[i].x);
++        maxX = MAX(maxX, corners[i].x);
++        minY = MIN(minY, corners[i].y);
++        maxY = MAX(maxY, corners[i].y);
++    }
++    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
++}
++
++- (CGPoint) convertPoint: (CGPoint) point fromLayer: (CALayer *) layer {
++    return applyToPoint(transformBetweenLayers(layer, self), point);
++}
++
++- (CGPoint) convertPoint: (CGPoint) point toLayer: (CALayer *) layer {
++    return applyToPoint(transformBetweenLayers(self, layer), point);
++}
++
++- (CGRect) convertRect: (CGRect) rect fromLayer: (CALayer *) layer {
++    return applyToRect(transformBetweenLayers(layer, self), rect);
++}
++
++- (CGRect) convertRect: (CGRect) rect toLayer: (CALayer *) layer {
++    return applyToRect(transformBetweenLayers(self, layer), rect);
++}
++
++// The part of the layer's bounds that shows through the scroll layers above it
++// (a layer outside any scroll layer shows all of its bounds; clipping by
++// masksToBounds does not count).
++- (CGRect) visibleRect {
++    CGRect visible = [self bounds];
++    for (CALayer *ancestor = [self superlayer]; ancestor != nil;
++         ancestor = [ancestor superlayer]) {
++        if (![ancestor isKindOfClass: [CAScrollLayer class]])
++            continue;
++        visible = CGRectIntersection(
++                visible, [self convertRect: [ancestor bounds] fromLayer: ancestor]);
++        if (CGRectIsNull(visible))
++            return CGRectZero;
++    }
++    return visible;
++}
++
+ - (void) setNeedsDisplay {
+     _needsDisplay = YES;
+ }
 diff --git a/QuartzCore/CALayerContext.m b/QuartzCore/CALayerContext.m
 index 5dce8c56a6f7a820203c586cc9150ebb44b6e02a..57ac5e04fa72ffd017fa7ab7845909320fa70cb3 100644
 --- a/QuartzCore/CALayerContext.m
@@ -23939,16 +24063,32 @@ index 9d37a4e0e77aa45d5818b0eff1848fdf65b495b1..beafe8c301c0a39d6d6b26f8b5fac5cb
 +
  @end
 diff --git a/QuartzCore/CATransform3D.m b/QuartzCore/CATransform3D.m
-index 32c5f4198e59691e557298d553e858635604f9c8..eaa60ccf3b390c17bd7f064d206f469304f711c0 100644
+index 32c5f4198..c5290e698 100644
 --- a/QuartzCore/CATransform3D.m
 +++ b/QuartzCore/CATransform3D.m
-@@ -1,4 +1,44 @@
+@@ -1,4 +1,142 @@
  #import <QuartzCore/CATransform3D.h>
- 
++#include <string.h>
+
  const CATransform3D CATransform3DIdentity = {1, 0, 0, 0, 0, 1, 0, 0,
 -                                             0, 0, 1, 0, 0, 0, 0, 1};
 \ No newline at end of file
 +                                             0, 0, 1, 0, 0, 0, 0, 1};
++
++// The struct is sixteen CGFloats in row-major order with no room for padding,
++// so it can be viewed as a 4x4 array where element [i][j] is m(i+1)(j+1).
++_Static_assert(sizeof(CATransform3D) == 16 * sizeof(CGFloat),
++               "CATransform3D must be 16 packed CGFloats");
++
++static void unpack(CATransform3D t, CGFloat m[4][4]) {
++    memcpy(m, &t, sizeof(t));
++}
++
++static CATransform3D pack(const CGFloat m[4][4]) {
++    CATransform3D t;
++    memcpy(&t, m, sizeof(t));
++    return t;
++}
 +
 +CATransform3D CATransform3DMakeTranslation(CGFloat tx, CGFloat ty, CGFloat tz) {
 +    CATransform3D transform = CATransform3DIdentity;
@@ -23988,6 +24128,88 @@ index 32c5f4198e59691e557298d553e858635604f9c8..eaa60ccf3b390c17bd7f064d206f4693
 +    transform.m33 *= sz;
 +    transform.m34 *= sz;
 +    return transform;
++}
++
++CATransform3D CATransform3DConcat(CATransform3D a, CATransform3D b) {
++    CGFloat l[4][4], r[4][4], p[4][4];
++
++    unpack(a, l);
++    unpack(b, r);
++
++    for (int i = 0; i < 4; i++)
++        for (int j = 0; j < 4; j++)
++            p[i][j] = l[i][0] * r[0][j] + l[i][1] * r[1][j] +
++                      l[i][2] * r[2][j] + l[i][3] * r[3][j];
++
++    return pack(p);
++}
++
++CATransform3D CATransform3DInvert(CATransform3D t) {
++    CGFloat m[4][4], r[4][4];
++
++    unpack(t, m);
++
++    // Cofactor expansion by complementary 2x2 minors: s* come from the top two
++    // rows, c* from the bottom two.
++    CGFloat s0 = m[0][0] * m[1][1] - m[1][0] * m[0][1];
++    CGFloat s1 = m[0][0] * m[1][2] - m[1][0] * m[0][2];
++    CGFloat s2 = m[0][0] * m[1][3] - m[1][0] * m[0][3];
++    CGFloat s3 = m[0][1] * m[1][2] - m[1][1] * m[0][2];
++    CGFloat s4 = m[0][1] * m[1][3] - m[1][1] * m[0][3];
++    CGFloat s5 = m[0][2] * m[1][3] - m[1][2] * m[0][3];
++
++    CGFloat c5 = m[2][2] * m[3][3] - m[3][2] * m[2][3];
++    CGFloat c4 = m[2][1] * m[3][3] - m[3][1] * m[2][3];
++    CGFloat c3 = m[2][1] * m[3][2] - m[3][1] * m[2][2];
++    CGFloat c2 = m[2][0] * m[3][3] - m[3][0] * m[2][3];
++    CGFloat c1 = m[2][0] * m[3][2] - m[3][0] * m[2][2];
++    CGFloat c0 = m[2][0] * m[3][1] - m[3][0] * m[2][1];
++
++    CGFloat det = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
++
++    // A singular matrix has no inverse; Apple returns the argument unchanged.
++    // The test is exact: a merely ill-conditioned matrix still inverts, and
++    // picking a tolerance here would reject matrices Apple accepts.
++    if (det == 0)
++        return t;
++
++    CGFloat d = 1 / det;
++
++    r[0][0] = ( m[1][1] * c5 - m[1][2] * c4 + m[1][3] * c3) * d;
++    r[0][1] = (-m[0][1] * c5 + m[0][2] * c4 - m[0][3] * c3) * d;
++    r[0][2] = ( m[3][1] * s5 - m[3][2] * s4 + m[3][3] * s3) * d;
++    r[0][3] = (-m[2][1] * s5 + m[2][2] * s4 - m[2][3] * s3) * d;
++
++    r[1][0] = (-m[1][0] * c5 + m[1][2] * c2 - m[1][3] * c1) * d;
++    r[1][1] = ( m[0][0] * c5 - m[0][2] * c2 + m[0][3] * c1) * d;
++    r[1][2] = (-m[3][0] * s5 + m[3][2] * s2 - m[3][3] * s1) * d;
++    r[1][3] = ( m[2][0] * s5 - m[2][2] * s2 + m[2][3] * s1) * d;
++
++    r[2][0] = ( m[1][0] * c4 - m[1][1] * c2 + m[1][3] * c0) * d;
++    r[2][1] = (-m[0][0] * c4 + m[0][1] * c2 - m[0][3] * c0) * d;
++    r[2][2] = ( m[3][0] * s4 - m[3][1] * s2 + m[3][3] * s0) * d;
++    r[2][3] = (-m[2][0] * s4 + m[2][1] * s2 - m[2][3] * s0) * d;
++
++    r[3][0] = (-m[1][0] * c3 + m[1][1] * c1 - m[1][2] * c0) * d;
++    r[3][1] = ( m[0][0] * c3 - m[0][1] * c1 + m[0][2] * c0) * d;
++    r[3][2] = (-m[3][0] * s3 + m[3][1] * s1 - m[3][2] * s0) * d;
++    r[3][3] = ( m[2][0] * s3 - m[2][1] * s1 + m[2][2] * s0) * d;
++
++    return pack(r);
++}
++
++bool CATransform3DIsIdentity(CATransform3D t) {
++    CGFloat a[4][4], b[4][4];
++
++    unpack(t, a);
++    unpack(CATransform3DIdentity, b);
++
++    for (int i = 0; i < 4; i++)
++        for (int j = 0; j < 4; j++)
++            if (a[i][j] != b[i][j])
++                return false;
++
++    return true;
 +}
 diff --git a/QuartzCore/CMakeLists.txt b/QuartzCore/CMakeLists.txt
 index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87cd9af46fb 100644
@@ -24040,13 +24262,13 @@ index 22b5bfdc329c1bafa1be4de015be04f60ac3e1a4..2f26a5bd667f74f9e53efe08dcf30283
 +@property(copy) NSString *type;
  @end
 diff --git a/QuartzCore/include/QuartzCore/CALayer.h b/QuartzCore/include/QuartzCore/CALayer.h
-index 49b034833d103125546a5f03c3bad8b34f1983fb..ff32bfc9b46959d02742294a323975a18a0e4f1c 100644
+index 49b034833..8ea29e558 100644
 --- a/QuartzCore/include/QuartzCore/CALayer.h
 +++ b/QuartzCore/include/QuartzCore/CALayer.h
 @@ -6,7 +6,7 @@
- 
+
  @class CAAnimation, CALayerContext, CALayer;
- 
+
 -enum {
 +typedef NS_OPTIONS(unsigned int, CAAutoresizingMask) {
      kCALayerNotSizable = 0x00,
@@ -24055,13 +24277,13 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..ff32bfc9b46959d02742294a323975a1
 @@ -42,6 +42,10 @@ CA_EXPORT NSString *const kCAContentsFormatRGBA8Uint;
  CA_EXPORT NSString *const kCAContentsFormatRGBA16Float;
  CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
- 
+
 +typedef NSString *CALayerCornerCurve;
 +CA_EXPORT CALayerCornerCurve const kCACornerCurveCircular;
 +CA_EXPORT CALayerCornerCurve const kCACornerCurveContinuous;
 +
  @protocol CALayerDelegate <NSObject>
- 
+
  @optional
 @@ -70,7 +74,9 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
      CGRect _bounds;
@@ -24096,9 +24318,9 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..ff32bfc9b46959d02742294a323975a1
 +    NSString *_name;
 +    NSString *_fillMode;
  }
- 
+
  + layer;
- 
+
  @property(readonly) CALayer *superlayer;
 +@property(copy) NSString *name;
 +@property(copy) NSString *fillMode;
@@ -24131,15 +24353,27 @@ index 49b034833d103125546a5f03c3bad8b34f1983fb..ff32bfc9b46959d02742294a323975a1
 +@property BOOL needsDisplayOnBoundsChange;
  //@property CATransform3D transform;
  @property CATransform3D sublayerTransform;
- 
+
 @@ -101,6 +145,7 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
  - init;
- 
+
  - (void) addSublayer: (CALayer *) layer;
 +- (void) insertSublayer: (CALayer *) layer atIndex: (unsigned int) index;
  - (void) replaceSublayer: (CALayer *) layer with: (CALayer *) other;
  - (void) display;
  - (void) displayIfNeeded;
+@@ -110,6 +155,11 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
+ - (void) setNeedsDisplay;
+ - (void) setNeedsDisplayInRect: (CGRect) rect;
+
++- (CGPoint) convertPoint: (CGPoint) point fromLayer: (CALayer *) layer;
++- (CGPoint) convertPoint: (CGPoint) point toLayer: (CALayer *) layer;
++- (CGRect) convertRect: (CGRect) rect fromLayer: (CALayer *) layer;
++- (CGRect) convertRect: (CGRect) rect toLayer: (CALayer *) layer;
++
+ - (void) addAnimation: (CAAnimation *) animation forKey: (NSString *) key;
+ - (CAAnimation *) animationForKey: (NSString *) key;
+ - (void) removeAllAnimations;
 diff --git a/QuartzCore/include/QuartzCore/CALayerContext.h b/QuartzCore/include/QuartzCore/CALayerContext.h
 index e4b0c34219c90bc0fc30b38aea1bd34911b02cbe..88f775dda7517becd65155115831e5f6379b1e2b 100644
 --- a/QuartzCore/include/QuartzCore/CALayerContext.h
@@ -24228,24 +24462,29 @@ index 2a43beaca5ad0be1ccb791191f4208b605914b87..61513fee9f0faf8b7ec26ccd17ec4bfc
 +@property CGFloat lineWidth;
  @end
 diff --git a/QuartzCore/include/QuartzCore/CATransform3D.h b/QuartzCore/include/QuartzCore/CATransform3D.h
-index 29df93bba449117a12b71b06d70065d25b19313d..11fc7cc428e04dd94af44543bfa6b0ba02e7f8f5 100644
+index 29df93bba..1149c7ad0 100644
 --- a/QuartzCore/include/QuartzCore/CATransform3D.h
 +++ b/QuartzCore/include/QuartzCore/CATransform3D.h
-@@ -1,5 +1,6 @@
- 
+@@ -1,5 +1,7 @@
+
  #import <QuartzCore/CABase.h>
 +#import <CoreGraphics/CGGeometry.h>
- 
++#include <stdbool.h>
+
  typedef struct {
      CGFloat m11, m12, m13, m14;
-@@ -9,3 +10,7 @@ typedef struct {
+@@ -9,3 +11,11 @@ typedef struct {
  } CATransform3D;
- 
+
  CA_EXPORT const CATransform3D CATransform3DIdentity;
 +CA_EXPORT CATransform3D CATransform3DMakeTranslation(CGFloat tx, CGFloat ty, CGFloat tz);
 +CA_EXPORT CATransform3D CATransform3DMakeScale(CGFloat sx, CGFloat sy, CGFloat sz);
 +CA_EXPORT CATransform3D CATransform3DTranslate(CATransform3D transform, CGFloat tx, CGFloat ty, CGFloat tz);
 +CA_EXPORT CATransform3D CATransform3DScale(CATransform3D transform, CGFloat sx, CGFloat sy, CGFloat sz);
++
++CA_EXPORT CATransform3D CATransform3DConcat(CATransform3D a, CATransform3D b);
++CA_EXPORT CATransform3D CATransform3DInvert(CATransform3D t);
++CA_EXPORT bool CATransform3DIsIdentity(CATransform3D t);
 diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
 index ba52cd3b766627f961afc5f5e446018bb558bf06..e6d567ec55d5715f2108cce6026be293ada94069 100644
 --- a/AppKit/MacWorkspace.m
@@ -33846,3 +34085,15 @@ index 000000000..4610acca3
 +};
 +
 +#endif
+diff --git a/QuartzCore/include/QuartzCore/CAScrollLayer.h b/QuartzCore/include/QuartzCore/CAScrollLayer.h
+index 43b4090f8..d9bab4935 100644
+--- a/QuartzCore/include/QuartzCore/CAScrollLayer.h
++++ b/QuartzCore/include/QuartzCore/CAScrollLayer.h
+@@ -26,3 +26,7 @@ CA_EXPORT NSString *const kCAScrollBoth;
+
+ @interface CAScrollLayer : CALayer
+ @end
++
++@interface CALayer (CALayerScrolling)
++@property(readonly) CGRect visibleRect;
++@end
