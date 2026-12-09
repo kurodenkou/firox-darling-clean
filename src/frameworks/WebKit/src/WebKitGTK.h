@@ -155,6 +155,9 @@ void WebKitGTKGetCookies(WebKitGTKView *view, const char *uri, WebKitGTKBinaryRe
 void WebKitGTKGetITPSummary(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKClearSubresourceDomains(WebKitGTKView *view);
+void WebKitGTKSetCookiePolicy(WebKitGTKView *view, uint32_t policy, WebKitGTKBinaryReply reply, void *data);
+void WebKitGTKGetCookies(WebKitGTKView *view, const char *uri, WebKitGTKBinaryReply reply, void *data);
+void WebKitGTKGetITPSummary(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options,
     WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKFind(WebKitGTKView *view, const char *query, uint32_t options,

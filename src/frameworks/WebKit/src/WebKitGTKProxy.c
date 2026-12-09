@@ -399,8 +399,8 @@ static bool handleMessage(WebKitGTKView *view)
         else
             WebKitGTKReplyToScheme(view, header.tag, NULL, NULL, 0);
         return true;
-    case WebKitGTKFindResult:
     case WebKitGTKSubresourceDomainsResult:
+    case WebKitGTKFindResult:
     case WebKitGTKITPResult:
     case WebKitGTKCookieAcceptPolicyApplied:
     case WebKitGTKCookiesResult:

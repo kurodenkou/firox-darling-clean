@@ -183,12 +183,17 @@ if (COMPONENT_gui)
     add_compile_definitions(DARLING_WEBKIT_APPKIT)
 endif()
 
+configure_file(Info.plist.in Info.plist @ONLY)
+
 add_framework(WebKit
     FAT
     CURRENT_VERSION
     VERSION ${FRAMEWORK_VERSION}
 
     SOURCES ${WebKit_sources}
+
+    RESOURCES
+        Info.plist "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
 
     DEPENDENCIES
         system

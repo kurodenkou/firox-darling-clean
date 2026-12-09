@@ -25,6 +25,8 @@ typedef struct _GObject GObject;
 typedef struct _GBytes GBytes;
 typedef struct _GDateTime GDateTime;
 typedef struct _GUri GUri;
+typedef struct _WebKitWebResource WebKitWebResource;
+typedef struct _GDateTime GDateTime;
 typedef struct _WebKitFeatureList WebKitFeatureList;
 typedef struct _WebKitFeature WebKitFeature;
 typedef struct _GInputStream GInputStream;
@@ -219,17 +221,19 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(GBytes *, g_bytes_new, (const void *, size_t)) \
     X(void, g_bytes_unref, (GBytes *)) \
     X(void, g_free, (void *)) \
-    X(GInputStream *, g_memory_input_stream_new_from_data, (const void *, long, void (*)(void *))) \
-    X(uint32_t, g_quark_from_static_string, (const char *)) \
-    X(GError *, g_error_new_literal, (uint32_t, int, const char *)) \
-    X(void, g_error_free, (GError *)) \
-    X(void, g_list_free_full, (GList *, void (*)(void *))) \
     X(GList *, g_list_prepend, (GList *, void *)) \
     X(GUri *, g_uri_parse, (const char *, unsigned, GError **)) \
     X(const char *, g_uri_get_host, (GUri *)) \
     X(void, g_uri_unref, (GUri *)) \
     X(char *, g_ascii_strdown, (const char *, intptr_t)) \
     X(const char *, soup_tld_get_base_domain, (const char *, GError **)) \
+    X(WebKitWebResource *, webkit_web_view_get_main_resource, (WebKitWebView *)) \
+    X(const char *, webkit_web_resource_get_uri, (WebKitWebResource *)) \
+    X(GInputStream *, g_memory_input_stream_new_from_data, (const void *, long, void (*)(void *))) \
+    X(uint32_t, g_quark_from_static_string, (const char *)) \
+    X(GError *, g_error_new_literal, (uint32_t, int, const char *)) \
+    X(void, g_error_free, (GError *)) \
+    X(void, g_list_free_full, (GList *, void (*)(void *))) \
     X(int64_t, g_date_time_to_unix, (GDateTime *)) \
     X(GString *, g_string_new, (const char *)) \
     X(GString *, g_string_append_len, (GString *, const char *, intptr_t)) \
@@ -381,8 +385,6 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(void, webkit_web_view_go_back, (WebKitWebView *)) \
     X(void, webkit_web_view_go_forward, (WebKitWebView *)) \
     X(const char *, webkit_web_view_get_uri, (WebKitWebView *)) \
-    X(WebKitWebResource *, webkit_web_view_get_main_resource, (WebKitWebView *)) \
-    X(const char *, webkit_web_resource_get_uri, (WebKitWebResource *)) \
     X(const char *, webkit_web_view_get_title, (WebKitWebView *)) \
     X(double, webkit_web_view_get_estimated_load_progress, (WebKitWebView *)) \
     X(int, webkit_web_view_is_loading, (WebKitWebView *)) \
@@ -429,6 +431,9 @@ struct WebKitGTKView {
     unsigned cookieAcceptPolicy;
     uint32_t enabledStorageFeatures;
     GList *subresourceDomains;
+    unsigned storageBlockingPolicy;
+    unsigned cookieAcceptPolicy;
+    uint32_t enabledStorageFeatures;
 };
 
 static WebKitFeatureList *(*allFeatures)(void);

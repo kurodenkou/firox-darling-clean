@@ -1,7 +1,3 @@
-Firox changes to src/external/foundation
-Upstream: https://github.com/darlinghq/darling-foundation.git @ 55a4341b470c2a56fea667c1d2167fb074226f04
-Apply inside src/external/foundation (tools/firox-patches apply does it for every patch).
-
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d6188870fcf0ed8 100644
 --- a/CMakeLists.txt
@@ -63,10 +59,18 @@ index 81f91858f2607e44416ecbe568af371101740d7a..4f886166200a0e33e2079742fb33c542
  + (id)characterSetWithCharactersInString:(NSString *)string;
  + (id)characterSetWithBitmapRepresentation:(NSData *)data;
 diff --git a/include/Foundation/NSError.h b/include/Foundation/NSError.h
-index 98f4f426fa8da9e36eeaa28b534fb61b427bae20..0a04a031648b78a96491aa0efc346b86f49688e1 100644
+index 98f4f426fa8da9e36eeaa28b534fb61b427bae20..1516e1f34ec1b648d6e733fdb038e5786ea9ca6e 100644
 --- a/include/Foundation/NSError.h
 +++ b/include/Foundation/NSError.h
-@@ -32,6 +32,8 @@ typedef NSString *NSErrorUserInfoKey;
+@@ -9,6 +9,7 @@ FOUNDATION_EXPORT NSString *const NSPOSIXErrorDomain;
+ FOUNDATION_EXPORT NSString *const NSOSStatusErrorDomain;
+ FOUNDATION_EXPORT NSString *const NSMachErrorDomain;
+ FOUNDATION_EXPORT NSString *const NSUnderlyingErrorKey;
++FOUNDATION_EXPORT NSString *const NSMultipleUnderlyingErrorsKey;
+ FOUNDATION_EXPORT NSString *const NSLocalizedDescriptionKey;
+ FOUNDATION_EXPORT NSString *const NSLocalizedFailureReasonErrorKey;
+ FOUNDATION_EXPORT NSString *const NSLocalizedRecoverySuggestionErrorKey;
+@@ -32,6 +33,8 @@ typedef NSString *NSErrorUserInfoKey;
  }
  
  + (id)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict;
@@ -449,10 +453,38 @@ index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a
          return NO;
      }
 diff --git a/src/NSBundle.m b/src/NSBundle.m
-index ce2819c620ce5471429d4155354e816410d99ae8..f77fb5d1d901373d22031d368f9e07607f72e241 100644
+index ce2819c620ce5471429d4155354e816410d99ae8..b18b40fa7a67dbefadf38de1bfc2c2897e6febdf 100644
 --- a/src/NSBundle.m
 +++ b/src/NSBundle.m
-@@ -772,7 +772,7 @@ static void __NSBundleMainBundleDealloc()
+@@ -254,13 +254,22 @@ static NSString* frameworkPathForPath(NSString *filePath) {
+ 
+ + (NSBundle *)bundleWithIdentifier:(NSString *)identifier
+ {
+-    NSBundle *bundle = nil;
+-    @synchronized(bundlesByIdentifier)
+-    {
++    if (!identifier)
++        return nil;
++
++    NSBundle *bundle;
++    @synchronized(bundlesByIdentifier) {
+         bundle = [bundlesByIdentifier[identifier] retain];
+-        // TODO: we should be doing some searching if the bundle is nil
+     }
+-    return [bundle autorelease];
++    if (bundle)
++        return [bundle autorelease];
++
++    CFBundleRef discovered = CFBundleGetBundleWithIdentifier((CFStringRef)identifier);
++    if (!discovered)
++        return nil;
++
++    NSURL *url = [(NSURL *)CFBundleCopyBundleURL(discovered) autorelease];
++    return [self bundleWithURL:url];
+ }
+ 
+ + (NSArray *)allBundles
+@@ -772,7 +781,7 @@ static void __NSBundleMainBundleDealloc()
  
  - (NSString *)developmentLocalization
  {
@@ -1354,10 +1386,10 @@ index 2314f579f3c50ea8e489f50df81a3ffabd89eb07..388c75579442ddf40b4ce908239f2e90
  
  @end
 diff --git a/src/NSLayoutConstraint.m b/src/NSLayoutConstraint.m
-index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1c007bc3d 100644
+index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..4b7d6ff3fd3d07a3fff5bfd5da62f866cc92877c 100644
 --- a/src/NSLayoutConstraint.m
 +++ b/src/NSLayoutConstraint.m
-@@ -18,8 +18,18 @@
+@@ -18,8 +18,19 @@
  */
  
  #import <Foundation/NSLayoutConstraint.h>
@@ -1369,6 +1401,7 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1
 +// AppKit supplies the layout owner. Foundation only stores the constraint.
 +@interface NSObject (NSLayoutConstraintOwner)
 +- (id)superview;
++- (id)owningView;
 +- (void)addConstraint:(NSLayoutConstraint *)constraint;
 +- (void)removeConstraint:(NSLayoutConstraint *)constraint;
 +- (void)_applyFrameConstraints;
@@ -1376,7 +1409,7 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1
  
  #warning TODO: $ld$hide$os 10.4 through 10.7, also METACLASS
  
-@@ -29,11 +39,109 @@
+@@ -29,11 +40,111 @@
      return [NSMethodSignature signatureWithObjCTypes: "v@:"];
  }
  
@@ -1426,11 +1459,13 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..7b9a900d510c2cbf3619b782278dd3e1
 +        [_owningView removeConstraint:self];
 +        return;
 +    }
-+    id owner = [_firstItem superview];
-+    if (_secondItem == _firstItem || !_secondItem || _secondItem == owner ||
-+            [_secondItem superview] == owner)
++    id owner = [_firstItem respondsToSelector:@selector(owningView)]
++            ? [_firstItem owningView] : [_firstItem superview];
++    id secondOwner = [_secondItem respondsToSelector:@selector(owningView)]
++            ? [_secondItem owningView] : [_secondItem superview];
++    if (_secondItem == _firstItem || !_secondItem || _secondItem == owner || secondOwner == owner)
 +        [owner addConstraint:self];
-+    else if ([_secondItem superview] == _firstItem)
++    else if (secondOwner == _firstItem)
 +        [_firstItem addConstraint:self];
 +}
 +
@@ -2802,6 +2837,87 @@ index 0000000000000000000000000000000000000000..d7ed4aeb66931e560b4036e010e14838
 +} NSAppleEventFunctions;
 +
 +const NSAppleEventFunctions *_NSAppleEventFunctions(void) __attribute__((visibility("hidden")));
+diff --git a/src/NSKeyValueContainerClass.m b/src/NSKeyValueContainerClass.m
+index cfeb74ed73c6293c6205ed070580a4a9a681dfde..e6f3af49d6b438f2474e7746a5d0451e370662a4 100644
+--- a/src/NSKeyValueContainerClass.m
++++ b/src/NSKeyValueContainerClass.m
+@@ -11,6 +11,12 @@
+ 
+ @implementation NSKeyValueContainerClass
+ 
++@synthesize originalClass = _originalClass;
++@synthesize cachedObservationInfoImplementation = _cachedObservationInfoImplementation;
++@synthesize cachedSetObservationInfoImplementation = _cachedSetObservationInfoImplementation;
++@synthesize cachedSetObservationInfoTakesAnObject = _cachedSetObservationInfoTakesAnObject;
++@synthesize notifyingInfo = _notifyingInfo;
++
+ - (instancetype)initWithOriginalClass:(Class)cls
+ {
+     self = [super init];
+diff --git a/src/NSKeyValueProperty.h b/src/NSKeyValueProperty.h
+index 9c5f86c297f02554da924a5a3b4fd68ece100645..d661e7d0508016ea506655d9b142879d1339f286 100644
+--- a/src/NSKeyValueProperty.h
++++ b/src/NSKeyValueProperty.h
+@@ -12,6 +12,7 @@ CF_PRIVATE
+ {
+     NSKeyValueContainerClass *_containerClass;
+     NSString *_keyPath;
++    Class _cachedIsaForAutonotifying;
+ }
+ 
+ @property (retain, nonatomic) NSKeyValueContainerClass *containerClass;
+@@ -28,7 +29,6 @@ CF_PRIVATE
+ - (NSString *)keyPathIfAffectedByValueForMemberOfKeys:(NSSet *)keys;
+ - (NSString *)keyPathIfAffectedByValueForKey:(NSString *)key exactMatch:(BOOL *)exactMatch;
+ - (Class)isaForAutonotifying;
+-- (id)keyPath;
+ - (id)copyWithZone:(NSZone *)zone;
+ - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized;
+ 
+diff --git a/src/NSKeyValueProperty.m b/src/NSKeyValueProperty.m
+index c18b4a5f76b8b72a69cc6b18d1f4428c80650cc5..9bcc1e8ba30cb624e476d45520a3643e7da7bc08 100644
+--- a/src/NSKeyValueProperty.m
++++ b/src/NSKeyValueProperty.m
+@@ -10,6 +10,9 @@
+ #import <Foundation/NSString.h>
+ 
+ @implementation NSKeyValueProperty
++@synthesize containerClass = _containerClass;
++@synthesize keyPath = _keyPath;
++@synthesize cachedIsaForAutonotifying = _cachedIsaForAutonotifying;
+ 
+ - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)properties
+ {
+diff --git a/src/NSKeyValueUnnestedProperty.h b/src/NSKeyValueUnnestedProperty.h
+index 341a833a786e958a11c0c422b2f0aa973f473016..5645de3dd6a9cee4efb540b555b34989d5d97b41 100644
+--- a/src/NSKeyValueUnnestedProperty.h
++++ b/src/NSKeyValueUnnestedProperty.h
+@@ -7,7 +7,6 @@ CF_PRIVATE
+ {
+     NSArray *_affectingProperties;
+     BOOL _cachedIsaForAutonotifyingIsValid;
+-    Class _cachedIsaForAutonotifying;
+ }
+ 
+ - (NSString *)_keyPathIfAffectedByValueForMemberOfKeys:(NSSet *)keys;
+diff --git a/src/NSKeyValueUnnestedProperty.m b/src/NSKeyValueUnnestedProperty.m
+index ad8048ad4323b95a56c239157af6b81a258d0c6d..3baee3229351be535ef47f1ecc6149d2e34b8fb2 100644
+--- a/src/NSKeyValueUnnestedProperty.m
++++ b/src/NSKeyValueUnnestedProperty.m
+@@ -20,11 +20,12 @@
+ 
+ @interface NSKeyValueUnnestedProperty ()
+ @property (nonatomic, retain) NSArray *affectingProperties;
+-@property (nonatomic, assign) Class cachedIsaForAutonotifying;
+ @property (nonatomic, assign) BOOL cachedIsaForAutonotifyingIsValid;
+ @end
+ 
+ @implementation NSKeyValueUnnestedProperty
++@synthesize affectingProperties = _affectingProperties;
++@synthesize cachedIsaForAutonotifyingIsValid = _cachedIsaForAutonotifyingIsValid;
+ 
+ - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized
+ {
 diff --git a/src/NSXMLNode.m b/src/NSXMLNode.m
 index 824f8a1d3db19a08487dba105feea732600fbe35..ed10ee956e1e48819ba2b4697060d9d295a3dfb1 100644
 --- a/src/NSXMLNode.m
@@ -2935,84 +3051,3 @@ index 824f8a1d3db19a08487dba105feea732600fbe35..ed10ee956e1e48819ba2b4697060d9d2
  }
  
  - (NSString *) XMLString {
-diff --git a/src/NSKeyValueContainerClass.m b/src/NSKeyValueContainerClass.m
-index cfeb74ed73c6293c6205ed070580a4a9a681dfde..e6f3af49d6b438f2474e7746a5d0451e370662a4 100644
---- a/src/NSKeyValueContainerClass.m
-+++ b/src/NSKeyValueContainerClass.m
-@@ -11,6 +11,12 @@
- 
- @implementation NSKeyValueContainerClass
- 
-+@synthesize originalClass = _originalClass;
-+@synthesize cachedObservationInfoImplementation = _cachedObservationInfoImplementation;
-+@synthesize cachedSetObservationInfoImplementation = _cachedSetObservationInfoImplementation;
-+@synthesize cachedSetObservationInfoTakesAnObject = _cachedSetObservationInfoTakesAnObject;
-+@synthesize notifyingInfo = _notifyingInfo;
-+
- - (instancetype)initWithOriginalClass:(Class)cls
- {
-     self = [super init];
-diff --git a/src/NSKeyValueProperty.h b/src/NSKeyValueProperty.h
-index 9c5f86c297f02554da924a5a3b4fd68ece100645..d661e7d0508016ea506655d9b142879d1339f286 100644
---- a/src/NSKeyValueProperty.h
-+++ b/src/NSKeyValueProperty.h
-@@ -12,6 +12,7 @@ CF_PRIVATE
- {
-     NSKeyValueContainerClass *_containerClass;
-     NSString *_keyPath;
-+    Class _cachedIsaForAutonotifying;
- }
- 
- @property (retain, nonatomic) NSKeyValueContainerClass *containerClass;
-@@ -28,7 +29,6 @@ CF_PRIVATE
- - (NSString *)keyPathIfAffectedByValueForMemberOfKeys:(NSSet *)keys;
- - (NSString *)keyPathIfAffectedByValueForKey:(NSString *)key exactMatch:(BOOL *)exactMatch;
- - (Class)isaForAutonotifying;
--- (id)keyPath;
- - (id)copyWithZone:(NSZone *)zone;
- - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized;
- 
-diff --git a/src/NSKeyValueProperty.m b/src/NSKeyValueProperty.m
-index c18b4a5f76b8b72a69cc6b18d1f4428c80650cc5..9bcc1e8ba30cb624e476d45520a3643e7da7bc08 100644
---- a/src/NSKeyValueProperty.m
-+++ b/src/NSKeyValueProperty.m
-@@ -10,6 +10,9 @@
- #import <Foundation/NSString.h>
- 
- @implementation NSKeyValueProperty
-+@synthesize containerClass = _containerClass;
-+@synthesize keyPath = _keyPath;
-+@synthesize cachedIsaForAutonotifying = _cachedIsaForAutonotifying;
- 
- - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)properties
- {
-diff --git a/src/NSKeyValueUnnestedProperty.h b/src/NSKeyValueUnnestedProperty.h
-index 341a833a786e958a11c0c422b2f0aa973f473016..5645de3dd6a9cee4efb540b555b34989d5d97b41 100644
---- a/src/NSKeyValueUnnestedProperty.h
-+++ b/src/NSKeyValueUnnestedProperty.h
-@@ -7,7 +7,6 @@ CF_PRIVATE
- {
-     NSArray *_affectingProperties;
-     BOOL _cachedIsaForAutonotifyingIsValid;
--    Class _cachedIsaForAutonotifying;
- }
- 
- - (NSString *)_keyPathIfAffectedByValueForMemberOfKeys:(NSSet *)keys;
-diff --git a/src/NSKeyValueUnnestedProperty.m b/src/NSKeyValueUnnestedProperty.m
-index ad8048ad4323b95a56c239157af6b81a258d0c6d..3baee3229351be535ef47f1ecc6149d2e34b8fb2 100644
---- a/src/NSKeyValueUnnestedProperty.m
-+++ b/src/NSKeyValueUnnestedProperty.m
-@@ -20,11 +20,12 @@
- 
- @interface NSKeyValueUnnestedProperty ()
- @property (nonatomic, retain) NSArray *affectingProperties;
--@property (nonatomic, assign) Class cachedIsaForAutonotifying;
- @property (nonatomic, assign) BOOL cachedIsaForAutonotifyingIsValid;
- @end
- 
- @implementation NSKeyValueUnnestedProperty
-+@synthesize affectingProperties = _affectingProperties;
-+@synthesize cachedIsaForAutonotifyingIsValid = _cachedIsaForAutonotifyingIsValid;
- 
- - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized
- {
