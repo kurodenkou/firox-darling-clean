@@ -1,8 +1,16 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 961a33b32..02bdc1964 100644
+index 961a33b32..61285cf3a 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -125,6 +125,7 @@ set(foundation_sources
+@@ -39,6 +39,7 @@ set(foundation_sources
+ 	src/NSArchiver.m
+ 	src/NSArray.m
+ 	src/NSAttributedString.m
++	src/NSPresentationIntent.m
+ 	src/NSAutoreleasePool.m
+ 	src/NSBetweenPredicateOperator.m
+ 	src/NSBlockExpression.m
+@@ -125,6 +126,7 @@ set(foundation_sources
  	src/NSNotification.m
  	src/NSNotificationQueue.m
  	src/NSNumberFormatter.m
@@ -10,7 +18,7 @@ index 961a33b32..02bdc1964 100644
  	src/NSNumber.m
  	src/NSObjCRuntime.m
  	src/NSObjectInternal.m
-@@ -317,6 +318,11 @@ set_property(
+@@ -317,6 +319,11 @@ set_property(
  	TARGET Foundation_x86_64 APPEND_STRING PROPERTY
  	LINK_FLAGS " -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_x86_64.exp"
  )
@@ -20,12 +28,12 @@ index 961a33b32..02bdc1964 100644
 +		set_property(TARGET Foundation_x86_64 APPEND PROPERTY LINK_DEPENDS "${webkit_network_exports}")
 +	endif ()
  endif (TARGET_x86_64)
-
+ 
  add_darling_executable(defaults tools/defaults.m)
-@@ -324,3 +330,18 @@ target_link_libraries(defaults Foundation)
+@@ -324,3 +331,18 @@ target_link_libraries(defaults Foundation)
  install(TARGETS defaults DESTINATION libexec/darling/usr/bin)
  install(FILES tools/defaults.1 DESTINATION libexec/darling/usr/share/man/man1)
-
+ 
 +
 +if (BUILD_TARGET_ARM64)
 +	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Foundation.framework/Versions/${FRAMEWORK_VERSION}/Foundation")
@@ -3911,3 +3919,326 @@ index 000000000..4a3878ff2
 +_OBJC_METACLASS_$_NSURLSessionTaskTransactionMetrics
 +_OBJC_METACLASS_$_NSURLSessionWebSocketMessage
 +_OBJC_METACLASS_$_NSURLSessionWebSocketTask
+diff --git a/include/Foundation/NSAttributedString.h b/include/Foundation/NSAttributedString.h
+index db7160086..d20071d54 100644
+--- a/include/Foundation/NSAttributedString.h
++++ b/include/Foundation/NSAttributedString.h
+@@ -53,3 +53,64 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
+ - (void)endEditing;
+ 
+ @end
++
++FOUNDATION_EXPORT NSString *const NSPresentationIntentAttributeName;
++
++typedef NS_ENUM(NSInteger, NSPresentationIntentKind) {
++    NSPresentationIntentKindParagraph,
++    NSPresentationIntentKindHeader,
++    NSPresentationIntentKindOrderedList,
++    NSPresentationIntentKindUnorderedList,
++    NSPresentationIntentKindListItem,
++    NSPresentationIntentKindCodeBlock,
++    NSPresentationIntentKindBlockQuote,
++    NSPresentationIntentKindThematicBreak,
++    NSPresentationIntentKindTable,
++    NSPresentationIntentKindTableHeaderRow,
++    NSPresentationIntentKindTableRow,
++    NSPresentationIntentKindTableCell,
++};
++
++typedef NS_ENUM(NSInteger, NSPresentationIntentTableColumnAlignment) {
++    NSPresentationIntentTableColumnAlignmentLeft,
++    NSPresentationIntentTableColumnAlignmentCenter,
++    NSPresentationIntentTableColumnAlignmentRight,
++};
++
++@interface NSPresentationIntent : NSObject <NSCopying, NSSecureCoding> {
++@private
++    NSPresentationIntentKind _intentKind;
++    NSInteger _identity;
++    NSInteger _number;
++    id _detail;
++    NSPresentationIntent *_parentIntent;
++}
++
++@property(readonly) NSPresentationIntentKind intentKind;
++@property(readonly) NSInteger identity;
++@property(readonly) NSPresentationIntent *parentIntent;
++@property(readonly) NSInteger ordinal;
++@property(readonly) NSInteger columnCount;
++@property(readonly) NSArray<NSNumber *> *columnAlignments;
++@property(readonly) NSInteger headerLevel;
++@property(readonly) NSString *languageHint;
++@property(readonly) NSInteger row;
++@property(readonly) NSInteger column;
++@property(readonly) NSInteger indentationLevel;
++
++- (instancetype)init NS_UNAVAILABLE;
+++ (instancetype)paragraphIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)headerIntentWithIdentity:(NSInteger)identity level:(NSInteger)level nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)orderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)unorderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)listItemIntentWithIdentity:(NSInteger)identity ordinal:(NSInteger)ordinal nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)codeBlockIntentWithIdentity:(NSInteger)identity languageHint:(NSString *)languageHint nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)blockQuoteIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)thematicBreakIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableIntentWithIdentity:(NSInteger)identity columnCount:(NSInteger)columnCount alignments:(NSArray<NSNumber *> *)alignments nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableHeaderRowIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableRowIntentWithIdentity:(NSInteger)identity row:(NSInteger)row nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableCellIntentWithIdentity:(NSInteger)identity column:(NSInteger)column nestedInsideIntent:(NSPresentationIntent *)parent;
++
++- (BOOL)isEquivalentToPresentationIntent:(NSPresentationIntent *)other;
++@end
+diff --git a/src/NSPresentationIntent.m b/src/NSPresentationIntent.m
+new file mode 100644
+index 000000000..ad8ed0e20
+--- /dev/null
++++ b/src/NSPresentationIntent.m
+@@ -0,0 +1,248 @@
++#import <Foundation/NSAttributedString.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSNumber.h>
++#import <Foundation/NSSet.h>
++
++NSString *const NSPresentationIntentAttributeName = @"NSPresentationIntent";
++
++@implementation NSPresentationIntent
++
++@synthesize intentKind = _intentKind;
++@synthesize identity = _identity;
++@synthesize parentIntent = _parentIntent;
++
++- (instancetype)_initWithKind:(NSPresentationIntentKind)kind identity:(NSInteger)identity
++                        parent:(NSPresentationIntent *)parent number:(NSInteger)number detail:(id)detail
++{
++    self = [super init];
++    if (self) {
++        _intentKind = kind;
++        _identity = identity;
++        _parentIntent = [parent retain];
++        _number = number;
++        _detail = [detail copy];
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    [_parentIntent release];
++    [_detail release];
++    [super dealloc];
++}
++
+++ (instancetype)paragraphIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindParagraph identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)headerIntentWithIdentity:(NSInteger)identity level:(NSInteger)level nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindHeader identity:identity
++                              parent:parent number:level detail:nil] autorelease];
++}
++
+++ (instancetype)orderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindOrderedList identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)unorderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindUnorderedList identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)listItemIntentWithIdentity:(NSInteger)identity ordinal:(NSInteger)ordinal nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindListItem identity:identity
++                              parent:parent number:ordinal detail:nil] autorelease];
++}
++
+++ (instancetype)codeBlockIntentWithIdentity:(NSInteger)identity languageHint:(NSString *)languageHint nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindCodeBlock identity:identity
++                              parent:parent number:0 detail:languageHint] autorelease];
++}
++
+++ (instancetype)blockQuoteIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindBlockQuote identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)thematicBreakIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindThematicBreak identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)tableIntentWithIdentity:(NSInteger)identity columnCount:(NSInteger)columnCount alignments:(NSArray<NSNumber *> *)alignments nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTable identity:identity
++                              parent:parent number:columnCount detail:alignments] autorelease];
++}
++
+++ (instancetype)tableHeaderRowIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTableHeaderRow identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)tableRowIntentWithIdentity:(NSInteger)identity row:(NSInteger)row nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTableRow identity:identity
++                              parent:parent number:row detail:nil] autorelease];
++}
++
+++ (instancetype)tableCellIntentWithIdentity:(NSInteger)identity column:(NSInteger)column nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTableCell identity:identity
++                              parent:parent number:column detail:nil] autorelease];
++}
++
++- (NSInteger)ordinal
++{
++    return _intentKind == NSPresentationIntentKindListItem ? _number : 0;
++}
++
++- (NSInteger)columnCount
++{
++    return _intentKind == NSPresentationIntentKindTable ? _number : 0;
++}
++
++- (NSArray<NSNumber *> *)columnAlignments
++{
++    return _intentKind == NSPresentationIntentKindTable ? _detail : nil;
++}
++
++- (NSInteger)headerLevel
++{
++    return _intentKind == NSPresentationIntentKindHeader ? _number : 0;
++}
++
++- (NSString *)languageHint
++{
++    return _intentKind == NSPresentationIntentKindCodeBlock ? _detail : nil;
++}
++
++- (NSInteger)row
++{
++    return _intentKind == NSPresentationIntentKindTableRow ? _number : 0;
++}
++
++- (NSInteger)column
++{
++    return _intentKind == NSPresentationIntentKindTableCell ? _number : 0;
++}
++
++- (NSInteger)indentationLevel
++{
++    NSInteger level = 0;
++    for (NSPresentationIntent *intent = self; intent; intent = intent.parentIntent) {
++        if (intent.intentKind == NSPresentationIntentKindOrderedList ||
++            intent.intentKind == NSPresentationIntentKindUnorderedList)
++            ++level;
++    }
++    return level;
++}
++
++static BOOL equalColumnAlignments(NSArray<NSNumber *> *left, NSArray<NSNumber *> *right)
++{
++    if (!left || !right || left.count != right.count)
++        return NO;
++    for (NSUInteger i = 0; i < left.count; ++i) {
++        if ([[left objectAtIndex:i] integerValue] != [[right objectAtIndex:i] integerValue])
++            return NO;
++    }
++    return YES;
++}
++
++- (BOOL)_matches:(NSPresentationIntent *)other compareIdentity:(BOOL)compareIdentity
++{
++    if (self == other)
++        return YES;
++    if (![other isKindOfClass:[NSPresentationIntent class]] ||
++        _intentKind != other->_intentKind || _number != other->_number ||
++        (compareIdentity && _identity != other->_identity))
++        return NO;
++    if (_detail != other->_detail) {
++        BOOL equalDetail = _intentKind == NSPresentationIntentKindTable
++            ? equalColumnAlignments(_detail, other->_detail) : [_detail isEqual:other->_detail];
++        if (!equalDetail)
++            return NO;
++    }
++    return _parentIntent == other->_parentIntent ||
++        [_parentIntent _matches:other->_parentIntent compareIdentity:compareIdentity];
++}
++
++- (BOOL)isEquivalentToPresentationIntent:(NSPresentationIntent *)other
++{
++    return [self _matches:other compareIdentity:NO];
++}
++
++- (BOOL)isEqual:(id)other
++{
++    return [self _matches:other compareIdentity:YES];
++}
++
++- (NSUInteger)hash
++{
++    return (NSUInteger)_identity ^ ((NSUInteger)_intentKind << 8) ^ (NSUInteger)_number ^
++        [_parentIntent hash];
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return [self retain];
++}
++
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeInt64:_intentKind forKey:@"kind"];
++    [coder encodeInt64:_identity forKey:@"identity"];
++    [coder encodeObject:_parentIntent forKey:@"parent"];
++    [coder encodeInt64:_number forKey:@"number"];
++    [coder encodeObject:_detail forKey:@"detail"];
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    NSInteger kind = [coder decodeInt64ForKey:@"kind"];
++    if (kind < NSPresentationIntentKindParagraph || kind > NSPresentationIntentKindTableCell) {
++        [self release];
++        return nil;
++    }
++
++    id detail = nil;
++    if (kind == NSPresentationIntentKindCodeBlock)
++        detail = [coder decodeObjectOfClass:[NSString class] forKey:@"detail"];
++    else if (kind == NSPresentationIntentKindTable) {
++        detail = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSNumber class], nil]
++                                       forKey:@"detail"];
++        if (detail && ![detail isKindOfClass:[NSArray class]]) {
++            [self release];
++            return nil;
++        }
++        for (id alignment in detail) {
++            if (![alignment isKindOfClass:[NSNumber class]]) {
++                [self release];
++                return nil;
++            }
++        }
++    }
++    return [self _initWithKind:kind identity:[coder decodeInt64ForKey:@"identity"]
++                         parent:[coder decodeObjectOfClass:[NSPresentationIntent class] forKey:@"parent"]
++                         number:[coder decodeInt64ForKey:@"number"] detail:detail];
++}
++
++@end
