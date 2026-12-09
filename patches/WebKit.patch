@@ -1144,3 +1144,20 @@ index e8f5e1ab3..bc2c0243c 100644
 +#endif
  
  #endif // PLATFORM(MAC)
+diff --git a/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h b/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h
+index ace42d8f9..fd7676f53 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h
+@@ -39,8 +39,12 @@ DECLARE_SYSTEM_HEADER
+ - (void)_takeValuesFromTextBlock:(NSTextBlock *)other;
+ @end
+ 
++#if defined(DARLING)
++#import <AppKit/NSTextTab.h>
++#else
+ @interface NSTextTab ()
+ - (instancetype)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)loc options:(NSDictionary<NSTextTabOptionKey, id> *)options;
+ @end
++#endif
+ 
+ #endif // PLATFORM(MAC)

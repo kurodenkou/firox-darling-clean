@@ -35108,10 +35108,21 @@ index 76906b40e..6292b0486 100644
  
  enum {
 diff --git a/AppKit/include/AppKit/NSTextBlock.h b/AppKit/include/AppKit/NSTextBlock.h
-index 26a9ed1fa..c3f1497c6 100644
+index 26a9ed1fa..440e47e98 100644
 --- a/AppKit/include/AppKit/NSTextBlock.h
 +++ b/AppKit/include/AppKit/NSTextBlock.h
-@@ -33,6 +33,8 @@ typedef enum {
+@@ -27,12 +27,18 @@ typedef enum {
+     NSTextBlockTopAlignment,
+     NSTextBlockMiddleAlignment,
+     NSTextBlockBottomAlignment,
+-    NSTextBlockBaselineAlignment
++    NSTextBlockBaselineAlignment,
++    NSTextBlockVerticalAlignmentTop = NSTextBlockTopAlignment,
++    NSTextBlockVerticalAlignmentMiddle = NSTextBlockMiddleAlignment,
++    NSTextBlockVerticalAlignmentBottom = NSTextBlockBottomAlignment,
++    NSTextBlockVerticalAlignmentBaseline = NSTextBlockBaselineAlignment,
+ } NSTextBlockVerticalAlignment;
+ 
  typedef enum {
      NSTextBlockAbsoluteValueType,
      NSTextBlockPercentageValueType,
@@ -35120,6 +35131,28 @@ index 26a9ed1fa..c3f1497c6 100644
  } NSTextBlockValueType;
  
  typedef enum {
+@@ -42,12 +48,21 @@ typedef enum {
+     NSTextBlockHeight,
+     NSTextBlockMinimumHeight,
+     NSTextBlockMaximumHeight,
++    NSTextBlockDimensionWidth = NSTextBlockWidth,
++    NSTextBlockDimensionMinimumWidth = NSTextBlockMinimumWidth,
++    NSTextBlockDimensionMaximumWidth = NSTextBlockMaximumWidth,
++    NSTextBlockDimensionHeight = NSTextBlockHeight,
++    NSTextBlockDimensionMinimumHeight = NSTextBlockMinimumHeight,
++    NSTextBlockDimensionMaximumHeight = NSTextBlockMaximumHeight,
+ } NSTextBlockDimension;
+ 
+ typedef enum {
+     NSTextBlockPadding,
+     NSTextBlockBorder,
+     NSTextBlockMargin,
++    NSTextBlockLayerPadding = NSTextBlockPadding,
++    NSTextBlockLayerBorder = NSTextBlockBorder,
++    NSTextBlockLayerMargin = NSTextBlockMargin,
+ } NSTextBlockLayer;
+ 
+ @interface NSTextBlock : NSObject {
 diff --git a/AppKit/include/AppKit/NSTextTab.h b/AppKit/include/AppKit/NSTextTab.h
 index bb886e989..b4672aa35 100644
 --- a/AppKit/include/AppKit/NSTextTab.h
@@ -35181,3 +35214,18 @@ index a2ec67d60..813a42018 100644
      CGFloat _deltaX;
      CGFloat _deltaY;
      NSInteger _trackingNumber;
+diff --git a/AppKit/include/AppKit/NSTextTable.h b/AppKit/include/AppKit/NSTextTable.h
+index 8708b1e2c..8817bae78 100644
+--- a/AppKit/include/AppKit/NSTextTable.h
++++ b/AppKit/include/AppKit/NSTextTable.h
+@@ -21,7 +21,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ typedef enum {
+     NSTextTableAutomaticLayoutAlgorithm,
+-    NSTextTableFixedLayoutAlgorithm
++    NSTextTableFixedLayoutAlgorithm,
++    NSTextTableLayoutAlgorithmAutomatic = NSTextTableAutomaticLayoutAlgorithm,
++    NSTextTableLayoutAlgorithmFixed = NSTextTableFixedLayoutAlgorithm,
+ } NSTextTableLayoutAlgorithm;
+ 
+ @interface NSTextTable : NSTextBlock {
