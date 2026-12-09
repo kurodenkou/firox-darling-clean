@@ -37,3 +37,5 @@ scalbn
 frexp
 frexpf
 modff
+
+tanhf
