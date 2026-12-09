@@ -24889,21 +24889,47 @@ index 88f250c95fb012115402f5225522e575b9442413..824e678eb6ce7bc9a0e5dca166a61ed8
  + (NSColorSpace *) deviceRGBColorSpace;
  
 diff --git a/Onyx2D/O2ColorSpace.m b/Onyx2D/O2ColorSpace.m
-index d1b260cc5ad5e5c95cc59acae3e0934b58627c9d..d191d44881780359dab05659442c136e34598f88 100644
+index d1b260cc5..92b8021b9 100644
 --- a/Onyx2D/O2ColorSpace.m
 +++ b/Onyx2D/O2ColorSpace.m
-@@ -134,6 +134,11 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names,
+@@ -133,22 +133,25 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names,
+ }
  
  O2ColorSpaceRef O2ColorSpaceCreateWithName(CFStringRef name) {
-     printf("CALLED: O2ColorSpaceCreateWithName\n");
-+    if (CFEqual(name, kO2ColorSpaceGenericRGB)) {
-+        O2ColorSpaceRef space = [[O2ColorSpace alloc] initWithDeviceRGB];
-+        space->_name = kO2ColorSpaceGenericRGB;
-+        return space;
-+    }
-     if (CFStringCompare(name, kO2ColorSpaceSRGB, 0) == kCFCompareEqualTo) {
-         O2ColorSpaceRef cs = [[O2ColorSpace alloc] initWithDeviceRGB];
-         cs->_name = kO2ColorSpaceSRGB;
+-    printf("CALLED: O2ColorSpaceCreateWithName\n");
+-    if (CFStringCompare(name, kO2ColorSpaceSRGB, 0) == kCFCompareEqualTo) {
+-        O2ColorSpaceRef cs = [[O2ColorSpace alloc] initWithDeviceRGB];
+-        cs->_name = kO2ColorSpaceSRGB;
+-        return cs;
++    if (!name)
++        return NULL;
++
++    const CFStringRef rgbNames[] = { kO2ColorSpaceGenericRGB, kO2ColorSpaceSRGB, kO2ColorSpaceDisplayP3 };
++    for (size_t i = 0; i < sizeof(rgbNames) / sizeof(rgbNames[0]); ++i) {
++        if (CFEqual(name, rgbNames[i])) {
++            O2ColorSpaceRef space = O2ColorSpaceCreateDeviceRGB();
++            if (space)
++                space->_name = rgbNames[i];
++            return space;
++        }
+     }
+-    if (CFStringCompare(name, kO2ColorSpaceDisplayP3, 0) == kCFCompareEqualTo) {
+-        O2ColorSpaceRef cs = [[O2ColorSpace alloc] init];
+-        cs->_type = kO2ColorSpaceModelRGB;
+-        return cs;
+-    }
+-    printf("unknown color space name\n");
+-    CFShow(name);
+     return NULL;
+ }
+ 
++CFStringRef O2ColorSpaceGetName(O2ColorSpaceRef space) {
++    return space ? space->_name : NULL;
++}
++
+ BOOL O2ColorSpaceIsPlatformRGB(O2ColorSpaceRef self) {
+     return self->_isPlatformRGB;
+ }
 diff --git a/Onyx2D/O2Context.m b/Onyx2D/O2Context.m
 index 6a9c926ea48a60c08a9fd9c33b99ae6ac2707fa1..20b49f50a56c57d03c5674360b1b207670553db7 100644
 --- a/Onyx2D/O2Context.m
@@ -34639,13 +34665,13 @@ index 000000000..aa49bd37a
 +
 +NS_ASSUME_NONNULL_END
 diff --git a/CoreGraphics/CGColorSpace.m b/CoreGraphics/CGColorSpace.m
-index c84a2f755..7e985ffc3 100644
+index c84a2f755..9870ee9b2 100644
 --- a/CoreGraphics/CGColorSpace.m
 +++ b/CoreGraphics/CGColorSpace.m
 @@ -50,6 +50,18 @@ const CFStringRef kCGColorSpaceLinearGray = CFSTR("kCGColorSpaceLinearGray");
  const CFStringRef kCGColorSpaceExtendedLinearGray =
          CFSTR("kCGColorSpaceExtendedLinearGray");
-
+ 
 +@implementation O2ColorSpace (CGColorSpaceTypeID)
 +
 +- (CFTypeID) _cfTypeID {
@@ -34661,18 +34687,74 @@ index c84a2f755..7e985ffc3 100644
  CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef colorSpace) {
      return (CGColorSpaceRef)O2ColorSpaceRetain((O2ColorSpaceRef)colorSpace);
  }
+@@ -85,3 +97,45 @@ size_t CGColorSpaceGetNumberOfComponents(CGColorSpaceRef self) {
+ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
+     return (CGColorSpaceRef) O2ColorSpaceCreateWithName(name);
+ }
++
++CFStringRef CGColorSpaceGetName(CGColorSpaceRef space) {
++    return O2ColorSpaceGetName((O2ColorSpaceRef)space);
++}
++
++CFStringRef CGColorSpaceCopyName(CGColorSpaceRef space) {
++    CFStringRef name = CGColorSpaceGetName(space);
++    return name ? CFRetain(name) : NULL;
++}
++
++CFPropertyListRef CGColorSpaceCopyPropertyList(CGColorSpaceRef space) {
++    if (!space)
++        return NULL;
++
++    CFStringRef name = CGColorSpaceCopyName(space);
++    if (name)
++        return name;
++
++    switch (CGColorSpaceGetModel(space)) {
++    case kCGColorSpaceModelRGB:
++        return CFRetain(CFSTR("DeviceRGB"));
++    case kCGColorSpaceModelMonochrome:
++        return CFRetain(CFSTR("DeviceGray"));
++    case kCGColorSpaceModelCMYK:
++        return CFRetain(CFSTR("DeviceCMYK"));
++    default:
++        return NULL;
++    }
++}
++
++CGColorSpaceRef CGColorSpaceCreateWithPropertyList(CFPropertyListRef plist) {
++    if (!plist || CFGetTypeID(plist) != CFStringGetTypeID())
++        return NULL;
++
++    if (CFEqual(plist, CFSTR("DeviceRGB")))
++        return CGColorSpaceCreateDeviceRGB();
++    if (CFEqual(plist, CFSTR("DeviceGray")))
++        return CGColorSpaceCreateDeviceGray();
++    if (CFEqual(plist, CFSTR("DeviceCMYK")))
++        return CGColorSpaceCreateDeviceCMYK();
++    return CGColorSpaceCreateWithName((CFStringRef)plist);
++}
 diff --git a/CoreGraphics/include/CoreGraphics/CGColorSpace.h b/CoreGraphics/include/CoreGraphics/CGColorSpace.h
-index 2f5674ff4..e3d03f71f 100644
+index 2f5674ff4..7986e55eb 100644
 --- a/CoreGraphics/include/CoreGraphics/CGColorSpace.h
 +++ b/CoreGraphics/include/CoreGraphics/CGColorSpace.h
 @@ -55,6 +55,7 @@ typedef enum {
      kCGColorSpaceModelPattern,
  } CGColorSpaceModel;
-
+ 
 +COREGRAPHICS_EXPORT CFTypeID CGColorSpaceGetTypeID(void);
  COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef colorSpace);
  COREGRAPHICS_EXPORT void CGColorSpaceRelease(CGColorSpaceRef colorSpace);
-
+ 
+@@ -67,5 +68,9 @@ COREGRAPHICS_EXPORT CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef self)
+ COREGRAPHICS_EXPORT size_t CGColorSpaceGetNumberOfComponents(CGColorSpaceRef self);
+ 
+ COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name);
++COREGRAPHICS_EXPORT CFStringRef CGColorSpaceGetName(CGColorSpaceRef space);
++COREGRAPHICS_EXPORT CFStringRef CGColorSpaceCopyName(CGColorSpaceRef space);
++COREGRAPHICS_EXPORT CFPropertyListRef CGColorSpaceCopyPropertyList(CGColorSpaceRef space);
++COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateWithPropertyList(CFPropertyListRef plist);
+ 
+ CF_IMPLICIT_BRIDGING_DISABLED
 diff --git a/AppKit/include/AppKit/NSBitmapImageRep.h b/AppKit/include/AppKit/NSBitmapImageRep.h
 index f1ced01cd..13d12b2d5 100644
 --- a/AppKit/include/AppKit/NSBitmapImageRep.h
@@ -34710,3 +34792,15 @@ index 9d078837e..1d47d0916 100644
  CF_IMPLICIT_BRIDGING_DISABLED
 +
 +#endif
+diff --git a/Onyx2D/include/Onyx2D/O2ColorSpace.h b/Onyx2D/include/Onyx2D/O2ColorSpace.h
+index 8368999b9..4bfa7942e 100644
+--- a/Onyx2D/include/Onyx2D/O2ColorSpace.h
++++ b/Onyx2D/include/Onyx2D/O2ColorSpace.h
+@@ -74,6 +74,7 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self);
+ - (BOOL) isEqualToColorSpace: (O2ColorSpaceRef) other;
+ 
+ O2ColorSpaceRef O2ColorSpaceCreateWithName(CFStringRef name);
++CFStringRef O2ColorSpaceGetName(O2ColorSpaceRef space);
+ 
+ @end
+ 
