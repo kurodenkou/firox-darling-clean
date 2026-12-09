@@ -34856,3 +34856,47 @@ index 813e44eb4..669c3a306 100644
  	NSNumber* num = [NSNumber numberWithInt:connId];
  
  	@synchronized(g_connections)
+diff --git a/AppKit/include/AppKit/NSText.h b/AppKit/include/AppKit/NSText.h
+index 76906b40e..6292b0486 100644
+--- a/AppKit/include/AppKit/NSText.h
++++ b/AppKit/include/AppKit/NSText.h
+@@ -42,7 +42,12 @@ typedef enum {
+     NSRightTextAlignment,
+     NSCenterTextAlignment,
+     NSJustifiedTextAlignment,
+-    NSNaturalTextAlignment
++    NSNaturalTextAlignment,
++    NSTextAlignmentLeft = NSLeftTextAlignment,
++    NSTextAlignmentRight = NSRightTextAlignment,
++    NSTextAlignmentCenter = NSCenterTextAlignment,
++    NSTextAlignmentJustified = NSJustifiedTextAlignment,
++    NSTextAlignmentNatural = NSNaturalTextAlignment,
+ } NSTextAlignment;
+ 
+ enum {
+diff --git a/AppKit/include/AppKit/NSTextBlock.h b/AppKit/include/AppKit/NSTextBlock.h
+index 26a9ed1fa..c3f1497c6 100644
+--- a/AppKit/include/AppKit/NSTextBlock.h
++++ b/AppKit/include/AppKit/NSTextBlock.h
+@@ -33,6 +33,8 @@ typedef enum {
+ typedef enum {
+     NSTextBlockAbsoluteValueType,
+     NSTextBlockPercentageValueType,
++    NSTextBlockValueTypeAbsolute = NSTextBlockAbsoluteValueType,
++    NSTextBlockValueTypePercentage = NSTextBlockPercentageValueType,
+ } NSTextBlockValueType;
+ 
+ typedef enum {
+diff --git a/AppKit/include/AppKit/NSTextTab.h b/AppKit/include/AppKit/NSTextTab.h
+index bb886e989..b4672aa35 100644
+--- a/AppKit/include/AppKit/NSTextTab.h
++++ b/AppKit/include/AppKit/NSTextTab.h
+@@ -28,6 +28,8 @@ typedef enum {
+     NSDecimalTabStopType
+ } NSTextTabType;
+ 
++typedef NSString *NSTextTabOptionKey;
++
+ APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
+ 
+ @interface NSTextTab : NSObject <NSCoding, NSCopying> {
