@@ -10888,7 +10888,7 @@ index d983aefbc392238a236911fa80e59522ca29428a..1f90d652fe2cda1796587fac05eca0e2
  - (void) setWindowBorderType: (NSWindowBorderType) borderType;
  
 diff --git a/AppKit/NSThemeFrame.m b/AppKit/NSThemeFrame.m
-index 0ec827c0b..8b01b04c5 100644
+index 0ec827c0b..b181f5af3 100644
 --- a/AppKit/NSThemeFrame.m
 +++ b/AppKit/NSThemeFrame.m
 @@ -22,6 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -11024,32 +11024,7 @@ index 0ec827c0b..8b01b04c5 100644
  - (BOOL) isOpaque {
      return YES;
  }
-@@ -55,11 +172,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-     CGFloat cheatSheet = 0;
- 
-     [[[self window] backgroundColor] setFill];
--    NSRectFill(bounds);
-+    NSRectFill(rect);
- 
-     switch (_borderType) {
-     case NSNoBorder:
--        break;
-+        return;
- 
-     case NSWindowToolTipBorderType:
-         [[NSColor blackColor] setStroke];
-@@ -78,23 +195,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-     if ([[self window] isSheet])
-         bounds.size.height += cheatSheet;
- 
--    [[[self window] backgroundColor] setFill];
--    NSRectFill([[[self window] contentView] frame]);
-+    NSRect contentRect = NSIntersectionRect(rect, bounds);
-+    if (!NSIsEmptyRect(contentRect)) {
-+        [[[self window] backgroundColor] setFill];
-+        NSRectFill(contentRect);
-+    }
- }
+@@ -84,17 +201,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  
  - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
      NSView *menuView = nil;
@@ -11068,7 +11043,7 @@ index 0ec827c0b..8b01b04c5 100644
      }
  
      // subtracts menu height but not toolbar height
-@@ -113,23 +227,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -113,23 +224,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      }
  
      NSRect menuFrame = (menuView != nil) ? [menuView frame] : NSZeroRect;
@@ -11100,7 +11075,6 @@ index 0ec827c0b..8b01b04c5 100644
      [contentView setFrame: contentFrame];
 +    [self _updateTitlebarSeparator];
 +    [[self window] _layoutStandardWindowButtons];
-+    [self _updateTitlebarSeparator];
  }
  
  - (void) mouseDown: (NSEvent *) event {
@@ -15499,7 +15473,7 @@ index 411903cc8..918b26d55 100644
  - (void) selectionNotify: (XSelectionEvent *) event;
  - (void) selectionRequest: (XSelectionRequestEvent *) event;
 diff --git a/AppKit/X11.backend/X11Pasteboard.m b/AppKit/X11.backend/X11Pasteboard.m
-index 0e91a5d13..3466c924a 100644
+index 0e91a5d13..e0c536840 100644
 --- a/AppKit/X11.backend/X11Pasteboard.m
 +++ b/AppKit/X11.backend/X11Pasteboard.m
 @@ -19,17 +19,71 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
@@ -15575,7 +15549,7 @@ index 0e91a5d13..3466c924a 100644
          name = @"CLIPBOARD";
      }
  
-@@ -49,6 +103,9 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -49,21 +103,28 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      _display = [x11Display display];
      _selectionName = XInternAtom(_display, [name UTF8String], False);
      _receivingProperty = XInternAtom(_display, "RECEIVING_PROPERTY", False);
@@ -15585,7 +15559,14 @@ index 0e91a5d13..3466c924a 100644
  
      int screen = DefaultScreen(_display);
      _window = XCreateSimpleWindow(_display, RootWindow(_display, screen), -10,
-@@ -62,8 +119,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+                                   -10, 1, 1, 0, 0, 0);
+-    XSelectInput(_display, _window,
+-                 SelectionClear | SelectionRequest | SelectionNotify |
+-                         PropertyNotify);
++    XSelectInput(_display, _window, PropertyChangeMask);
+ 
+     [x11Display setWindow: self forID: _window];
+ 
      return self;
  }
  
@@ -15601,7 +15582,7 @@ index 0e91a5d13..3466c924a 100644
          // Already an owner.
          return;
      }
-@@ -72,34 +135,51 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -72,34 +133,51 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
                         CurrentTime); // FIXME: don't use CurrentTime
      XFlush(_display);
  
@@ -15663,7 +15644,7 @@ index 0e91a5d13..3466c924a 100644
  }
  
  - (NSString *) name {
-@@ -107,15 +187,21 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -107,15 +185,21 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
  }
  
  - (void) dealloc {
@@ -15686,7 +15667,7 @@ index 0e91a5d13..3466c924a 100644
      return _changeCount;
  }
  
-@@ -123,6 +209,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -123,6 +207,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      [self giveUpSelectionOwner];
  }
  
@@ -15709,7 +15690,7 @@ index 0e91a5d13..3466c924a 100644
  + (NSArray<NSString *> *) targetsForType: (NSPasteboardType) type {
      if ([type isEqual: NSStringPboardType]) {
          return @[
-@@ -145,37 +247,248 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -145,37 +245,248 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      return target;
  }
  
@@ -15970,7 +15951,7 @@ index 0e91a5d13..3466c924a 100644
  - (NSData *) dataForType: (NSPasteboardType) type {
  
      if (_typeToOwner != nil) {
-@@ -185,21 +498,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -185,21 +496,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
          return _typeToData[type];
      }
  
@@ -16005,7 +15986,7 @@ index 0e91a5d13..3466c924a 100644
  }
  
  - (NSString *) stringForType: (NSPasteboardType) type {
-@@ -219,7 +533,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -219,7 +531,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      [self ensureSelectionOwner];
      for (NSPasteboardType type in types) {
          [_typeToData removeObjectForKey: type];
@@ -16021,7 +16002,7 @@ index 0e91a5d13..3466c924a 100644
      }
      return _changeCount;
  }
-@@ -237,7 +558,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -237,7 +556,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      // because it might be the owner that is providing us
      // with this data.
      _typeToData[type] = data;
@@ -16030,7 +16011,7 @@ index 0e91a5d13..3466c924a 100644
      [_typeToOwner removeObjectForKey: type];
      return YES;
  }
-@@ -251,17 +572,94 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -251,17 +570,94 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      return [self setData: data forType: type];
  }
  
@@ -16132,7 +16113,7 @@ index 0e91a5d13..3466c924a 100644
  }
  
  - (void) selectionRequest: (XSelectionRequestEvent *) event {
-@@ -272,7 +670,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -272,7 +668,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
        re->requestor = event->requestor;
        re->selection = event->selection;
        re->target = event->target;
@@ -16141,7 +16122,7 @@ index 0e91a5d13..3466c924a 100644
        re->time = event->time;
        XSendEvent(_display, event->requestor, True, NoEventMask, &replyEvent);
        XFlush(_display);
-@@ -284,17 +682,27 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -284,17 +680,27 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      }
  
      char *rawTarget = XGetAtomName(_display, event->target);
@@ -16172,7 +16153,7 @@ index 0e91a5d13..3466c924a 100644
          size_t i = 0;
          for (NSPasteboardType type in types) {
              NSArray<NSString *> *ts = [X11Pasteboard targetsForType: type];
-@@ -303,14 +711,33 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -303,14 +709,33 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
              }
          }
          targets[i++] = event->target; // TARGETS itself
@@ -16208,7 +16189,7 @@ index 0e91a5d13..3466c924a 100644
      NSPasteboardType type = [X11Pasteboard typeForTarget: target];
  
      id<NSPasteboardTypeOwner> owner = _typeToOwner[type];
-@@ -322,16 +749,96 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -322,16 +747,96 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
          return;
      }
  
@@ -17368,10 +17349,10 @@ index 51f85cb551b3c600969abc3151f7ca771dfb2d3e..2afcd1cc8719df816794dc691ce0a6f3
  
  - (BOOL) isSelected;
 diff --git a/AppKit/include/AppKit/NSCollectionViewLayout.h b/AppKit/include/AppKit/NSCollectionViewLayout.h
-index 4b38914b5b44257680d7c938d9f467ab3d294668..2e6f7965ab78975479d6ce57e160d813d0db1195 100644
+index 4b38914b5..3e4b070ef 100644
 --- a/AppKit/include/AppKit/NSCollectionViewLayout.h
 +++ b/AppKit/include/AppKit/NSCollectionViewLayout.h
-@@ -26,6 +26,56 @@ typedef NSString *NSCollectionViewDecorationElementKind;
+@@ -26,6 +26,61 @@ typedef NSString *NSCollectionViewDecorationElementKind;
  APPKIT_EXPORT NSCollectionViewSupplementaryElementKind const
          NSCollectionElementKindInterItemGapIndicator;
  
@@ -17380,9 +17361,14 @@ index 4b38914b5b44257680d7c938d9f467ab3d294668..2e6f7965ab78975479d6ce57e160d813
  
 +@interface NSCollectionViewLayout : NSObject {
 +    NSCollectionView *_collectionView;
++    NSMutableDictionary *_registeredDecorationViews;
 +}
 +@property(assign) NSCollectionView *collectionView;
 +@property(readonly) NSSize collectionViewContentSize;
++- (void) registerClass: (Class) viewClass forDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind;
++- (void) registerNib: (NSNib *) nib forDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind;
++- (NSCollectionViewLayoutAttributes *) layoutAttributesForDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind
++                                                                   atIndexPath: (NSIndexPath *) indexPath;
 +- (void) prepareLayout;
 +- (void) invalidateLayout;
 +- (NSArray<NSCollectionViewLayoutAttributes *> *) layoutAttributesForElementsInRect: (NSRect) rect;
