@@ -34461,40 +34461,68 @@ index 000000000..b99fe5a82
 +
 +@end
 diff --git a/CoreText/include/CoreText/CTLine.h b/CoreText/include/CoreText/CTLine.h
-index b92849755..67a4d8519 100644
+index b92849755..007622dff 100644
 --- a/CoreText/include/CoreText/CTLine.h
 +++ b/CoreText/include/CoreText/CTLine.h
-@@ -5,7 +5,7 @@ CF_IMPLICIT_BRIDGING_ENABLED
-
- typedef struct __CTLine* CTLineRef;
-
+@@ -1,11 +1,14 @@
++#ifndef _CORETEXT_CTLINE_H_
++#define _CORETEXT_CTLINE_H_
++
+ #import <CoreText/CoreTextExport.h>
+ #import <CoreGraphics/CoreGraphics.h>
+ 
+ CF_IMPLICIT_BRIDGING_ENABLED
+ 
+-typedef struct __CTLine* CTLineRef;
++typedef const struct __CTLine* CTLineRef;
+ 
 -typedef NS_ENUM(CFOptionFlags, CTLineBoundsOptions)
 +typedef CF_OPTIONS(CFOptionFlags, CTLineBoundsOptions)
  {
      kCTLineBoundsExcludeTypographicLeading  = 1 << 0,
      kCTLineBoundsExcludeTypographicShifts   = 1 << 1,
-@@ -15,7 +15,7 @@ typedef NS_ENUM(CFOptionFlags, CTLineBoundsOptions)
+@@ -15,7 +18,7 @@ typedef NS_ENUM(CFOptionFlags, CTLineBoundsOptions)
      kCTLineBoundsIncludeLanguageExtents     = 1 << 5,
  };
-
+ 
 -typedef NS_ENUM(uint32_t, CTLineTruncationType)
 +typedef CF_ENUM(uint32_t, CTLineTruncationType)
  {
      kCTLineTruncationStart  = 0,
      kCTLineTruncationEnd    = 1,
+@@ -48,3 +51,5 @@ CORETEXT_EXPORT CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint
+ CORETEXT_EXPORT CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex, CGFloat *secondaryOffset);
+ 
+ CF_IMPLICIT_BRIDGING_DISABLED
++
++#endif
 diff --git a/CoreText/include/CoreText/CTRun.h b/CoreText/include/CoreText/CTRun.h
-index fab347297..2017c7368 100644
+index fab347297..b9c7f0701 100644
 --- a/CoreText/include/CoreText/CTRun.h
 +++ b/CoreText/include/CoreText/CTRun.h
-@@ -5,7 +5,7 @@ CF_IMPLICIT_BRIDGING_ENABLED
-
- typedef struct __CTRun* CTRunRef;
-
+@@ -1,11 +1,14 @@
++#ifndef _CORETEXT_CTRUN_H_
++#define _CORETEXT_CTRUN_H_
++
+ #import <CoreText/CoreTextExport.h>
+ #import <CoreGraphics/CoreGraphics.h>
+ 
+ CF_IMPLICIT_BRIDGING_ENABLED
+ 
+-typedef struct __CTRun* CTRunRef;
++typedef const struct __CTRun* CTRunRef;
+ 
 -typedef NS_ENUM(uint32_t, CTRunStatus)
 +typedef CF_OPTIONS(uint32_t, CTRunStatus)
  {
      kCTRunStatusNoStatus = 0,
      kCTRunStatusRightToLeft = (1 << 0),
+@@ -45,3 +48,5 @@ CORETEXT_EXPORT void CTRunGetBaseAdvancesAndOrigins(CTRunRef runRef, CFRange ran
+ CORETEXT_EXPORT void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range);
+ 
+ CF_IMPLICIT_BRIDGING_DISABLED
++
++#endif
 diff --git a/CoreGraphics/include/CoreGraphics/CGAffineTransform.h b/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
 index 22400c3a6..863e7c495 100644
 --- a/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
