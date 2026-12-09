@@ -87,6 +87,8 @@ enum WebKitGTKMessageType {
     WebKitGTKSubresourceDomainsRequest,
     WebKitGTKSubresourceDomainsResult,
     WebKitGTKClearSubresourceDomainsRequest,
+    WebKitGTKAudioMuted,
+    WebKitGTKStopCapture,
 };
 
 enum {

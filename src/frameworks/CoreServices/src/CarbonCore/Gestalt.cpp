@@ -18,13 +18,17 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <CarbonCore/MacErrors.h>
-#include <cstring>
-#include <cstdio>
-#include <sys/sysctl.h>
 #include <CarbonCore/Gestalt.h>
+#include <CoreFoundation/CFPriv.h>
+#include <CoreFoundation/CFString.h>
+#include <algorithm>
+#include <cstdio>
 
 OSStatus Gestalt(uint32_t type, int* value)
 {
+	if (!value)
+		return paramErr;
+
 	switch (type)
 	{
 	case gestaltSystemVersion:
@@ -32,23 +36,29 @@ OSStatus Gestalt(uint32_t type, int* value)
 	case gestaltSystemVersionMinor:
 	case gestaltSystemVersionPatch:
 	{
-		// We may be mixing the Darwin and OS version, but this API is deprecated anyway
-		int name[2] = { CTL_KERN, KERN_OSRELEASE };
+		CFDictionaryRef systemVersion = _CFCopySystemVersionDictionary();
+		if (!systemVersion)
+			return gestaltUnknownErr;
+		auto productVersion = static_cast<CFStringRef>(
+			CFDictionaryGetValue(systemVersion, CFSTR("ProductVersion")));
 		char version[32];
-		size_t version_len = sizeof(version) - 1;
-		int maj, min, patch;
-		
-		sysctl(name, 2, version, &version_len, nullptr, 0);
-		sscanf(version, "%d.%d.%d", &maj, &min, &patch);
-		
+		bool valid = productVersion && CFGetTypeID(productVersion) == CFStringGetTypeID() &&
+			CFStringGetCString(productVersion, version, sizeof(version), kCFStringEncodingASCII);
+		CFRelease(systemVersion);
+		unsigned int major = 0, minor = 0, patch = 0;
+		if (!valid || sscanf(version, "%u.%u.%u", &major, &minor, &patch) < 2)
+			return gestaltUnknownErr;
+
 		if (type == gestaltSystemVersion)
-			*value = 0x100 * maj + 0x10 * min;
+			*value = (std::min(major / 10, 9u) << 12) | ((major % 10) << 8) |
+			         (std::min(minor, 9u) << 4) | std::min(patch, 9u);
 		else if (type == gestaltSystemVersionMajor)
-			*value = maj;
+			*value = major;
 		else if (type == gestaltSystemVersionMinor)
-			*value = min;
+			*value = minor;
 		else if (type == gestaltSystemVersionPatch)
 			*value = patch;
+		break;
 	}
 	case gestaltSysArchitecture:
 #ifdef __powerpc__

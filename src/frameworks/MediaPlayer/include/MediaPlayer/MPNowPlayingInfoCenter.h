@@ -22,6 +22,9 @@
 
 #import <Foundation/Foundation.h>
 
+FOUNDATION_EXPORT NSString *const MPNowPlayingInfoPropertyElapsedPlaybackTime;
+FOUNDATION_EXPORT NSString *const MPNowPlayingInfoPropertyPlaybackRate;
+
 typedef NS_ENUM(NSUInteger, MPNowPlayingPlaybackState) {
     MPNowPlayingPlaybackStateUnknown = 0,
     MPNowPlayingPlaybackStatePlaying,

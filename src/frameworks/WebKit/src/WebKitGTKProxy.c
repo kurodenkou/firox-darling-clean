@@ -716,6 +716,19 @@ void WebKitGTKSetCompositingIndicators(WebKitGTKView *view, int enabled)
         disconnect(view);
 }
 
+void WebKitGTKSetAudioMuted(WebKitGTKView *view, int muted)
+{
+    uint8_t value = muted != 0;
+    if (!queueMessage(view, WebKitGTKAudioMuted, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKStopMediaCapture(WebKitGTKView *view)
+{
+    if (!queueMessage(view, WebKitGTKStopCapture, 0, NULL, 0, NULL, 0))
+        disconnect(view);
+}
+
 void WebKitGTKSetMinimumFontSize(WebKitGTKView *view, uint32_t size)
 {
     if (!queueMessage(view, WebKitGTKMinimumFontSize, 0, &size, sizeof(size), NULL, 0))
@@ -825,17 +838,6 @@ static void queueBinaryRequest(WebKitGTKView *view, uint32_t command,
     view->binaryRequests = request;
 }
 
-void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
-{
-    queueBinaryRequest(view, WebKitGTKSubresourceDomainsRequest, NULL, 0, NULL, 0, reply, data);
-}
-
-void WebKitGTKClearSubresourceDomains(WebKitGTKView *view)
-{
-    if (!queueMessage(view, WebKitGTKClearSubresourceDomainsRequest, 0, NULL, 0, NULL, 0))
-        disconnect(view);
-}
-
 void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options,
     WebKitGTKBinaryReply reply, void *data)
 {
@@ -852,6 +854,17 @@ void WebKitGTKSetITPEnabled(WebKitGTKView *view, int enabled)
 void WebKitGTKGetITPSummary(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
 {
     queueBinaryRequest(view, WebKitGTKITPRequest, NULL, 0, NULL, 0, reply, data);
+}
+
+void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
+{
+    queueBinaryRequest(view, WebKitGTKSubresourceDomainsRequest, NULL, 0, NULL, 0, reply, data);
+}
+
+void WebKitGTKClearSubresourceDomains(WebKitGTKView *view)
+{
+    if (!queueMessage(view, WebKitGTKClearSubresourceDomainsRequest, 0, NULL, 0, NULL, 0))
+        disconnect(view);
 }
 
 void WebKitGTKSetCookiePolicy(WebKitGTKView *view, uint32_t policy, WebKitGTKBinaryReply reply, void *data)

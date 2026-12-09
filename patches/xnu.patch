@@ -1862,3 +1862,164 @@ index 1419bed79931c643986035d3193f1342371f15b0..dc420c4f1192f71f640e76061088b550
  #endif
  
  	if (ret < 0)
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semctl.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semctl.c
+index 4438c7ef6182a3234581995e0980dc1fd60ac1fb..701d77aa6bc9898ca3f02b25f9a141c688bd8b07 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semctl.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semctl.c
+@@ -34,7 +34,11 @@ long sys_semctl(int semid, int semnum, int cmd, union xnu_semun arg)
+ 	int linux_cmd = cmd_map[cmd];
+ 
+ #ifdef __NR_semctl
+-	int ret = LINUX_SYSCALL(__NR_semctl, semid, semnum, linux_cmd | LINUX_IPC_64, arg.buf);
++	// Direct Linux commands use the native ABI. Preserve the existing
++	// IPC_SET and IPC_STAT structure handling separately.
++	if (cmd == IPC_SET || cmd == IPC_STAT)
++		linux_cmd |= LINUX_IPC_64;
++	int ret = LINUX_SYSCALL(__NR_semctl, semid, semnum, linux_cmd, arg.buf);
+ #else
+ 	int ret = LINUX_SYSCALL(__NR_ipc, IPCOP_semctl, semid, semnum, linux_cmd | LINUX_IPC_64, &arg.buf);
+ #endif
+@@ -60,5 +64,5 @@ long sys_semctl(int semid, int semnum, int cmd, union xnu_semun arg)
+ 		arg.buf->sem_ctime = orig.sem_ctime;
+ 	}
+ 
+-	return 0;
++	return ret;
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semget.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semget.c
+index b331ea971e5bc7d0787c543fcd65f903468ced08..65411a3ade99a7d02bfec465bb24a17f292fd372 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semget.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_sem/semget.c
+@@ -18,5 +18,5 @@ long sys_semget(int32_t key, int n, int fl)
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+-	return 0;
++	return ret;
+ }
+diff --git a/gen/bsdsyscalls/SYS.h b/gen/bsdsyscalls/SYS.h
+index 1367abd56934dcad466e2af663d16d7254590c2a..12ddd7d2de515951d3f5e00f73bfc87bfa3eccac 100644
+--- a/gen/bsdsyscalls/SYS.h
++++ b/gen/bsdsyscalls/SYS.h
+@@ -64,12 +64,22 @@
+ #else
+ 	#define UNIX_SYSCALL_SYSENTER		call __sysenter_trap
+ #endif
++// Darling returns negative errno values instead of setting the carry flag.
++#ifdef DARLING
++#define UNIX_SYSCALL_JUMP_IF_SUCCESS(label) \
++	cmpl $-4095, %eax ;\
++	jb label ;\
++	negl %eax
++#else
++#define UNIX_SYSCALL_JUMP_IF_SUCCESS(label) jnb label
++#endif
++
+ #define UNIX_SYSCALL(name, nargs)			\
+ 	.globl	tramp_cerror				;\
+ LEAF(_##name, 0)					;\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_SYSENTER				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_cerror)  			;\
+ 2:
+ 
+@@ -78,7 +88,7 @@ LEAF(_##name, 0)					;\
+ LEAF(_##name, 0)					;\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_TRAP				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_cerror)  			;\
+ 2:
+ 
+@@ -86,14 +96,14 @@ LEAF(_##name, 0)					;\
+ #define UNIX_SYSCALL_NONAME(name, nargs, cerror)			\
+ 	movl	$(SYS_##name | (__SYSCALL_32BIT_ARG_BYTES << I386_SYSCALL_ARG_BYTES_SHIFT)), %eax		;\
+ 	UNIX_SYSCALL_SYSENTER					;\
+-	jnb	2f						;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)						;\
+ 	BRANCH_EXTERN(tramp_##cerror)				;\
+ 2:
+ #else /* __SYSCALL_32BIT_ARG_BYTES < 4 || > 20 */
+ #define UNIX_SYSCALL_NONAME(name, nargs, cerror)	\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_SYSENTER				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_##cerror)			;\
+ 2:
+ #endif
+@@ -102,7 +112,7 @@ LEAF(_##name, 0)					;\
+ 	.globl	tramp_cerror_nocancel			;\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_TRAP				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_cerror_nocancel) 		;\
+ 2:
+ 
+diff --git a/libsyscall/custom/SYS.h b/libsyscall/custom/SYS.h
+index 1367abd56934dcad466e2af663d16d7254590c2a..12ddd7d2de515951d3f5e00f73bfc87bfa3eccac 100644
+--- a/libsyscall/custom/SYS.h
++++ b/libsyscall/custom/SYS.h
+@@ -64,12 +64,22 @@
+ #else
+ 	#define UNIX_SYSCALL_SYSENTER		call __sysenter_trap
+ #endif
++// Darling returns negative errno values instead of setting the carry flag.
++#ifdef DARLING
++#define UNIX_SYSCALL_JUMP_IF_SUCCESS(label) \
++	cmpl $-4095, %eax ;\
++	jb label ;\
++	negl %eax
++#else
++#define UNIX_SYSCALL_JUMP_IF_SUCCESS(label) jnb label
++#endif
++
+ #define UNIX_SYSCALL(name, nargs)			\
+ 	.globl	tramp_cerror				;\
+ LEAF(_##name, 0)					;\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_SYSENTER				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_cerror)  			;\
+ 2:
+ 
+@@ -78,7 +88,7 @@ LEAF(_##name, 0)					;\
+ LEAF(_##name, 0)					;\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_TRAP				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_cerror)  			;\
+ 2:
+ 
+@@ -86,14 +96,14 @@ LEAF(_##name, 0)					;\
+ #define UNIX_SYSCALL_NONAME(name, nargs, cerror)			\
+ 	movl	$(SYS_##name | (__SYSCALL_32BIT_ARG_BYTES << I386_SYSCALL_ARG_BYTES_SHIFT)), %eax		;\
+ 	UNIX_SYSCALL_SYSENTER					;\
+-	jnb	2f						;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)						;\
+ 	BRANCH_EXTERN(tramp_##cerror)				;\
+ 2:
+ #else /* __SYSCALL_32BIT_ARG_BYTES < 4 || > 20 */
+ #define UNIX_SYSCALL_NONAME(name, nargs, cerror)	\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_SYSENTER				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_##cerror)			;\
+ 2:
+ #endif
+@@ -102,7 +112,7 @@ LEAF(_##name, 0)					;\
+ 	.globl	tramp_cerror_nocancel			;\
+ 	movl	$ SYS_##name, %eax			;\
+ 	UNIX_SYSCALL_TRAP				;\
+-	jnb	2f					;\
++	UNIX_SYSCALL_JUMP_IF_SUCCESS(2f)					;\
+ 	BRANCH_EXTERN(tramp_cerror_nocancel) 		;\
+ 2:
+ 

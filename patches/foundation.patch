@@ -1,7 +1,3 @@
-Firox changes to src/external/foundation
-Upstream: https://github.com/darlinghq/darling-foundation.git @ 55a4341b470c2a56fea667c1d2167fb074226f04
-Apply inside src/external/foundation (tools/firox-patches apply does it for every patch).
-
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d6188870fcf0ed8 100644
 --- a/CMakeLists.txt
@@ -1528,10 +1524,18 @@ index 0b338ded7f328e6d7c626ee485ef9d8abf0f7c4a..4b7d6ff3fd3d07a3fff5bfd5da62f866
      NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
  }
 diff --git a/src/NSNumberFormatter.m b/src/NSNumberFormatter.m
-index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e56a1080b4 100644
+index 54b22328517718260e80eb82df2331c9603cea72..ce36ef98cdb1ab8cfa4e1fc44e7a3d1b57b2fd78 100644
 --- a/src/NSNumberFormatter.m
 +++ b/src/NSNumberFormatter.m
-@@ -54,7 +54,7 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
+@@ -9,6 +9,7 @@
+ #import <Foundation/NSNumberFormatter.h>
+ #import <Foundation/NSDictionary.h>
+ #import <Foundation/NSError.h>
++#import <Foundation/FoundationErrors.h>
+ #import <Foundation/NSString.h>
+ #import <Foundation/NSLocale.h>
+ 
+@@ -54,7 +55,7 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
  {
      NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
      [formatter->_attributes release];
@@ -1540,7 +1544,59 @@ index 54b22328517718260e80eb82df2331c9603cea72..fa1752f1912e95e030138b8a152d92e5
      return formatter;
  }
  
-@@ -143,6 +143,48 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
+@@ -68,7 +69,7 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
+ - (BOOL)getObjectValue:(out id *)obj forString:(NSString *)string errorDescription:(out NSString **)errorStr
+ {
+     NSError *error = nil;
+-    NSRange r;
++    NSRange r = NSMakeRange(0, [string length]);
+     BOOL success = [self getObjectValue:obj forString:string range:&r error:&error];
+     if (errorStr != NULL)
+     {
+@@ -88,11 +89,38 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
+ 
+ - (NSNumber *)numberFromString:(NSString *)string
+ {
+-    if (string == nil) {
+-        return nil;
++    id number = nil;
++    [self getObjectValue:&number forString:string range:NULL error:NULL];
++    return number;
++}
++
++- (NSNumber *)minimum { return _attributes[@"minimum"]; }
++- (void)setMinimum:(NSNumber *)number { _attributes[@"minimum"] = number; }
++- (NSNumber *)maximum { return _attributes[@"maximum"]; }
++- (void)setMaximum:(NSNumber *)number { _attributes[@"maximum"] = number; }
++
++- (BOOL)getObjectValue:(out id *)object forString:(NSString *)string range:(inout NSRange *)range error:(out NSError **)error
++{
++    NSRange requestedRange = range ? *range : NSMakeRange(0, [string length]);
++    NSNumber *number = nil;
++    if (string && requestedRange.location <= [string length] &&
++            requestedRange.length <= [string length] - requestedRange.location) {
++        CFRange parsedRange = CFRangeMake(requestedRange.location, requestedRange.length);
++        [self _regenerateFormatter];
++        CFOptionFlags options = [_attributes[@"parseIntegersOnly"] boolValue] ? kCFNumberFormatterParseIntegersOnly : 0;
++        number = [(NSNumber *)CFNumberFormatterCreateNumberFromString(kCFAllocatorDefault,
++            _formatter, (CFStringRef)string, &parsedRange, options) autorelease];
++        if (range)
++            *range = NSMakeRange(parsedRange.location, parsedRange.length);
+     }
+-    [self _regenerateFormatter];
+-    return [(NSNumber *)CFNumberFormatterCreateNumberFromString(kCFAllocatorDefault, _formatter, (CFStringRef)string, NULL, [_attributes[@"parseIntegersOnly"] boolValue] ? kCFNumberFormatterParseIntegersOnly : 0) autorelease];
++    if (([self minimum] && [number compare:[self minimum]] == NSOrderedAscending) ||
++        ([self maximum] && [number compare:[self maximum]] == NSOrderedDescending))
++        number = nil;
++    if (object)
++        *object = number;
++    if (!number && error)
++        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFormattingError userInfo:nil];
++    return number != nil;
+ }
+ 
+ - (NSNumberFormatterStyle)numberStyle
+@@ -143,6 +171,48 @@ static NSNumberFormatterBehavior defaultBehavior = NSNumberFormatterBehaviorDefa
      _attributes[@"formatterBehavior"] = @(behavior);
  }
  
@@ -2781,3 +2837,217 @@ index 0000000000000000000000000000000000000000..d7ed4aeb66931e560b4036e010e14838
 +} NSAppleEventFunctions;
 +
 +const NSAppleEventFunctions *_NSAppleEventFunctions(void) __attribute__((visibility("hidden")));
+diff --git a/src/NSKeyValueContainerClass.m b/src/NSKeyValueContainerClass.m
+index cfeb74ed73c6293c6205ed070580a4a9a681dfde..e6f3af49d6b438f2474e7746a5d0451e370662a4 100644
+--- a/src/NSKeyValueContainerClass.m
++++ b/src/NSKeyValueContainerClass.m
+@@ -11,6 +11,12 @@
+ 
+ @implementation NSKeyValueContainerClass
+ 
++@synthesize originalClass = _originalClass;
++@synthesize cachedObservationInfoImplementation = _cachedObservationInfoImplementation;
++@synthesize cachedSetObservationInfoImplementation = _cachedSetObservationInfoImplementation;
++@synthesize cachedSetObservationInfoTakesAnObject = _cachedSetObservationInfoTakesAnObject;
++@synthesize notifyingInfo = _notifyingInfo;
++
+ - (instancetype)initWithOriginalClass:(Class)cls
+ {
+     self = [super init];
+diff --git a/src/NSKeyValueProperty.h b/src/NSKeyValueProperty.h
+index 9c5f86c297f02554da924a5a3b4fd68ece100645..d661e7d0508016ea506655d9b142879d1339f286 100644
+--- a/src/NSKeyValueProperty.h
++++ b/src/NSKeyValueProperty.h
+@@ -12,6 +12,7 @@ CF_PRIVATE
+ {
+     NSKeyValueContainerClass *_containerClass;
+     NSString *_keyPath;
++    Class _cachedIsaForAutonotifying;
+ }
+ 
+ @property (retain, nonatomic) NSKeyValueContainerClass *containerClass;
+@@ -28,7 +29,6 @@ CF_PRIVATE
+ - (NSString *)keyPathIfAffectedByValueForMemberOfKeys:(NSSet *)keys;
+ - (NSString *)keyPathIfAffectedByValueForKey:(NSString *)key exactMatch:(BOOL *)exactMatch;
+ - (Class)isaForAutonotifying;
+-- (id)keyPath;
+ - (id)copyWithZone:(NSZone *)zone;
+ - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized;
+ 
+diff --git a/src/NSKeyValueProperty.m b/src/NSKeyValueProperty.m
+index c18b4a5f76b8b72a69cc6b18d1f4428c80650cc5..9bcc1e8ba30cb624e476d45520a3643e7da7bc08 100644
+--- a/src/NSKeyValueProperty.m
++++ b/src/NSKeyValueProperty.m
+@@ -10,6 +10,9 @@
+ #import <Foundation/NSString.h>
+ 
+ @implementation NSKeyValueProperty
++@synthesize containerClass = _containerClass;
++@synthesize keyPath = _keyPath;
++@synthesize cachedIsaForAutonotifying = _cachedIsaForAutonotifying;
+ 
+ - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)properties
+ {
+diff --git a/src/NSKeyValueUnnestedProperty.h b/src/NSKeyValueUnnestedProperty.h
+index 341a833a786e958a11c0c422b2f0aa973f473016..5645de3dd6a9cee4efb540b555b34989d5d97b41 100644
+--- a/src/NSKeyValueUnnestedProperty.h
++++ b/src/NSKeyValueUnnestedProperty.h
+@@ -7,7 +7,6 @@ CF_PRIVATE
+ {
+     NSArray *_affectingProperties;
+     BOOL _cachedIsaForAutonotifyingIsValid;
+-    Class _cachedIsaForAutonotifying;
+ }
+ 
+ - (NSString *)_keyPathIfAffectedByValueForMemberOfKeys:(NSSet *)keys;
+diff --git a/src/NSKeyValueUnnestedProperty.m b/src/NSKeyValueUnnestedProperty.m
+index ad8048ad4323b95a56c239157af6b81a258d0c6d..3baee3229351be535ef47f1ecc6149d2e34b8fb2 100644
+--- a/src/NSKeyValueUnnestedProperty.m
++++ b/src/NSKeyValueUnnestedProperty.m
+@@ -20,11 +20,12 @@
+ 
+ @interface NSKeyValueUnnestedProperty ()
+ @property (nonatomic, retain) NSArray *affectingProperties;
+-@property (nonatomic, assign) Class cachedIsaForAutonotifying;
+ @property (nonatomic, assign) BOOL cachedIsaForAutonotifyingIsValid;
+ @end
+ 
+ @implementation NSKeyValueUnnestedProperty
++@synthesize affectingProperties = _affectingProperties;
++@synthesize cachedIsaForAutonotifyingIsValid = _cachedIsaForAutonotifyingIsValid;
+ 
+ - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized
+ {
+diff --git a/src/NSXMLNode.m b/src/NSXMLNode.m
+index 824f8a1d3db19a08487dba105feea732600fbe35..ed10ee956e1e48819ba2b4697060d9d295a3dfb1 100644
+--- a/src/NSXMLNode.m
++++ b/src/NSXMLNode.m
+@@ -18,6 +18,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <Foundation/NSArray.h>
++#import <Foundation/NSCharacterSet.h>
++#import <Foundation/NSDictionary.h>
++#import <Foundation/NSError.h>
++#import <Foundation/FoundationErrors.h>
+ #import <Foundation/NSRaise.h>
+ #import <Foundation/NSXMLDTDNode.h>
+ #import <Foundation/NSXMLDocument.h>
+@@ -301,17 +305,113 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     return result;
+ }
+ 
++static BOOL isLocationStep(NSString *step)
++{
++    if ([step isEqualToString: @"*"])
++        return YES;
++    if (![step length])
++        return NO;
++
++    static NSCharacterSet *initial;
++    static NSCharacterSet *invalid;
++    @synchronized ([NSXMLNode class]) {
++        if (!initial) {
++            NSMutableCharacterSet *letters = [[NSCharacterSet letterCharacterSet] mutableCopy];
++            [letters addCharactersInString: @"_"];
++            initial = [letters copy];
++            [letters formUnionWithCharacterSet: [NSCharacterSet decimalDigitCharacterSet]];
++            [letters formUnionWithCharacterSet: [NSCharacterSet nonBaseCharacterSet]];
++            [letters addCharactersInString: @"-."];
++            invalid = [[letters invertedSet] retain];
++            [letters release];
++        }
++    }
++    return [initial characterIsMember: [step characterAtIndex: 0]] &&
++           [step rangeOfCharacterFromSet: invalid].location == NSNotFound;
++}
++
++static BOOL matchesLocationStep(NSXMLNode *node, NSString *step)
++{
++    return [step isEqualToString: @"*"] || [step isEqualToString: [node name]];
++}
++
++static void collectElementMatches(NSXMLNode *node, NSArray *steps, NSUInteger index,
++                                  NSMutableArray *result)
++{
++    NSString *step = [steps objectAtIndex: index];
++    for (NSXMLNode *child in [node children]) {
++        if ([child kind] != NSXMLElementKind || !matchesLocationStep(child, step))
++            continue;
++        if (index + 1 == [steps count])
++            [result addObject: child];
++        else
++            collectElementMatches(child, steps, index + 1, result);
++    }
++}
++
++static void collectDescendantMatches(NSXMLNode *node, NSArray *steps,
++                                     NSMutableArray *path, NSMutableArray *result)
++{
++    for (NSXMLNode *child in [node children]) {
++        if ([child kind] != NSXMLElementKind)
++            continue;
++        [path addObject: child];
++        if ([path count] >= [steps count]) {
++            NSUInteger start = [path count] - [steps count];
++            NSUInteger index = 0;
++            while (index < [steps count] &&
++                   matchesLocationStep([path objectAtIndex: start + index],
++                                       [steps objectAtIndex: index]))
++                ++index;
++            if (index == [steps count])
++                [result addObject: child];
++        }
++        collectDescendantMatches(child, steps, path, result);
++        [path removeLastObject];
++    }
++}
++
+ - (NSArray *) objectsForXQuery: (NSString *) xquery
+                      constants: (NSDictionary *) constants
+                          error: (NSError **) error
+ {
+-    NSUnimplementedMethod();
+-    return nil;
++    // This evaluator supports the element location-path subset of XQuery.
++    BOOL descendants = [xquery hasPrefix: @"//"];
++    BOOL absolute = [xquery hasPrefix: @"/"];
++    NSUInteger prefix = descendants ? 2 : absolute ? 1 : 0;
++    NSArray *steps = [[xquery substringFromIndex: prefix] componentsSeparatedByString: @"/"];
++    BOOL supported = [steps count] && ![constants count];
++    for (NSString *step in steps) {
++        if (!isLocationStep(step)) {
++            supported = NO;
++            break;
++        }
++    }
++    if (!supported) {
++        if (error)
++            *error = [NSError errorWithDomain: NSCocoaErrorDomain
++                                         code: NSFeatureUnsupportedError
++                                     userInfo: nil];
++        return nil;
++    }
++
++    NSXMLNode *context = self;
++    if (absolute) {
++        while ([context parent])
++            context = [context parent];
++    }
++    NSMutableArray *result = [NSMutableArray array];
++    if (descendants)
++        collectDescendantMatches(context, steps, [NSMutableArray array], result);
++    else
++        collectElementMatches(context, steps, 0, result);
++    if (error)
++        *error = nil;
++    return result;
+ }
+ 
+ - (NSArray *) objectsForXQuery: (NSString *) xquery error: (NSError **) error {
+-    NSUnimplementedMethod();
+-    return nil;
++    return [self objectsForXQuery: xquery constants: nil error: error];
+ }
+ 
+ - (NSString *) XMLString {

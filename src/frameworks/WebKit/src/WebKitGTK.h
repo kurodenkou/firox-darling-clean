@@ -108,6 +108,8 @@ void WebKitGTKSetFullScreenEnabled(WebKitGTKView *view, int enabled);
 void WebKitGTKSetMediaSourceEnabled(WebKitGTKView *view, int enabled);
 void WebKitGTKSetCompositingIndicators(WebKitGTKView *view, int enabled);
 void WebKitGTKSetITPEnabled(WebKitGTKView *view, int enabled);
+void WebKitGTKSetAudioMuted(WebKitGTKView *view, int muted);
+void WebKitGTKStopMediaCapture(WebKitGTKView *view);
 void WebKitGTKSetMinimumFontSize(WebKitGTKView *view, uint32_t size);
 void WebKitGTKSetEditable(WebKitGTKView *view, int editable);
 void WebKitGTKSetDrawsBackground(WebKitGTKView *view, int drawsBackground);
@@ -148,6 +150,9 @@ void WebKitGTKObserveState(WebKitGTKView *view, WebKitGTKStateObserver observer,
 WebKitGTKPageState WebKitGTKGetPageState(WebKitGTKView *view);
 unsigned long WebKitGTKPaintRevision(WebKitGTKView *view);
 typedef void (*WebKitGTKBinaryReply)(const void *png, size_t length, void *data);
+void WebKitGTKSetCookiePolicy(WebKitGTKView *view, uint32_t policy, WebKitGTKBinaryReply reply, void *data);
+void WebKitGTKGetCookies(WebKitGTKView *view, const char *uri, WebKitGTKBinaryReply reply, void *data);
+void WebKitGTKGetITPSummary(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data);
 void WebKitGTKClearSubresourceDomains(WebKitGTKView *view);
 void WebKitGTKSetCookiePolicy(WebKitGTKView *view, uint32_t policy, WebKitGTKBinaryReply reply, void *data);
