@@ -21503,19 +21503,22 @@ index 94ddabf9b..cea9fb65b 100644
  
  CTFontRef
 diff --git a/CoreText/CTFontDescriptor.m b/CoreText/CTFontDescriptor.m
-index 8866ce59b..8e061114a 100644
+index 8866ce59b..7f1b11277 100644
 --- a/CoreText/CTFontDescriptor.m
 +++ b/CoreText/CTFontDescriptor.m
-@@ -1,6 +1,6 @@
+@@ -1,6 +1,9 @@
  #import <CoreText/CTFontDescriptor.h>
 -
 -#include <stdio.h>
++#import <CoreText/CTFont.h>
 +#import <CoreFoundation/CFRuntime.h>
 +#import <dispatch/dispatch.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSDictionary.h>
  
  const CFStringRef kCTFontURLAttribute = CFSTR("NSCTFontFileURLAttribute");
  const CFStringRef kCTFontNameAttribute = CFSTR("NSFontNameAttribute");
-@@ -25,8 +25,62 @@ const CFStringRef kCTFontFormatAttribute = CFSTR("NSCTFontFormatAttribute");
+@@ -25,8 +28,129 @@ const CFStringRef kCTFontFormatAttribute = CFSTR("NSCTFontFormatAttribute");
  const CFStringRef kCTFontRegistrationScopeAttribute = CFSTR("NSCTFontRegistrationScopeAttribute");
  const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
  
@@ -21552,7 +21555,7 @@ index 8866ce59b..8e061114a 100644
 +    CFDictionaryRef snapshot = CFDictionaryCreateCopy(kCFAllocatorDefault, attributes);
 +    if (!snapshot)
 +        return NULL;
-+    CTFontDescriptorRef descriptor = (CTFontDescriptorRef)_CFRuntimeCreateInstance(
++    struct __CTFontDescriptor *descriptor = (struct __CTFontDescriptor *)_CFRuntimeCreateInstance(
 +        kCFAllocatorDefault, CTFontDescriptorGetTypeID(),
 +        sizeof(struct __CTFontDescriptor) - sizeof(CFRuntimeBase), NULL);
 +    if (!descriptor) {
@@ -21563,22 +21566,89 @@ index 8866ce59b..8e061114a 100644
 +    return descriptor;
 +}
 +
++static CFDictionaryRef descriptorAttributes(CTFontDescriptorRef descriptor)
++{
++    if (!descriptor)
++        return NULL;
++
++    CFTypeID type = CFGetTypeID(descriptor);
++    if (type == CTFontDescriptorGetTypeID())
++        return descriptor->attributes;
++    if (type == CFDictionaryGetTypeID())
++        return (CFDictionaryRef)descriptor;
++    return NULL;
++}
++
++CFDictionaryRef CTFontDescriptorCopyAttributes(CTFontDescriptorRef descriptor)
++{
++    CFDictionaryRef attributes = descriptorAttributes(descriptor);
++    return attributes ? CFDictionaryCreateCopy(kCFAllocatorDefault, attributes) : NULL;
++}
++
  CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute)
  {
 -    printf("STUB %s\n", __PRETTY_FUNCTION__);
 -    return nil;
-+    if (!descriptor || !attribute)
++    CFDictionaryRef attributes = descriptorAttributes(descriptor);
++    if (!attributes || !attribute)
 +        return NULL;
-+    CFTypeID type = CFGetTypeID(descriptor);
-+    CFDictionaryRef attributes = NULL;
-+    if (type == CTFontDescriptorGetTypeID())
-+        attributes = descriptor->attributes;
-+    else if (type == CFDictionaryGetTypeID())
-+        attributes = (CFDictionaryRef)descriptor;
-+    if (!attributes)
-+        return NULL;
++
 +    CFTypeRef value = CFDictionaryGetValue(attributes, attribute);
 +    return value ? CFRetain(value) : NULL;
++}
++
++static void setDescriptorAttribute(const void *key, const void *value, void *context)
++{
++    CFDictionarySetValue((CFMutableDictionaryRef)context, key, value);
++}
++
++CTFontDescriptorRef CTFontDescriptorCreateCopyWithAttributes(
++    CTFontDescriptorRef descriptor, CFDictionaryRef attributes)
++{
++    CFDictionaryRef original = descriptorAttributes(descriptor);
++    if (!original)
++        return NULL;
++    if (!attributes)
++        return CTFontDescriptorCreateWithAttributes(original);
++    if (CFGetTypeID(attributes) != CFDictionaryGetTypeID())
++        return NULL;
++
++    CFMutableDictionaryRef merged = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, original);
++    if (!merged)
++        return NULL;
++    CFDictionaryApplyFunction(attributes, setDescriptorAttribute, merged);
++    CTFontDescriptorRef copy = CTFontDescriptorCreateWithAttributes(merged);
++    CFRelease(merged);
++    return copy;
++}
++
++CTFontDescriptorRef CTFontDescriptorCreateCopyWithFeature(
++    CTFontDescriptorRef descriptor, CFNumberRef featureType, CFNumberRef selector)
++{
++    CFDictionaryRef original = descriptorAttributes(descriptor);
++    if (!original || !featureType || !selector)
++        return NULL;
++
++    NSMutableDictionary *attributes = [(NSDictionary *)original mutableCopy];
++    NSMutableArray *settings = [NSMutableArray array];
++    id existing = [attributes objectForKey:(NSString *)kCTFontFeatureSettingsAttribute];
++    if ([existing isKindOfClass:[NSArray class]]) {
++        for (id setting in existing) {
++            id type = [setting isKindOfClass:[NSDictionary class]]
++                ? [setting objectForKey:(NSString *)kCTFontFeatureTypeIdentifierKey] : nil;
++            if (type && CFEqual((CFTypeRef)type, featureType))
++                continue;
++            [settings addObject:setting];
++        }
++    }
++    [settings addObject:@{
++        (NSString *)kCTFontFeatureTypeIdentifierKey: (id)featureType,
++        (NSString *)kCTFontFeatureSelectorIdentifierKey: (id)selector,
++    }];
++    [attributes setObject:[[settings copy] autorelease] forKey:(NSString *)kCTFontFeatureSettingsAttribute];
++    CTFontDescriptorRef copy = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)attributes);
++    [attributes release];
++    return copy;
  }
 diff --git a/CoreText/CTLine.m b/CoreText/CTLine.m
 index 25873ff7a68875a7456bba42fda6ae95113876f5..164f1e4c5fed8e4eb1fadd19a5ebfbb84fadc4b9 100644
@@ -21962,15 +22032,29 @@ index 33dc18c6f47b24121de791c678a0de6c4494ffcc..68b85a2f9de1206f9bfa2417be19fa09
      }
  
 diff --git a/CoreText/include/CoreText/CTFontDescriptor.h b/CoreText/include/CoreText/CTFontDescriptor.h
-index b26889606..e5e75f086 100644
+index b26889606..f10c25c37 100644
 --- a/CoreText/include/CoreText/CTFontDescriptor.h
 +++ b/CoreText/include/CoreText/CTFontDescriptor.h
-@@ -38,6 +38,8 @@ typedef enum CTFontOrientation : uint32_t {
+@@ -27,7 +27,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontPriorityAttribute;
+ 
+ CF_IMPLICIT_BRIDGING_ENABLED
+ 
+-typedef struct __CTFontDescriptor* CTFontDescriptorRef;
++typedef const struct __CTFontDescriptor *CTFontDescriptorRef;
+ 
+ typedef enum CTFontOrientation : uint32_t {
+   kCTFontOrientationDefault = 0,
+@@ -38,6 +38,13 @@ typedef enum CTFontOrientation : uint32_t {
    kCTFontVerticalOrientation = 2, // Deprecated
  } CTFontOrientation;
  
 +CORETEXT_EXPORT CFTypeID CTFontDescriptorGetTypeID(void);
 +CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes);
++CORETEXT_EXPORT CFDictionaryRef CTFontDescriptorCopyAttributes(CTFontDescriptorRef descriptor);
++CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateCopyWithAttributes(
++    CTFontDescriptorRef descriptor, CFDictionaryRef attributes);
++CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateCopyWithFeature(
++    CTFontDescriptorRef descriptor, CFNumberRef featureType, CFNumberRef selector);
  CORETEXT_EXPORT CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute);
  
  CF_IMPLICIT_BRIDGING_DISABLED
