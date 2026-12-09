@@ -34830,7 +34830,7 @@ index c36d0d9c3..d226a60ca 100644
  NSAttributedStringKey NSLigatureAttributeName = @"NSLigatureAttributeName";
  NSAttributedStringKey NSStrikethroughStyleAttributeName = @"NSStrikethroughStyleAttributeName";
 diff --git a/AppKit/include/AppKit/NSAttributedString.h b/AppKit/include/AppKit/NSAttributedString.h
-index b978b6973..54b95b8eb 100644
+index b978b6973..29ac6f066 100644
 --- a/AppKit/include/AppKit/NSAttributedString.h
 +++ b/AppKit/include/AppKit/NSAttributedString.h
 @@ -38,6 +38,7 @@ APPKIT_EXPORT NSAttributedStringKey NSBackgroundColorAttributeName;
@@ -34841,6 +34841,18 @@ index b978b6973..54b95b8eb 100644
  APPKIT_EXPORT NSAttributedStringKey NSKernAttributeName;
  APPKIT_EXPORT NSAttributedStringKey NSLigatureAttributeName;
  APPKIT_EXPORT NSAttributedStringKey NSStrikethroughStyleAttributeName;
+@@ -130,6 +131,11 @@ APPKIT_EXPORT const NSAttributedStringKey NSTextEffectAttributeName;
+ // The following constant is *not* declared as `const` in Apple's AppKit (they are located in __data)
+ APPKIT_EXPORT NSAttributedStringKey NSWritingDirectionAttributeName;
+ 
++typedef NS_ENUM(NSInteger, NSWritingDirectionFormatType) {
++    NSWritingDirectionEmbedding = 0,
++    NSWritingDirectionOverride = 1 << 1,
++};
++
+ // The following constants are *not* declared as `const` in Apple's AppKit (they are located in __data)
+ APPKIT_EXPORT NSUInteger NSUnderlineStrikethroughMask;
+ APPKIT_EXPORT NSUInteger NSUnderlineByWordMask;
 diff --git a/AppKit/include/AppKit/NSTextAlternatives.h b/AppKit/include/AppKit/NSTextAlternatives.h
 new file mode 100644
 index 000000000..aa49bd37a
