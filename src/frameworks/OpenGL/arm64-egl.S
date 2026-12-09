@@ -20,3 +20,4 @@ EGL_BRIDGE eglDestroyContext, 7
 EGL_BRIDGE eglMakeCurrent, 8
 EGL_BRIDGE eglSwapBuffers, 9
 EGL_BRIDGE eglSwapInterval, 10
+EGL_BRIDGE eglGetError, 11

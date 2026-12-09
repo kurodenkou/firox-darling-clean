@@ -45,6 +45,8 @@ struct _CGLDisplay
 
 static CFMutableDictionaryRef g_displays;
 static pthread_mutex_t g_displaysMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t binding_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t binding_changed = PTHREAD_COND_INITIALIZER;
 
 struct _CGLContextObj {
     CGLPixelFormatObj pixel_format;
@@ -52,6 +54,7 @@ struct _CGLContextObj {
     pthread_mutex_t lock;
     EGLContext egl_context;
     EGLSurface egl_surface;
+    bool attached_binding;
     // EGL has no function for getting the current swap interval,
     // so we need to save the last set value. The default is 1.
     int swap_interval;
@@ -207,21 +210,6 @@ CGL_EXPORT void CGLDestroyWindow(CGLWindowRef window) {
     eglDestroySurface(display, (EGLSurface) window);
 }
 
-CGLWindowRef CGLContextGetWindow(CGLContextObj context) {
-    return context ? (CGLWindowRef)context->egl_surface : NULL;
-}
-
-CGL_EXPORT CGLError CGLContextMakeCurrentAndAttachToWindow(CGLContextObj context, CGLWindowRef window) {
-    if (!context)
-        return kCGLBadContext;
-    EGLSurface previous = context->egl_surface;
-    context->egl_surface = (EGLSurface) window;
-    CGLError error = CGLSetCurrentContext(context);
-    if (error != kCGLNoError)
-        context->egl_surface = previous;
-    return error;
-}
-
 static pthread_key_t current_context_key;
 
 static void make_key() {
@@ -239,20 +227,76 @@ CGLContextObj CGLGetCurrentContext(void) {
     return pthread_getspecific(key);
 }
 
-CGLError CGLSetCurrentContext(CGLContextObj context) {
-    EGLBoolean bound;
-    if (context != NULL) {
-        EGLSurface surface = context->egl_surface;
-        bound = eglMakeCurrent(display, surface, surface, context->egl_context);
-    } else {
-        bound = eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    }
-    if (!bound)
+static CGLError cgl_error_for_binding(EGLint error) {
+    if (getenv("DARLING_CGL_DEBUG"))
+        fprintf(stderr, "CGLSetCurrentContext: eglMakeCurrent failed (EGL error %#x)\n", error);
+
+    switch (error) {
+    case EGL_BAD_CONTEXT:
+        return kCGLBadContext;
+    case EGL_BAD_SURFACE:
+    case EGL_BAD_CURRENT_SURFACE:
+        return kCGLBadDrawable;
+    case EGL_BAD_DISPLAY:
+        return kCGLBadDisplay;
+    case EGL_BAD_MATCH:
+        return kCGLBadMatch;
+    default:
         return kCGLBadState;
-    if (display_platform && context && context->egl_surface != EGL_NO_SURFACE)
+    }
+}
+
+static CGLError set_current_context(CGLContextObj context, bool attaching, EGLSurface window) {
+    CGLContextObj previous = CGLGetCurrentContext();
+    pthread_mutex_lock(&binding_lock);
+
+    // A layer draw binds the context before rendering and restores the previous
+    // binding when done. A client may set the same context current before
+    // taking its CGL lock. Wait for the draw to finish in that case.
+    // The draw itself must never wait for a client that still needs its lock.
+    while (!attaching && context && context != previous && context->attached_binding)
+        pthread_cond_wait(&binding_changed, &binding_lock);
+
+    EGLSurface surface = EGL_NO_SURFACE;
+    if (context)
+        surface = attaching ? window : context->egl_surface;
+    EGLContext egl_context = context ? context->egl_context : EGL_NO_CONTEXT;
+    if (!eglMakeCurrent(display, surface, surface, egl_context)) {
+        EGLint error = eglGetError();
+        pthread_mutex_unlock(&binding_lock);
+        return cgl_error_for_binding(error);
+    }
+
+    if (context && attaching) {
+        context->egl_surface = window;
+        context->attached_binding = true;
+    }
+    if (previous && previous != context && previous->attached_binding) {
+        previous->attached_binding = false;
+        pthread_cond_broadcast(&binding_changed);
+    }
+    if (display_platform && context && surface != EGL_NO_SURFACE)
         eglSwapInterval(display, context->swap_interval);
     pthread_setspecific(get_current_context_key(), context);
+    pthread_mutex_unlock(&binding_lock);
     return kCGLNoError;
+}
+
+CGLError CGLSetCurrentContext(CGLContextObj context) {
+    return set_current_context(context, false, EGL_NO_SURFACE);
+}
+
+CGLWindowRef CGLContextGetWindow(CGLContextObj context) {
+    pthread_mutex_lock(&binding_lock);
+    CGLWindowRef window = context ? (CGLWindowRef)context->egl_surface : NULL;
+    pthread_mutex_unlock(&binding_lock);
+    return window;
+}
+
+CGLError CGLContextMakeCurrentAndAttachToWindow(CGLContextObj context, CGLWindowRef window) {
+    if (!context)
+        return kCGLBadContext;
+    return set_current_context(context, true, (EGLSurface)window);
 }
 
 CGLError CGLChoosePixelFormat(
@@ -409,7 +453,8 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CG
     context->retain_count = 1;
     context->pixel_format = CGLRetainPixelFormat(pixelFormat);
     context->egl_context = egl_context;
-    context->egl_surface = NULL;
+    context->egl_surface = EGL_NO_SURFACE;
+    context->attached_binding = false;
     context->swap_interval = display_platform ? 0 : 1;
 
     *resultp = context;
@@ -516,11 +561,11 @@ CGLError CGLGetParameter(CGLContextObj context, CGLContextParameter parameter, G
     return kCGLNoError;
 }
 
-CGLError CGLDescribeRenderer(CGLRendererInfoObj rend, long rend_num, CGLRendererProperty prop, long *value) {
+CGLError CGLDescribeRenderer(CGLRendererInfoObj rend, GLint rend_num, CGLRendererProperty prop, GLint *value) {
     return kCGLNoError;
 }
 
-CGLError CGLQueryRendererInfo(unsigned long display_mask, CGLRendererInfoObj *rend, long *nrend) {
+CGLError CGLQueryRendererInfo(GLuint display_mask, CGLRendererInfoObj *rend, GLint *nrend) {
     return kCGLNoError;
 }
 

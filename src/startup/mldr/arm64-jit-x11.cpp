@@ -957,6 +957,13 @@ void Arm64JitCallbacks::handle_egl_call() {
             result = interval(display, static_cast<EGLint>(jit_ptr->reg(1)));
         break;
     }
+    case 11: {
+        static auto get_error = library ? reinterpret_cast<decltype(&eglGetError)>(
+            dlsym(library, "eglGetError")) : nullptr;
+        if (get_error)
+            result = get_error();
+        break;
+    }
     }
     jit_ptr->set_reg(0, result);
 }
