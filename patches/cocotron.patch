@@ -3886,7 +3886,7 @@ index 70a33ff032038533b2e82d96c6ff035f2471fbfe..a3547ee870d3b883835bb2fe9d64c042
      return nil;
  }
 diff --git a/AppKit/NSEvent.subproj/NSEvent.m b/AppKit/NSEvent.subproj/NSEvent.m
-index d0bad9862095f10147de9e63c7b0509ecd5895a1..81570b87c030401128d6d511ccef69934a41cae7 100644
+index d0bad9862..fd504059f 100644
 --- a/AppKit/NSEvent.subproj/NSEvent.m
 +++ b/AppKit/NSEvent.subproj/NSEvent.m
 @@ -26,16 +26,46 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -3936,7 +3936,22 @@ index d0bad9862095f10147de9e63c7b0509ecd5895a1..81570b87c030401128d6d511ccef6993
  + (NSEventModifierFlags) modifierFlags {
      return [[NSDisplay currentDisplay] currentModifierFlags];
  }
-@@ -352,16 +382,43 @@ static NSTimer *_periodicTimer = nil;
+@@ -212,6 +242,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     return _windowNumber;
+ }
+ 
++- (NSInteger) eventNumber {
++    return 0;
++}
++
++- (float) pressure {
++    return 0;
++}
++
+ - (NSInteger) clickCount {
+     return 0;
+ }
+@@ -352,16 +390,43 @@ static NSTimer *_periodicTimer = nil;
  + (id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                      handler: (NSEvent * (^)(NSEvent *event)) block
  {
@@ -13656,7 +13671,7 @@ index c48382a390063923b2b8b36ec0129488b27c5ff2..f7e5cb90826bf8c3bac90bb8c292d8ab
  
  @end
 diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
-index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c3331ca65ed 100644
+index d545120a4..878aa62d4 100644
 --- a/AppKit/NSWindow.m
 +++ b/AppKit/NSWindow.m
 @@ -19,7 +19,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -14380,13 +14395,21 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  - (BOOL) isVisible {
      return _isVisible;
  }
-@@ -1539,8 +2007,17 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1539,8 +2007,25 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (NSWindowCollectionBehavior) collectionBehavior {
 -    NSUnimplementedMethod();
 -    return 0;
 +    return _collectionBehavior;
++}
++
++- (NSPoint) convertPointFromScreen: (NSPoint) point {
++    return [self convertScreenToBase: point];
++}
++
++- (NSPoint) convertPointToScreen: (NSPoint) point {
++    return [self convertBaseToScreen: point];
 +}
 +
 +- (NSRect) convertRectFromScreen: (NSRect) rect {
@@ -14400,7 +14423,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  }
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point {
-@@ -1594,6 +2071,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1594,6 +2079,13 @@ static BOOL _allowsAutomaticWindowTabbing;
      return result;
  }
  
@@ -14414,7 +14437,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  - (NSRect) constrainFrameRect: (NSRect) rect toScreen: (NSScreen *) screen {
      if (!screen) {
          return rect;
-@@ -1948,6 +2432,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -1948,6 +2440,10 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -14425,7 +14448,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  - (void) displayIfNeeded {
      if (![self isVisible] || [self isMiniaturized] ||
          ![self viewsNeedDisplay]) {
-@@ -2152,6 +2640,23 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2152,6 +2648,23 @@ static BOOL _allowsAutomaticWindowTabbing;
      [self setFrame: frame display: YES];
  }
  
@@ -14449,7 +14472,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  - (void) orderWindow: (NSWindowOrderingMode) place
            relativeTo: (NSInteger) relativeTo
  {
-@@ -2162,6 +2667,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2162,6 +2675,10 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      [self postNotificationName: NSWindowWillMoveNotification];
  
@@ -14460,7 +14483,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
      switch (place) {
      case NSWindowAbove:
          [self update];
-@@ -2208,6 +2717,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2208,6 +2725,7 @@ static BOOL _allowsAutomaticWindowTabbing;
          break;
      }
  
@@ -14468,7 +14491,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
      [self postNotificationName: NSWindowDidMoveNotification];
  }
  
-@@ -2245,7 +2755,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2245,7 +2763,7 @@ static BOOL _allowsAutomaticWindowTabbing;
                                     untilDate: untilDate
                                        inMode: mode
                                       dequeue: dequeue];
@@ -14477,7 +14500,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  
      return event;
  }
-@@ -2256,6 +2766,44 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2256,6 +2774,44 @@ static BOOL _allowsAutomaticWindowTabbing;
      NSUnimplementedMethod();
  }
  
@@ -14522,7 +14545,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  - (void) sendEvent: (NSEvent *) event {
      // Some events can cause our window to be destroyed
      // So make sure self lives at least through this current run loop...
-@@ -2300,35 +2848,48 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2300,35 +2856,48 @@ static BOOL _allowsAutomaticWindowTabbing;
  
      case NSLeftMouseDown: {
          NSView *view = [_backgroundView hitTest: [event locationInWindow]];
@@ -14585,7 +14608,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  
      case NSMouseMoved: {
          NSView *hit = [_backgroundView hitTest: [event locationInWindow]];
-@@ -2342,13 +2903,13 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2342,13 +2911,13 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  
      case NSLeftMouseDragged:
@@ -14603,7 +14626,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
          break;
  
      case NSMouseEntered:
-@@ -2530,12 +3091,15 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2530,12 +3099,15 @@ static BOOL _allowsAutomaticWindowTabbing;
      if (_isVisible == visible) {
          return;
      }
@@ -14619,7 +14642,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  }
  
  - (void) orderFront: (id) sender {
-@@ -2879,6 +3443,36 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -2879,6 +3451,36 @@ static BOOL _allowsAutomaticWindowTabbing;
      }
  }
  
@@ -14656,7 +14679,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  - (void) _attachSheetContextOrderFrontAndAnimate:
          (NSSheetContext *) sheetContext
  {
-@@ -3034,18 +3628,10 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3034,18 +3636,10 @@ static BOOL _allowsAutomaticWindowTabbing;
             frameChanged: (NSRect) frame
                  didSize: (BOOL) didSize
  {
@@ -14679,7 +14702,7 @@ index d545120a4bcb18cf1bd72343564745f1d4563088..a0b645f0403dc811cf598d0d556a2c33
  
      // We don't want the miniaturized frame.
      if (![self isMiniaturized]) {
-@@ -3459,7 +4045,7 @@ static BOOL _allowsAutomaticWindowTabbing;
+@@ -3459,7 +4053,7 @@ static BOOL _allowsAutomaticWindowTabbing;
  }
  
  - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
@@ -17799,7 +17822,7 @@ index 440e176b0cd854a0bf873ea7e06e32270ef1c3c6..5ef904204cea9bcb3feb0b564b7c917d
  + (NSArray *) writableTypes;
  
 diff --git a/AppKit/include/AppKit/NSEvent.h b/AppKit/include/AppKit/NSEvent.h
-index 0677f2e78..2073132ce 100644
+index 0677f2e78..f954fddf6 100644
 --- a/AppKit/include/AppKit/NSEvent.h
 +++ b/AppKit/include/AppKit/NSEvent.h
 @@ -75,6 +75,9 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
@@ -17812,7 +17835,16 @@ index 0677f2e78..2073132ce 100644
      NSEventTypeScrollWheel = 22,
      NSScrollWheel = 22,
  
-@@ -109,6 +112,7 @@ typedef NS_OPTIONS(unsigned long long, NSEventMask) {
+@@ -84,6 +87,8 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
+     NSEventTypeOtherMouseUp = 26,
+     NSOtherMouseUp = 26,
+ 
++    NSEventTypeOtherMouseDragged = 27,
++
+     NSAppKitSystem = 100,
+ 
+     NSPlatformSpecific = 29,
+@@ -109,6 +114,7 @@ typedef NS_OPTIONS(unsigned long long, NSEventMask) {
      NSApplicationDefinedMask = 1 << NSApplicationDefined,
      NSAppKitDefinedMask = 1 << NSAppKitDefined,
      NSAnyEventMask = 0xffffffff,
@@ -17820,7 +17852,7 @@ index 0677f2e78..2073132ce 100644
  
      NSPlatformSpecificDisplayMask = 1 << NSPlatformSpecificDisplayEvent,
  };
-@@ -202,6 +206,16 @@ enum : unsigned int {
+@@ -202,6 +208,16 @@ enum : unsigned int {
  
  enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  
@@ -17837,7 +17869,7 @@ index 0677f2e78..2073132ce 100644
  @interface NSEvent : NSObject {
      NSEventType _type;
      NSTimeInterval _timestamp;
-@@ -211,6 +225,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+@@ -211,6 +227,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  }
  
  + (NSPoint) mouseLocation;
@@ -17845,10 +17877,12 @@ index 0677f2e78..2073132ce 100644
  + (NSEventModifierFlags) modifierFlags;
  
  - (instancetype) initWithType: (NSEventType) type
-@@ -283,6 +298,8 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+@@ -283,6 +300,10 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  - (NSInteger) windowNumber;
  
  - (NSInteger) clickCount;
++- (NSInteger) eventNumber;
++- (float) pressure;
 ++ (NSTimeInterval) doubleClickInterval;
 ++ (NSTimeInterval) keyRepeatInterval;
  - (CGFloat) deltaX;
@@ -19813,7 +19847,7 @@ index 6de23f2174532913b732aaa36cdc6c4982b16610..729bb7faac553f802f5e7aceaf17df56
 +@property(retain) NSImage *maskImage;
  @end
 diff --git a/AppKit/include/AppKit/NSWindow.h b/AppKit/include/AppKit/NSWindow.h
-index a83c4d75cf68018a59635f03a1e6b28c82d591c5..53f597251be0f8e15583cab1ae3af1105ad076d3 100644
+index a83c4d75c..09a0bd5b1 100644
 --- a/AppKit/include/AppKit/NSWindow.h
 +++ b/AppKit/include/AppKit/NSWindow.h
 @@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -20022,16 +20056,18 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..53f597251be0f8e15583cab1ae3af110
  - (BOOL) isKeyWindow;
  - (BOOL) isMainWindow;
  - (BOOL) isMiniaturized;
-@@ -458,6 +540,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -458,6 +540,10 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  
  - (NSPoint) convertBaseToScreen: (NSPoint) point;
  - (NSPoint) convertScreenToBase: (NSPoint) point;
++- (NSPoint) convertPointFromScreen: (NSPoint) point;
++- (NSPoint) convertPointToScreen: (NSPoint) point;
 +- (NSRect) convertRectFromScreen: (NSRect) rect;
 +- (NSRect) convertRectToScreen: (NSRect) rect;
  
  - (NSRect) frameRectForContentRect: (NSRect) rect;
  - (NSRect) contentRectForFrameRect: (NSRect) rect;
-@@ -480,6 +564,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -480,6 +566,8 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (void) resignMainWindow;
  
  - (NSTimeInterval) animationResizeTime: (NSRect) frame;
@@ -20040,7 +20076,7 @@ index a83c4d75cf68018a59635f03a1e6b28c82d591c5..53f597251be0f8e15583cab1ae3af110
  
  - (void) selectNextKeyView: sender;
  - (void) selectPreviousKeyView: sender;
-@@ -503,6 +589,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
+@@ -503,6 +591,7 @@ APPKIT_EXPORT const NSNotificationName NSWindowDidExposeNotification;
  - (void) flushWindow;
  - (void) flushWindowIfNeeded;
  - (void) displayIfNeeded;
@@ -25431,10 +25467,25 @@ index e1112f401a070e33afcf40aba492f70aa36a9d5b..f141725445be2392bbbaca7b08949b64
  #ifdef __OBJC__
  @interface CGWindow : NSObject
 diff --git a/AppKit/NSEvent.subproj/NSEvent_mouse.m b/AppKit/NSEvent.subproj/NSEvent_mouse.m
-index 31c65aace0ffaccc5e4b87956e8b8022b845a8bb..6e1dd572fdc7e306daf81c794ddf8459905e25a9 100644
+index 31c65aace..68ff48d73 100644
 --- a/AppKit/NSEvent.subproj/NSEvent_mouse.m
 +++ b/AppKit/NSEvent.subproj/NSEvent_mouse.m
-@@ -74,8 +74,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -41,6 +41,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     return self;
+ }
+ 
++- (NSInteger) eventNumber {
++    return _eventNumber;
++}
++
++- (float) pressure {
++    return _pressure;
++}
++
+ - (NSInteger) clickCount {
+     return _clickCount;
+ }
+@@ -74,8 +82,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      self = [super initWithType: type
                        location: location
                   modifierFlags: modifierFlags
@@ -25442,10 +25493,12 @@ index 31c65aace0ffaccc5e4b87956e8b8022b845a8bb..6e1dd572fdc7e306daf81c794ddf8459
 +                        window: nil];
      if (self != nil) {
 +        _windowNumber = windowNumber;
++        _timestamp = timestamp;
++        _eventNumber = eventNumber;
          _trackingNumber = tracking;
          _userData = userData;
      }
-@@ -92,11 +93,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -92,11 +103,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     clickCount: (NSInteger) clickCount
                       pressure: (float) pressure
  {
@@ -25460,6 +25513,9 @@ index 31c65aace0ffaccc5e4b87956e8b8022b845a8bb..6e1dd572fdc7e306daf81c794ddf8459
 +                        window: nil];
 +    if (self != nil) {
 +        _windowNumber = windowNumber;
++        _timestamp = timestamp;
++        _eventNumber = eventNumber;
++        _pressure = pressure;
 +        _clickCount = clickCount;
 +    }
      return self;
@@ -35109,3 +35165,16 @@ index 2c2d78bbb..f47869a6c 100644
  COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericGray(CGFloat gray,
                                                          CGFloat a);
  COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericRGB(CGFloat r, CGFloat g,
+diff --git a/AppKit/NSEvent_mouse.h b/AppKit/NSEvent_mouse.h
+index a2ec67d60..813a42018 100644
+--- a/AppKit/NSEvent_mouse.h
++++ b/AppKit/NSEvent_mouse.h
+@@ -22,6 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ @interface NSEvent_mouse : NSEvent {
+     NSInteger _clickCount;
++    NSInteger _eventNumber;
++    float _pressure;
+     CGFloat _deltaX;
+     CGFloat _deltaY;
+     NSInteger _trackingNumber;
