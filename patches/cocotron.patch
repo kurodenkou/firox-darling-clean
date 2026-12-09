@@ -22782,11 +22782,13 @@ index a069a726c49d72f3cfd71cf1f5a6efbb9a9f2e00..45e9afedb907ec23544699348fbfe51b
 +
  @end
 diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
-index 5dcac115c..d6d2ea722 100644
+index 5dcac115c..7e6fa3b55 100644
 --- a/QuartzCore/CALayer.m
 +++ b/QuartzCore/CALayer.m
-@@ -2,7 +2,11 @@
+@@ -1,8 +1,13 @@
+ #import <Foundation/NSDictionary.h>
  #import <QuartzCore/CAAnimation.h>
++#import <QuartzCore/CABase.h>
  #import <QuartzCore/CALayer.h>
  #import <QuartzCore/CALayerContext.h>
 +#import <QuartzCore/CAScrollLayer.h>
@@ -22794,20 +22796,43 @@ index 5dcac115c..d6d2ea722 100644
 +#import <CoreGraphics/CGBitmapContext.h>
 +#import <CoreGraphics/CGContext.h>
 +#include <math.h>
-
+ 
  NSString *const kCAFilterLinear = @"linear";
  NSString *const kCAFilterNearest = @"nearest";
-@@ -29,9 +33,35 @@ NSString *const kCATransition = @"transition";
+@@ -29,9 +34,58 @@ NSString *const kCATransition = @"transition";
  NSString *const kCAContentsFormatRGBA8Uint = @"RGBA8";
  NSString *const kCAContentsFormatRGBA16Float = @"RGBAh";
  NSString *const kCAContentsFormatGray8Uint = @"Gray8";
 +CALayerCornerCurve const kCACornerCurveCircular = @"circular";
 +CALayerCornerCurve const kCACornerCurveContinuous = @"continuous";
-
+ 
  @implementation CALayer
-
+ 
 +@synthesize name = _name;
 +@synthesize fillMode = _fillMode;
++@synthesize beginTime = _beginTime;
++@synthesize timeOffset = _timeOffset;
++@synthesize speed = _speed;
++
++- (CFTimeInterval) convertTime: (CFTimeInterval) time fromLayer: (CALayer *) layer {
++    if (layer == self)
++        return time;
++    if (layer)
++        time = [layer convertTime: time toLayer: nil];
++    if (_superlayer)
++        time = [_superlayer convertTime: time fromLayer: nil];
++    return (time - _beginTime) * _speed + _timeOffset;
++}
++
++- (CFTimeInterval) convertTime: (CFTimeInterval) time toLayer: (CALayer *) layer {
++    if (layer == self)
++        return time;
++    // A paused layer has no unique inverse. Use its parent-space begin time.
++    CFTimeInterval parentTime = _speed ? (time - _timeOffset) / _speed + _beginTime : _beginTime;
++    if (_superlayer)
++        parentTime = [_superlayer convertTime: parentTime toLayer: nil];
++    return layer ? [layer convertTime: parentTime fromLayer: nil] : parentTime;
++}
 +
 +@synthesize contentsGravity = _contentsGravity;
 +@synthesize contentsScale = _contentsScale;
@@ -22833,10 +22858,10 @@ index 5dcac115c..d6d2ea722 100644
  + layer {
      return [[[self alloc] init] autorelease];
  }
-@@ -107,6 +137,28 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -107,6 +161,28 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      return _bounds;
  }
-
+ 
 +static void ResizeLayerAxis(CGFloat oldLength, CGFloat newLength, unsigned mask,
 +                            CGFloat *origin, CGFloat *length) {
 +    CGFloat segments[] = {*origin, *length, oldLength - *origin - *length};
@@ -22861,11 +22886,11 @@ index 5dcac115c..d6d2ea722 100644
 +
  - (void) setBounds: (CGRect) value {
      CAAnimation *animation = [self animationForKey: @"bounds"];
-
-@@ -117,7 +169,30 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+ 
+@@ -117,7 +193,30 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
              [self addAnimation: action forKey: @"bounds"];
      }
-
+ 
 +    CGRect oldBounds = _bounds;
 +    BOOL changed = !CGRectEqualToRect(oldBounds, value);
      _bounds = value;
@@ -22891,11 +22916,11 @@ index 5dcac115c..d6d2ea722 100644
 +    if (changed && _needsDisplayOnBoundsChange)
 +        [self setNeedsDisplay];
  }
-
+ 
  - (CGRect) frame {
-@@ -176,6 +251,10 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -176,6 +275,10 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
  }
-
+ 
  - (void) setContents: (id) value {
 +    if (_contents == value)
 +        return;
@@ -22904,10 +22929,11 @@ index 5dcac115c..d6d2ea722 100644
      value = [value retain];
      [_contents release];
      _contents = value;
-@@ -225,8 +304,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -225,24 +328,152 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      _position = CGPointZero;
      _bounds = CGRectZero;
      _opacity = 1.0;
++    _speed = 1.0;
 +    _cornerCurve = [kCACornerCurveCircular retain];
 +    _borderColor = CGColorRetain(CGColorGetConstantColor(kCGColorBlack));
 +    _shadowColor = CGColorRetain(CGColorGetConstantColor(kCGColorBlack));
@@ -22920,9 +22946,12 @@ index 5dcac115c..d6d2ea722 100644
      _transform = CATransform3DIdentity;
      _sublayerTransform = CATransform3DIdentity;
      _minificationFilter = kCAFilterLinear;
-@@ -236,6 +322,15 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+     _magnificationFilter = kCAFilterLinear;
+     _animations = [[NSMutableDictionary alloc] init];
++    _animationStartTimes = [[NSMutableDictionary alloc] init];
+     return self;
  }
-
+ 
  - (void) dealloc {
 +    [_name release];
 +    [_fillMode release];
@@ -22935,11 +22964,12 @@ index 5dcac115c..d6d2ea722 100644
 +    [_contentsGravity release];
      [_sublayers release];
      [_animations release];
++    [_animationStartTimes release];
      [_minificationFilter release];
-@@ -243,6 +338,115 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+     [_magnificationFilter release];
      [super dealloc];
  }
-
+ 
 +@synthesize shadowColor = _shadowColor, shadowPath = _shadowPath;
 +@synthesize shadowOffset = _shadowOffset, shadowRadius = _shadowRadius, shadowOpacity = _shadowOpacity;
 +
@@ -23052,10 +23082,10 @@ index 5dcac115c..d6d2ea722 100644
  - (void) _setSuperLayer: (CALayer *) parent {
      _superlayer = parent;
  }
-@@ -258,6 +462,24 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -258,6 +489,24 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      [self setSublayers: [_sublayers arrayByAddingObject: layer]];
  }
-
+ 
 +- (void) insertSublayer: (CALayer *) layer atIndex: (unsigned int) index {
 +    if (!layer)
 +        return;
@@ -23077,10 +23107,10 @@ index 5dcac115c..d6d2ea722 100644
  - (void) replaceSublayer: (CALayer *) layer with: (CALayer *) other {
      NSMutableArray *layers = [_sublayers mutableCopy];
      NSUInteger index = [_sublayers indexOfObjectIdenticalTo: layer];
-@@ -285,6 +507,32 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+@@ -285,6 +534,32 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      }
  }
-
+ 
 +- (void) _displayBitmap {
 +    CGRect bounds = self.bounds;
 +    CGFloat scale = self.contentsScale;
@@ -23109,11 +23139,11 @@ index 5dcac115c..d6d2ea722 100644
 +
  - (void) displayIfNeeded {
  }
-
-@@ -303,6 +551,121 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+ 
+@@ -303,6 +578,121 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
      [self _setContext: nil];
  }
-
+ 
 +// Maps the layer's coordinates to those of its superlayer, after the
 +// superlayer's sublayerTransform, or, for a layer without one, to the space
 +// the layer is placed in. This is the geometry CARenderer draws with:
@@ -23232,6 +23262,35 @@ index 5dcac115c..d6d2ea722 100644
  - (void) setNeedsDisplay {
      _needsDisplay = YES;
  }
+@@ -316,19 +706,28 @@ NSString *const kCAContentsFormatGray8Uint = @"Gray8";
+         return;
+ 
+     [_animations setObject: animation forKey: key];
++    CFTimeInterval localTime = [self convertTime: CACurrentMediaTime() fromLayer: nil];
++    [_animationStartTimes setObject: @(localTime) forKey: key];
+     [_context startTimerIfNeeded];
+ }
+ 
++- (CFTimeInterval) _beginTimeForAnimationKey: (NSString *) key {
++    CFTimeInterval explicitTime = [[self animationForKey: key] beginTime];
++    return explicitTime ? explicitTime : [[_animationStartTimes objectForKey: key] doubleValue];
++}
++
+ - (CAAnimation *) animationForKey: (NSString *) key {
+     return [_animations objectForKey: key];
+ }
+ 
+ - (void) removeAllAnimations {
+     [_animations removeAllObjects];
++    [_animationStartTimes removeAllObjects];
+ }
+ 
+ - (void) removeAnimationForKey: (NSString *) key {
+     [_animations removeObjectForKey: key];
++    [_animationStartTimes removeObjectForKey: key];
+ }
+ 
+ - (NSArray *) animationKeys {
 diff --git a/QuartzCore/CALayerContext.m b/QuartzCore/CALayerContext.m
 index 5dce8c56a6f7a820203c586cc9150ebb44b6e02a..57ac5e04fa72ffd017fa7ab7845909320fa70cb3 100644
 --- a/QuartzCore/CALayerContext.m
@@ -23552,14 +23611,16 @@ index 5dce8c56a6f7a820203c586cc9150ebb44b6e02a..57ac5e04fa72ffd017fa7ab784590932
  
  @end
 diff --git a/QuartzCore/CALayerInternal.h b/QuartzCore/CALayerInternal.h
-index 5ad375f80d1fd39ce88f4a3fac27c3877888a9e5..114405814cfbf1c490fca386f8e0db53c8628507 100644
+index 5ad375f80..73f8b44cc 100644
 --- a/QuartzCore/CALayerInternal.h
 +++ b/QuartzCore/CALayerInternal.h
-@@ -23,4 +23,5 @@
+@@ -23,4 +23,7 @@
  - (void) _setContext: (CALayerContext *) context;
  - (NSNumber *) _textureId;
  - (void) _setTextureId: (NSNumber *) value;
 +- (void) _displayBitmap;
++- (CFTimeInterval) _beginTimeForAnimationKey: (NSString *) key;
++
  @end
 diff --git a/QuartzCore/CAOpenGLLayer.m b/QuartzCore/CAOpenGLLayer.m
 index bed8c6f492e1687fafe38f9ddabcd46ad2cebaf8..bd5ff4b8ec7cab9903c5b2e786429707b8ba3b39 100644
@@ -23617,7 +23678,7 @@ index bed8c6f492e1687fafe38f9ddabcd46ad2cebaf8..bd5ff4b8ec7cab9903c5b2e786429707
 +
  @end
 diff --git a/QuartzCore/CARenderer.m b/QuartzCore/CARenderer.m
-index dd0a1270dac1bcf2459a9461830c963276e46e45..034dcec94c703771b781ec44ddc8d6c39f9058a0 100644
+index dd0a1270d..dd2fc7413 100644
 --- a/QuartzCore/CARenderer.m
 +++ b/QuartzCore/CARenderer.m
 @@ -1,10 +1,12 @@
@@ -23633,7 +23694,83 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..034dcec94c703771b781ec44ddc8d6c3
  
  NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
  
-@@ -221,12 +223,16 @@ static GLint interpolationFromName(NSString *name) {
+@@ -34,27 +36,26 @@ NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
+                                      options: options] autorelease];
+ }
+ 
+-static void startAnimationsInLayer(CALayer *layer, CFTimeInterval currentTime) {
++static void removeExpiredAnimations(CALayer *layer, CFTimeInterval currentTime) {
++    CFTimeInterval localTime = [layer convertTime: currentTime fromLayer: nil];
+     NSArray *keys = [layer animationKeys];
+ 
+     for (NSString *key in keys) {
+         CAAnimation *check = [layer animationForKey: key];
+ 
+-        if ([check beginTime] == 0.0)
+-            [check setBeginTime: currentTime];
+-        if (currentTime > [check beginTime] + [check duration]) {
++        if (localTime > [layer _beginTimeForAnimationKey: key] + [check duration]) {
+             [layer removeAnimationForKey: key];
+         }
+     }
+ 
+     for (CALayer *child in layer.sublayers)
+-        startAnimationsInLayer(child, currentTime);
++        removeExpiredAnimations(child, currentTime);
+ }
+ 
+ - (void) beginFrameAtTime: (CFTimeInterval) currentTime
+                 timeStamp: (CVTimeStamp *) timeStamp
+ {
+-    startAnimationsInLayer(_rootLayer, currentTime);
++    removeExpiredAnimations(_rootLayer, currentTime);
+ }
+ 
+ static inline CGFloat cubed(CGFloat value) {
+@@ -84,13 +85,12 @@ static CGFloat applyMediaTimingFunction(CAMediaTimingFunction *function,
+     return y;
+ }
+ 
+-static CGFloat mediaTimingScale(CAAnimation *animation,
++static CGFloat mediaTimingScale(CAAnimation *animation, CFTimeInterval begin,
+                                 CFTimeInterval currentTime)
+ {
+-    CFTimeInterval begin = [animation beginTime];
+     CFTimeInterval duration = [animation duration];
+     CFTimeInterval delta = currentTime - begin;
+-    double zeroToOne = delta / duration;
++    double zeroToOne = duration > 0 ? fmin(1, fmax(0, delta / duration)) : 1;
+     CAMediaTimingFunction *function = [animation timingFunction];
+ 
+     if (function == nil)
+@@ -121,7 +121,7 @@ static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
+         CGFloat toFloat = [toValue floatValue];
+ 
+         CGFloat resultFloat;
+-        double timingScale = mediaTimingScale(animation, currentTime);
++        double timingScale = mediaTimingScale(animation, [layer _beginTimeForAnimationKey: key], currentTime);
+ 
+         resultFloat = fromFloat + (toFloat - fromFloat) * timingScale;
+ 
+@@ -152,7 +152,7 @@ static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
+         CGPoint toPoint = [toValue pointValue];
+ 
+         CGPoint resultPoint;
+-        double timingScale = mediaTimingScale(animation, currentTime);
++        double timingScale = mediaTimingScale(animation, [layer _beginTimeForAnimationKey: key], currentTime);
+ 
+         resultPoint.x = fromPoint.x + (toPoint.x - fromPoint.x) * timingScale;
+         resultPoint.y = fromPoint.y + (toPoint.y - fromPoint.y) * timingScale;
+@@ -184,7 +184,7 @@ static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
+         CGRect fromRect = [fromValue rectValue];
+         CGRect toRect = [toValue rectValue];
+ 
+-        double timingScale = mediaTimingScale(animation, currentTime);
++        double timingScale = mediaTimingScale(animation, [layer _beginTimeForAnimationKey: key], currentTime);
+ 
+         CGRect resultRect;
+ 
+@@ -221,12 +221,16 @@ static GLint interpolationFromName(NSString *name) {
  }
  
  void CATexImage2DCGImage(CGImageRef image) {
@@ -23650,7 +23787,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..034dcec94c703771b781ec44ddc8d6c3
      const uint8_t *pixelBytes = CFDataGetBytePtr(data);
  
      GLenum glFormat = GL_BGRA;
-@@ -272,12 +278,286 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -272,12 +276,286 @@ void CATexImage2DCGImage(CGImageRef image) {
  
      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, imageWidth, imageHeight, 0,
                   glFormat, glType, pixelBytes);
@@ -23937,7 +24074,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..034dcec94c703771b781ec44ddc8d6c3
      NSNumber *textureId = [layer _textureId];
      GLuint texture = [textureId unsignedIntValue];
      GLboolean loadPixelData = GL_FALSE;
-@@ -292,9 +572,8 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -292,9 +570,8 @@ void CATexImage2DCGImage(CGImageRef image) {
          glBindTexture(GL_TEXTURE_2D, texture);
      }
  
@@ -23948,7 +24085,26 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..034dcec94c703771b781ec44ddc8d6c3
          CATexImage2DCGImage(image);
  
          GLint minFilter = interpolationFromName(layer.minificationFilter);
-@@ -353,14 +632,85 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -307,13 +584,14 @@ void CATexImage2DCGImage(CGImageRef image) {
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+     }
+ 
++    CFTimeInterval localTime = [layer convertTime: currentTime fromLayer: nil];
+     CGPoint anchorPoint =
+-            interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
++            interpolatePointInLayerKey(layer, @"anchorPoint", localTime);
+     CGPoint position =
+-            interpolatePointInLayerKey(layer, @"position", currentTime);
+-    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
++            interpolatePointInLayerKey(layer, @"position", localTime);
++    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", localTime);
+     CGFloat opacity =
+-            interpolateFloatInLayerKey(layer, @"opacity", currentTime);
++            interpolateFloatInLayerKey(layer, @"opacity", localTime);
+ 
+     GLfloat textureVertices[4 * 2];
+     GLfloat vertices[4 * 3];
+@@ -353,14 +631,85 @@ void CATexImage2DCGImage(CGImageRef image) {
      // glTranslatef(position.x,position.y,0);
      // glScalef(bounds.size.width,bounds.size.height,1);
  
@@ -24039,7 +24195,7 @@ index dd0a1270dac1bcf2459a9461830c963276e46e45..034dcec94c703771b781ec44ddc8d6c3
      glPopMatrix();
  }
  
-@@ -368,11 +718,10 @@ void CATexImage2DCGImage(CGImageRef image) {
+@@ -368,11 +717,10 @@ void CATexImage2DCGImage(CGImageRef image) {
      glMatrixMode(GL_MODELVIEW);
      glLoadIdentity();
  
@@ -24396,13 +24552,13 @@ index 22b5bfdc329c1bafa1be4de015be04f60ac3e1a4..2f26a5bd667f74f9e53efe08dcf30283
 +@property(copy) NSString *type;
  @end
 diff --git a/QuartzCore/include/QuartzCore/CALayer.h b/QuartzCore/include/QuartzCore/CALayer.h
-index 49b034833..8ea29e558 100644
+index 49b034833..5b2ef4ac0 100644
 --- a/QuartzCore/include/QuartzCore/CALayer.h
 +++ b/QuartzCore/include/QuartzCore/CALayer.h
 @@ -6,7 +6,7 @@
-
+ 
  @class CAAnimation, CALayerContext, CALayer;
-
+ 
 -enum {
 +typedef NS_OPTIONS(unsigned int, CAAutoresizingMask) {
      kCALayerNotSizable = 0x00,
@@ -24411,13 +24567,13 @@ index 49b034833..8ea29e558 100644
 @@ -42,6 +42,10 @@ CA_EXPORT NSString *const kCAContentsFormatRGBA8Uint;
  CA_EXPORT NSString *const kCAContentsFormatRGBA16Float;
  CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
-
+ 
 +typedef NSString *CALayerCornerCurve;
 +CA_EXPORT CALayerCornerCurve const kCACornerCurveCircular;
 +CA_EXPORT CALayerCornerCurve const kCACornerCurveContinuous;
 +
  @protocol CALayerDelegate <NSObject>
-
+ 
  @optional
 @@ -70,7 +74,9 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
      CGRect _bounds;
@@ -24429,7 +24585,7 @@ index 49b034833..8ea29e558 100644
      CATransform3D _transform;
      CATransform3D _sublayerTransform;
      NSString *_minificationFilter;
-@@ -78,20 +84,58 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
+@@ -78,20 +84,68 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
      BOOL _needsDisplay;
      NSMutableDictionary *_animations;
      NSNumber *_textureId;
@@ -24451,13 +24607,23 @@ index 49b034833..8ea29e558 100644
 +    CGFloat _zPosition;
 +    NSString *_name;
 +    NSString *_fillMode;
++    CFTimeInterval _beginTime;
++    CFTimeInterval _timeOffset;
++    float _speed;
++    NSMutableDictionary *_animationStartTimes;
  }
-
+ 
  + layer;
-
+ 
  @property(readonly) CALayer *superlayer;
 +@property(copy) NSString *name;
 +@property(copy) NSString *fillMode;
++@property CFTimeInterval beginTime;
++@property CFTimeInterval timeOffset;
++@property float speed;
++
++- (CFTimeInterval) convertTime: (CFTimeInterval) time fromLayer: (CALayer *) layer;
++- (CFTimeInterval) convertTime: (CFTimeInterval) time toLayer: (CALayer *) layer;
  @property(copy) NSArray *sublayers;
  @property(assign) id<CALayerDelegate> delegate;
  @property CGPoint anchorPoint;
@@ -24487,19 +24653,19 @@ index 49b034833..8ea29e558 100644
 +@property BOOL needsDisplayOnBoundsChange;
  //@property CATransform3D transform;
  @property CATransform3D sublayerTransform;
-
-@@ -101,6 +145,7 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
+ 
+@@ -101,6 +155,7 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
  - init;
-
+ 
  - (void) addSublayer: (CALayer *) layer;
 +- (void) insertSublayer: (CALayer *) layer atIndex: (unsigned int) index;
  - (void) replaceSublayer: (CALayer *) layer with: (CALayer *) other;
  - (void) display;
  - (void) displayIfNeeded;
-@@ -110,6 +155,11 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
+@@ -110,6 +165,11 @@ CA_EXPORT NSString *const kCAContentsFormatGray8Uint;
  - (void) setNeedsDisplay;
  - (void) setNeedsDisplayInRect: (CGRect) rect;
-
+ 
 +- (CGPoint) convertPoint: (CGPoint) point fromLayer: (CALayer *) layer;
 +- (CGPoint) convertPoint: (CGPoint) point toLayer: (CALayer *) layer;
 +- (CGRect) convertRect: (CGRect) rect fromLayer: (CALayer *) layer;
