@@ -140,6 +140,19 @@ enum {
   kVK_UpArrow                   = 0x7E
 };
 
+enum {
+  activeFlag = 1 << 0,
+  btnState = 1 << 7,
+  cmdKey = 1 << 8,
+  shiftKey = 1 << 9,
+  alphaLock = 1 << 10,
+  optionKey = 1 << 11,
+  controlKey = 1 << 12,
+  rightShiftKey = 1 << 13,
+  rightOptionKey = 1 << 14,
+  rightControlKey = 1 << 15,
+};
+
 typedef UInt16 EventModifiers;
 
 typedef struct EventRecord {

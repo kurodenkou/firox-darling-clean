@@ -17106,27 +17106,34 @@ index 43dc414443e41beb4bd76bc73d56983909d55119..d3815693bba1c6998d444a439b8ebda3
  - (void) setTitle: (NSString *) value;
  - (void) setState: (NSControlStateValue) value;
 diff --git a/AppKit/include/AppKit/NSCell.h b/AppKit/include/AppKit/NSCell.h
-index b54f796a64c3cce58ad1a042e6da73e8a048c605..fd2815295ec083b995560842fc1ff105f68f8dd9 100644
+index b54f796a6..17d794172 100644
 --- a/AppKit/include/AppKit/NSCell.h
 +++ b/AppKit/include/AppKit/NSCell.h
 @@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
- 
+
  #import <AppKit/AppKitExport.h>
 +#import <AppKit/NSColor.h>
  #import <AppKit/NSGraphics.h>
  #import <AppKit/NSParagraphStyle.h>
  #import <AppKit/NSText.h>
-@@ -83,8 +84,6 @@ typedef NS_ENUM(NSUInteger, NSControlSize) {
-     NSMiniControlSize
+@@ -80,11 +81,12 @@ typedef enum {
+ typedef NS_ENUM(NSUInteger, NSControlSize) {
+     NSRegularControlSize,
+     NSSmallControlSize,
+-    NSMiniControlSize
++    NSMiniControlSize,
++    NSControlSizeRegular = NSRegularControlSize,
++    NSControlSizeSmall = NSSmallControlSize,
++    NSControlSizeMini = NSMiniControlSize
  };
- 
+
 -typedef NSUInteger NSControlTint;
 -
  typedef NS_ENUM(NSInteger, NSBackgroundStyle) {
      NSBackgroundStyleLight = 0,
      NSBackgroundStyleDark = 1,
-@@ -114,6 +113,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
+@@ -114,6 +116,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
      id _titleOrAttributedTitle;
      id _representedObject;
      NSControlSize _controlSize;
@@ -17134,7 +17141,7 @@ index b54f796a64c3cce58ad1a042e6da73e8a048c605..fd2815295ec083b995560842fc1ff105
      NSFocusRingType _focusRingType;
      NSLineBreakMode _lineBreakMode;
      NSBackgroundStyle _backgroundStyle;
-@@ -138,11 +138,16 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
+@@ -138,11 +141,16 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
      BOOL _usesSingleLineMode;
      BOOL _truncatesLastVisibleLine;
      BOOL _allowsUndo;
@@ -17144,22 +17151,22 @@ index b54f796a64c3cce58ad1a042e6da73e8a048c605..fd2815295ec083b995560842fc1ff105
 +    // zeroed instance has the default. NSPeriodicMask lives in _isContinuous.
 +    NSUInteger _sendActionOnMaskDelta;
  }
- 
+
  @property BOOL truncatesLastVisibleLine;
  @property BOOL allowsUndo;
 +@property(getter=isAccessibilityElement) BOOL accessibilityElement;
  @property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
- 
+
  #pragma mark -
-@@ -196,6 +201,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
+@@ -196,6 +204,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
  - (NSAttributedString *) attributedStringValue;
  - (id) representedObject;
  - (NSControlSize) controlSize;
 +@property NSControlTint controlTint;
  - (NSFocusRingType) focusRingType;
  - (NSBackgroundStyle) backgroundStyle;
- 
-@@ -231,6 +237,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
+
+@@ -231,6 +240,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
  - (void) setBordered: (BOOL) flag;
  - (void) setBezeled: (BOOL) flag;
  - (void) setContinuous: (BOOL) flag;
@@ -17901,11 +17908,21 @@ index 3f356aa15c7a7fa60e03b73ffbc1e92469d6e1a0..07ee16d9fb0f315d2d564bda176d4560
 +- (BOOL) gestureRecognizerShouldBegin: (NSGestureRecognizer *) recognizer;
  @end
 diff --git a/AppKit/include/AppKit/NSGraphics.h b/AppKit/include/AppKit/NSGraphics.h
-index 302c4dba88590d85ffaf8b7fa7ac91412bb1b398..58c8efd6a3e6cdd42ccd48173a835311c6e3dbf4 100644
+index 302c4dba8..7fa58bbe6 100644
 --- a/AppKit/include/AppKit/NSGraphics.h
 +++ b/AppKit/include/AppKit/NSGraphics.h
-@@ -98,6 +98,10 @@ APPKIT_EXPORT void NSRectClip(NSRect rect);
- 
+@@ -37,7 +37,8 @@ typedef enum {
+     NSCompositeXOR,
+     NSCompositePlusDarker,
+     NSCompositeHighlight,
+-    NSCompositePlusLighter
++    NSCompositePlusLighter,
++    NSCompositingOperationSourceOver = NSCompositeSourceOver
+ } NSCompositingOperation;
+
+ typedef enum {
+@@ -98,6 +99,10 @@ APPKIT_EXPORT void NSRectClip(NSRect rect);
+
  APPKIT_EXPORT void NSRectFillListWithColors(const NSRect *rects,
                                              NSColor **colors, int count);
 +APPKIT_EXPORT void
@@ -18646,13 +18663,20 @@ index 56dce211b86d4966b60e830b1f85122785d26f45..9e46f47086009dc95bdfc5754939998b
  - (void) reflectScrolledClipView: (NSClipView *) clipView;
  
 diff --git a/AppKit/include/AppKit/NSScroller.h b/AppKit/include/AppKit/NSScroller.h
-index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..8c36c5438761e08ca01ba244cbaa6f89af00872f 100644
+index 5ffb10e82..2aaa52c81 100644
 --- a/AppKit/include/AppKit/NSScroller.h
 +++ b/AppKit/include/AppKit/NSScroller.h
-@@ -52,6 +52,12 @@ typedef NS_ENUM(NSInteger, NSScrollerStyle) {
+@@ -47,11 +47,19 @@ enum {
+     NSAllScrollerParts = 2,
+ };
+
++APPKIT_EXPORT NSString *const NSPreferredScrollerStyleDidChangeNotification;
++
+ typedef NS_ENUM(NSInteger, NSScrollerStyle) {
+     NSScrollerStyleLegacy,
      NSScrollerStyleOverlay,
  };
- 
+
 +typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 +    NSScrollerKnobStyleDefault,
 +    NSScrollerKnobStyleDark,
@@ -18660,22 +18684,22 @@ index 5ffb10e829dff92fd0639af43ff5e30164e43bbc..8c36c5438761e08ca01ba244cbaa6f89
 +};
 +
  typedef NSUInteger NSUsableScrollerParts;
- 
+
  @interface NSScroller : NSControl {
-@@ -72,11 +78,18 @@ typedef NSUInteger NSUsableScrollerParts;
+@@ -72,11 +80,18 @@ typedef NSUInteger NSUsableScrollerParts;
      BOOL _isHighlighted;
- 
+
      NSScrollerStyle _scrollerStyle;
 +    NSScrollerKnobStyle _knobStyle;
  }
- 
+
 +@property(nonatomic) NSScrollerKnobStyle knobStyle;
 +
  + (CGFloat) scrollerWidth;
 ++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize
 +                          scrollerStyle: (NSScrollerStyle) scrollerStyle;
 ++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize;
- 
+
  - (CGFloat) knobProportion;
 +- (void) setKnobProportion: (CGFloat) zeroToOneKnob;
  - (NSScrollArrowPosition) arrowsPosition;
@@ -34564,3 +34588,38 @@ index 000000000..aa49bd37a
 +APPKIT_EXPORT NSNotificationName const NSTextAlternativesSelectedAlternativeStringNotification;
 +
 +NS_ASSUME_NONNULL_END
+diff --git a/CoreGraphics/CGColorSpace.m b/CoreGraphics/CGColorSpace.m
+index c84a2f755..7e985ffc3 100644
+--- a/CoreGraphics/CGColorSpace.m
++++ b/CoreGraphics/CGColorSpace.m
+@@ -50,6 +50,18 @@ const CFStringRef kCGColorSpaceLinearGray = CFSTR("kCGColorSpaceLinearGray");
+ const CFStringRef kCGColorSpaceExtendedLinearGray =
+         CFSTR("kCGColorSpaceExtendedLinearGray");
+
++@implementation O2ColorSpace (CGColorSpaceTypeID)
++
++- (CFTypeID) _cfTypeID {
++    return CGColorSpaceGetTypeID();
++}
++
++@end
++
++CFTypeID CGColorSpaceGetTypeID(void) {
++    return (CFTypeID) [O2ColorSpace self];
++}
++
+ CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef colorSpace) {
+     return (CGColorSpaceRef)O2ColorSpaceRetain((O2ColorSpaceRef)colorSpace);
+ }
+diff --git a/CoreGraphics/include/CoreGraphics/CGColorSpace.h b/CoreGraphics/include/CoreGraphics/CGColorSpace.h
+index 2f5674ff4..e3d03f71f 100644
+--- a/CoreGraphics/include/CoreGraphics/CGColorSpace.h
++++ b/CoreGraphics/include/CoreGraphics/CGColorSpace.h
+@@ -55,6 +55,7 @@ typedef enum {
+     kCGColorSpaceModelPattern,
+ } CGColorSpaceModel;
+
++COREGRAPHICS_EXPORT CFTypeID CGColorSpaceGetTypeID(void);
+ COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef colorSpace);
+ COREGRAPHICS_EXPORT void CGColorSpaceRelease(CGColorSpaceRef colorSpace);
+

@@ -988,3 +988,72 @@ index 77d4a2934..cd1291333 100644
 
  #if HAVE(AVFOUNDATION_INTERSTITIAL_EVENTS)
  #import <AVFoundation/AVPlayerInterstitialEventController.h>
+diff --git a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
+index d9211c549..52f7e568d 100644
+--- a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
+@@ -174,19 +174,35 @@ enum CFURLCacheStoragePolicy {
+ };
+ typedef enum CFURLCacheStoragePolicy CFURLCacheStoragePolicy;
+
++#if defined(DARLING)
++typedef struct _CFCachedURLResponse* CFCachedURLResponseRef;
++#else
+ typedef const struct _CFCachedURLResponse* CFCachedURLResponseRef;
++#endif
++#if defined(DARLING)
++typedef struct _CFURLCache* CFURLCacheRef;
++#else
+ typedef const struct _CFURLCache* CFURLCacheRef;
++#endif
+ typedef const struct _CFURLCredential* CFURLCredentialRef;
+ typedef const struct _CFURLRequest* CFURLRequestRef;
+ typedef const struct __CFURLStorageSession* CFURLStorageSessionRef;
+ typedef const struct __CFData* CFDataRef;
++#if defined(DARLING)
++typedef struct __CFHTTPCookie* CFHTTPCookieRef;
++#else
+ typedef const struct OpaqueCFHTTPCookie* CFHTTPCookieRef;
++#endif
+ typedef struct _CFURLConnection* CFURLConnectionRef;
+ typedef struct _CFURLCredentialStorage* CFURLCredentialStorageRef;
+ typedef struct _CFURLProtectionSpace* CFURLProtectionSpaceRef;
+ typedef struct _CFURLRequest* CFMutableURLRequestRef;
+ typedef struct _CFURLResponse* CFURLResponseRef;
++#if defined(DARLING)
++typedef struct __CFHTTPCookieStorage* CFHTTPCookieStorageRef;
++#else
+ typedef struct OpaqueCFHTTPCookieStorage* CFHTTPCookieStorageRef;
++#endif
+ typedef CFIndex CFURLRequestPriority;
+ typedef int CFHTTPCookieStorageAcceptPolicy;
+
+diff --git a/Source/WebCore/platform/mac/ScrollbarThemeMac.mm b/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
+index 894a43394..ad721d889 100644
+--- a/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
++++ b/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
+@@ -41,6 +41,24 @@
+ #import "ScrollbarMac.h"
+ #import "ScrollbarTrackCornerSystemImageMac.h"
+ #import <Carbon/Carbon.h>
++#if defined(DARLING)
++// Carbon Appearance track-press masks used by the legacy scrollbar painter.
++enum {
++  kThemeLeftOutsideArrowPressed = 0x01,
++  kThemeLeftInsideArrowPressed  = 0x02,
++  kThemeLeftTrackPressed        = 0x04,
++  kThemeThumbPressed            = 0x08,
++  kThemeRightTrackPressed       = 0x10,
++  kThemeRightInsideArrowPressed = 0x20,
++  kThemeRightOutsideArrowPressed = 0x40,
++  kThemeTopOutsideArrowPressed  = kThemeLeftOutsideArrowPressed,
++  kThemeTopInsideArrowPressed   = kThemeLeftInsideArrowPressed,
++  kThemeTopTrackPressed         = kThemeLeftTrackPressed,
++  kThemeBottomTrackPressed      = kThemeRightTrackPressed,
++  kThemeBottomInsideArrowPressed = kThemeRightInsideArrowPressed,
++  kThemeBottomOutsideArrowPressed = kThemeRightOutsideArrowPressed
++};
++#endif
+ #import <pal/spi/cg/CoreGraphicsSPI.h>
+ #import <pal/spi/mac/CoreUISPI.h>
+ #import <pal/spi/mac/NSAppearanceSPI.h>
