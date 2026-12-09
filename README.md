@@ -62,6 +62,10 @@ callbacks, set `BOXARM_NO_FASTMEM=1`. Use a thin ARM64 Sublime executable
 to exercise BoxArm on x86-64 hosts. Darling normally selects the native
 x86-64 slice from a universal Sublime executable on those hosts.
 
+For ARM64 VLC on X11, use `--vout=macosx` in the app's Arguments setting
+if the default OpenGL layer output displays only a thin strip. This output
+was verified with a moving raw I420 test pattern.
+
 Native Intel macOS apps can select the Wayland backend with
 `DARLING_APPKIT_BACKEND=wayland` in the app environment. The container needs
 access to the compositor socket and the app needs `WAYLAND_DISPLAY` and
