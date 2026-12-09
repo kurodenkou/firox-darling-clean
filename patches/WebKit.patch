@@ -991,23 +991,42 @@ index 77d4a2934..cd1291333 100644
  #if HAVE(AVFOUNDATION_INTERSTITIAL_EVENTS)
  #import <AVFoundation/AVPlayerInterstitialEventController.h>
 diff --git a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
-index d9211c549..ee87d7d09 100644
+index d9211c549..b384e441d 100644
 --- a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
 +++ b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
-@@ -31,6 +31,9 @@
+@@ -31,6 +31,10 @@
  DECLARE_SYSTEM_HEADER
-
+ 
  #include <CFNetwork/CFNetwork.h>
 +#if defined(DARLING_WEBKIT_NETWORK)
 +#include <CFNetwork/CFSocketStream.h>
++#include <nw/base.h>
 +#endif
  #include <dispatch/dispatch.h>
  #include <os/object.h>
  #include <pal/spi/cf/CFNetworkConnectionCacheSPI.h>
-@@ -174,19 +177,35 @@ enum CFURLCacheStoragePolicy {
+@@ -100,6 +104,17 @@ OS_OBJECT_DECL(nw_path_evaluator);
+ OS_OBJECT_DECL(nw_proxy_config);
+ OS_OBJECT_DECL(nw_protocol_options);
+ OS_OBJECT_DECL(nw_establishment_report);
++#elif defined(DARLING_WEBKIT_NETWORK)
++_NW_OS_OBJECT(nw_array);
++_NW_OPAQUE(nw_context);
++_NW_OPAQUE(nw_endpoint);
++_NW_OPAQUE(nw_resolver);
++_NW_OPAQUE(nw_parameters);
++_NW_OPAQUE(nw_protocol_options);
++_NW_OPAQUE(nw_establishment_report);
++_NW_OPAQUE(nw_path_evaluator);
++typedef struct nw_object *nw_object_t;
++typedef struct nw_proxy_config *nw_proxy_config_t;
+ #else
+ struct nw_array;
+ typedef struct nw_array *nw_array_t;
+@@ -174,19 +189,35 @@ enum CFURLCacheStoragePolicy {
  };
  typedef enum CFURLCacheStoragePolicy CFURLCacheStoragePolicy;
-
+ 
 +#if defined(DARLING)
 +typedef struct _CFCachedURLResponse* CFCachedURLResponseRef;
 +#else
@@ -1039,7 +1058,7 @@ index d9211c549..ee87d7d09 100644
 +#endif
  typedef CFIndex CFURLRequestPriority;
  typedef int CFHTTPCookieStorageAcceptPolicy;
-
+ 
 diff --git a/Source/WebCore/platform/mac/ScrollbarThemeMac.mm b/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
 index 894a43394..ad721d889 100644
 --- a/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
