@@ -20906,21 +20906,37 @@ index 64809c376afbe86562bc48e5a0240f162e818545..39e3547e9bf3b7644d880b31addfab4c
                     CGPathRef other)
  {
 diff --git a/CoreGraphics/CMakeLists.txt b/CoreGraphics/CMakeLists.txt
-index e702dfb37df39956ea80e289901812d751a78d6f..dd8341b38f0157215e3bea7809c3a0e6cd8aad6b 100644
+index e702dfb37..c7f73eb61 100644
 --- a/CoreGraphics/CMakeLists.txt
 +++ b/CoreGraphics/CMakeLists.txt
-@@ -140,7 +140,7 @@ add_framework(CoreGraphics
- 
+@@ -38,6 +38,7 @@ set_property(SOURCE
+ 	CGPath.m
+ 	CGPattern.m
+ 	CGPDFContext.m
++	CGPDFDictionary.m
+ 	CGPDFDocument.m
+ 	CGPDFPage.m
+ 	CGPSConverter.m
+@@ -89,6 +90,7 @@ set(CoreGraphics_sources
+ 	CGPath.m
+ 	CGPattern.m
+ 	CGPDFContext.m
++	CGPDFDictionary.m
+ 	CGPDFDocument.m
+ 	CGPDFPage.m
+ 	CGShading.m
+@@ -140,7 +142,7 @@ add_framework(CoreGraphics
+
  function(add_backend name)
  	cmake_parse_arguments(BACKEND "" "INFO_PLIST" "SOURCES;DEPENDENCIES;RESOURCES" ${ARGN})
 -	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/C/Resources/Backends/${name}.backend/Contents")
 +	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources/Backends/${name}.backend/Contents")
  	set(DYLIB_INSTALL_NAME "${path}/MacOS/${name}")
- 
+
  	add_darling_library(${name}_cgbackend SHARED ${BACKEND_SOURCES})
-@@ -169,3 +169,12 @@ function(add_backend name)
+@@ -169,3 +171,12 @@ function(add_backend name)
  endfunction(add_backend)
- 
+
  add_subdirectory(X11.backend)
 +InstallSymlink("Versions/Current/Resources"
 +    "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
@@ -24212,10 +24228,18 @@ index 32c5f4198..c5290e698 100644
 +    return true;
 +}
 diff --git a/QuartzCore/CMakeLists.txt b/QuartzCore/CMakeLists.txt
-index bc12fb7f938a3c6c0586c2e1ba9f083be66328d7..5aa5ad5c5524f0d2fe933e7892d5c87cd9af46fb 100644
+index bc12fb7f9..f1e29c120 100644
 --- a/QuartzCore/CMakeLists.txt
 +++ b/QuartzCore/CMakeLists.txt
-@@ -125,3 +125,11 @@ target_include_directories(QuartzCore PUBLIC
+@@ -60,6 +60,7 @@ set(QuartzCore_sources
+ 	CAShapeLayer.m
+ 	CAMediaTiming.m
+ 	CAReplicatorLayer.m
++	CADisplayLink.m
+ 	CAScrollLayer.m
+ 	CAOpenGLLayer.m
+ 	CAMetalLayer.mm
+@@ -125,3 +126,11 @@ target_include_directories(QuartzCore PUBLIC
  target_include_directories(QuartzCore PRIVATE
  	private-include
  )
@@ -34097,3 +34121,294 @@ index 43b4090f8..d9bab4935 100644
 +@interface CALayer (CALayerScrolling)
 +@property(readonly) CGRect visibleRect;
 +@end
+diff --git a/CoreGraphics/CGPDFDictionary.m b/CoreGraphics/CGPDFDictionary.m
+new file mode 100644
+index 000000000..e07991b20
+--- /dev/null
++++ b/CoreGraphics/CGPDFDictionary.m
+@@ -0,0 +1,16 @@
++#import <CoreGraphics/CGPDFDictionary.h>
++#import <Onyx2D/O2PDFDictionary.h>
++
++bool CGPDFDictionaryGetName(CGPDFDictionaryRef dict, const char *key, const char **value) {
++    const char *name;
++    bool found = [(O2PDFDictionary *)dict getNameForKey:key value:&name];
++    if (found && value) *value = name;
++    return found;
++}
++
++bool CGPDFDictionaryGetString(CGPDFDictionaryRef dict, const char *key, CGPDFStringRef *value) {
++    O2PDFString *string;
++    bool found = [(O2PDFDictionary *)dict getStringForKey:key value:&string];
++    if (found && value) *value = (CGPDFStringRef)string;
++    return found;
++}
+diff --git a/CoreGraphics/include/CoreGraphics/CGPDFDictionary.h b/CoreGraphics/include/CoreGraphics/CGPDFDictionary.h
+index 3332ab539..eebda8483 100644
+--- a/CoreGraphics/include/CoreGraphics/CGPDFDictionary.h
++++ b/CoreGraphics/include/CoreGraphics/CGPDFDictionary.h
+@@ -2,10 +2,16 @@
+ #define COREGRAPHICS_CGPDFDICTIONARY_H
+
+ #include <CoreGraphics/CGPDFObject.h>
++#include <CoreGraphics/CGPDFString.h>
++#include <CoreGraphics/CoreGraphicsExport.h>
++#include <stdbool.h>
+
+ typedef struct CGPDFDictionary *CGPDFDictionaryRef;
+ typedef void (*CGPDFDictionaryApplierFunction)(const char *key, CGPDFObjectRef value, void *info);
+
++COREGRAPHICS_EXPORT bool CGPDFDictionaryGetName(CGPDFDictionaryRef dict, const char *key, const char **value);
++COREGRAPHICS_EXPORT bool CGPDFDictionaryGetString(CGPDFDictionaryRef dict, const char *key, CGPDFStringRef *value);
++
+ void CGPDFDictionaryApplyFunction(CGPDFDictionaryRef dict, CGPDFDictionaryApplierFunction function, void *info);
+
+ #endif // COREGRAPHICS_CGPDFDICTIONARY_H
+\ No newline at end of file
+diff --git a/QuartzCore/CADisplayLink.m b/QuartzCore/CADisplayLink.m
+new file mode 100644
+index 000000000..8e06a407a
+--- /dev/null
++++ b/QuartzCore/CADisplayLink.m
+@@ -0,0 +1,166 @@
++#import <QuartzCore/CADisplayLink.h>
++#import <Foundation/Foundation.h>
++#import <objc/message.h>
++
++@interface _CADisplayLinkSchedule : NSObject {
++@public
++    NSRunLoop *runLoop;
++    NSRunLoopMode mode;
++    NSTimer *timer;
++}
++- (instancetype)initWithRunLoop:(NSRunLoop *)aRunLoop mode:(NSRunLoopMode)aMode;
++@end
++
++@implementation _CADisplayLinkSchedule
++- (instancetype)initWithRunLoop:(NSRunLoop *)aRunLoop mode:(NSRunLoopMode)aMode {
++    if ((self = [super init])) {
++        runLoop = [aRunLoop retain];
++        mode = [aMode copy];
++    }
++    return self;
++}
++
++- (void)dealloc {
++    [timer invalidate];
++    [timer release];
++    [mode release];
++    [runLoop release];
++    [super dealloc];
++}
++@end
++
++@interface CADisplayLink ()
++- (instancetype)_initWithDisplay:(id)display target:(id)target selector:(SEL)selector;
++- (void)_tick:(NSTimer *)timer;
++- (void)_scheduleTimer:(_CADisplayLinkSchedule *)schedule;
++@end
++
++@implementation CADisplayLink
++
+++ (instancetype)displayLinkWithTarget:(id)target selector:(SEL)selector {
++    return [[[self alloc] _initWithDisplay:nil target:target selector:selector] autorelease];
++}
++
++// The macOS SwiftUI SPI requests a link for a particular display.
+++ (instancetype)displayLinkWithDisplay:(id)display target:(id)target selector:(SEL)selector {
++    return [[[self alloc] _initWithDisplay:display target:target selector:selector] autorelease];
++}
++
++- (instancetype)_initWithDisplay:(id)display target:(id)target selector:(SEL)selector {
++    if (!target || !selector || ![target respondsToSelector:selector]) {
++        [self release];
++        [NSException raise:NSInvalidArgumentException format:@"CADisplayLink requires a target and one-argument selector"];
++        return nil;
++    }
++    if ((self = [super init])) {
++        _target = [target retain];
++        _selector = selector;
++        _display = [display retain];
++        _schedules = [[NSMutableArray alloc] init];
++        _duration = 1.0 / 60.0;
++        _preferredFramesPerSecond = 60;
++    }
++    return self;
++}
++
++- (id)display { return _display; }
++- (CFTimeInterval)timestamp { return _timestamp; }
++- (CFTimeInterval)targetTimestamp { return _targetTimestamp; }
++- (CFTimeInterval)duration { return _duration; }
++- (NSInteger)preferredFramesPerSecond { return _preferredFramesPerSecond; }
++- (BOOL)isPaused { return _paused; }
++- (void)setPaused:(BOOL)paused { _paused = paused; }
++
++- (NSInteger)frameInterval {
++    NSInteger rate = _preferredFramesPerSecond > 0 ? _preferredFramesPerSecond : 60;
++    return MAX(1, 60 / rate);
++}
++
++- (void)setFrameInterval:(NSInteger)frameInterval {
++    if (frameInterval < 1) {
++        [NSException raise:NSInvalidArgumentException format:@"CADisplayLink frameInterval must be positive"];
++        return;
++    }
++    [self setPreferredFramesPerSecond:MAX(1, 60 / frameInterval)];
++}
++
++- (void)setPreferredFramesPerSecond:(NSInteger)rate {
++    if (rate < 0) {
++        [NSException raise:NSInvalidArgumentException format:@"CADisplayLink preferredFramesPerSecond must not be negative"];
++        return;
++    }
++    if (_preferredFramesPerSecond == rate) return;
++    _preferredFramesPerSecond = rate;
++    NSArray *schedules = [[_schedules copy] autorelease];
++    for (_CADisplayLinkSchedule *schedule in schedules) {
++        [schedule->timer invalidate];
++        [schedule->timer release];
++        schedule->timer = nil;
++        [self _scheduleTimer:schedule];
++    }
++}
++
++- (void)_scheduleTimer:(_CADisplayLinkSchedule *)schedule {
++    NSInteger rate = _preferredFramesPerSecond > 0 ? _preferredFramesPerSecond : 60;
++    schedule->timer = [[NSTimer timerWithTimeInterval:1.0 / rate
++                                             target:self
++                                           selector:@selector(_tick:)
++                                           userInfo:nil
++                                            repeats:YES] retain];
++    [schedule->runLoop addTimer:schedule->timer forMode:schedule->mode];
++}
++
++- (void)addToRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode {
++    if (_invalidated || !runLoop || !mode) return;
++    for (_CADisplayLinkSchedule *schedule in _schedules) {
++        if (schedule->runLoop == runLoop && [schedule->mode isEqualToString:mode]) return;
++    }
++    _CADisplayLinkSchedule *schedule = [[_CADisplayLinkSchedule alloc] initWithRunLoop:runLoop mode:mode];
++    [_schedules addObject:schedule];
++    [self _scheduleTimer:schedule];
++    [schedule release];
++}
++
++- (void)removeFromRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode {
++    NSArray *schedules = [[_schedules copy] autorelease];
++    for (_CADisplayLinkSchedule *schedule in schedules) {
++        if (schedule->runLoop == runLoop && [schedule->mode isEqualToString:mode]) {
++            [schedule->timer invalidate];
++            [_schedules removeObject:schedule];
++        }
++    }
++}
++
++- (void)_tick:(NSTimer *)timer {
++    (void)timer;
++    if (_paused || _invalidated) return;
++    _timestamp = CACurrentMediaTime();
++    NSInteger rate = _preferredFramesPerSecond > 0 ? _preferredFramesPerSecond : 60;
++    _targetTimestamp = _timestamp + 1.0 / rate;
++    ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, self);
++}
++
++- (void)setHighFrameRateReasons:(const uint32_t *)reasons count:(NSInteger)count {
++    (void)reasons;
++    (void)count;
++    // The current Darling display backend runs at a fixed 60 Hz.
++}
++
++- (void)invalidate {
++    if (_invalidated) return;
++    _invalidated = YES;
++    NSArray *schedules = [[_schedules copy] autorelease];
++    for (_CADisplayLinkSchedule *schedule in schedules) [schedule->timer invalidate];
++    [_schedules removeAllObjects];
++    [_target release];
++    _target = nil;
++}
++
++- (void)dealloc {
++    [self invalidate];
++    [_display release];
++    [_schedules release];
++    [super dealloc];
++}
++
++@end
+diff --git a/QuartzCore/include/QuartzCore/CADisplayLink.h b/QuartzCore/include/QuartzCore/CADisplayLink.h
+new file mode 100644
+index 000000000..b99fe5a82
+--- /dev/null
++++ b/QuartzCore/include/QuartzCore/CADisplayLink.h
+@@ -0,0 +1,34 @@
++#import <Foundation/NSObject.h>
++#import <Foundation/NSRunLoop.h>
++#import <QuartzCore/CABase.h>
++
++@class NSMutableArray;
++
++@interface CADisplayLink : NSObject {
++@private
++    id _target;
++    SEL _selector;
++    id _display;
++    NSMutableArray *_schedules;
++    CFTimeInterval _timestamp;
++    CFTimeInterval _targetTimestamp;
++    CFTimeInterval _duration;
++    NSInteger _preferredFramesPerSecond;
++    BOOL _paused;
++    BOOL _invalidated;
++}
++
+++ (instancetype)displayLinkWithTarget:(id)target selector:(SEL)selector;
++
++@property (nonatomic, readonly) CFTimeInterval timestamp;
++@property (nonatomic, readonly) CFTimeInterval targetTimestamp;
++@property (nonatomic, readonly) CFTimeInterval duration;
++@property (nonatomic) NSInteger preferredFramesPerSecond;
++@property (nonatomic) NSInteger frameInterval;
++@property (nonatomic, getter=isPaused) BOOL paused;
++
++- (void)addToRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
++- (void)removeFromRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
++- (void)invalidate;
++
++@end
+diff --git a/CoreText/include/CoreText/CTLine.h b/CoreText/include/CoreText/CTLine.h
+index b92849755..67a4d8519 100644
+--- a/CoreText/include/CoreText/CTLine.h
++++ b/CoreText/include/CoreText/CTLine.h
+@@ -5,7 +5,7 @@ CF_IMPLICIT_BRIDGING_ENABLED
+
+ typedef struct __CTLine* CTLineRef;
+
+-typedef NS_ENUM(CFOptionFlags, CTLineBoundsOptions)
++typedef CF_OPTIONS(CFOptionFlags, CTLineBoundsOptions)
+ {
+     kCTLineBoundsExcludeTypographicLeading  = 1 << 0,
+     kCTLineBoundsExcludeTypographicShifts   = 1 << 1,
+@@ -15,7 +15,7 @@ typedef NS_ENUM(CFOptionFlags, CTLineBoundsOptions)
+     kCTLineBoundsIncludeLanguageExtents     = 1 << 5,
+ };
+
+-typedef NS_ENUM(uint32_t, CTLineTruncationType)
++typedef CF_ENUM(uint32_t, CTLineTruncationType)
+ {
+     kCTLineTruncationStart  = 0,
+     kCTLineTruncationEnd    = 1,
+diff --git a/CoreText/include/CoreText/CTRun.h b/CoreText/include/CoreText/CTRun.h
+index fab347297..2017c7368 100644
+--- a/CoreText/include/CoreText/CTRun.h
++++ b/CoreText/include/CoreText/CTRun.h
+@@ -5,7 +5,7 @@ CF_IMPLICIT_BRIDGING_ENABLED
+
+ typedef struct __CTRun* CTRunRef;
+
+-typedef NS_ENUM(uint32_t, CTRunStatus)
++typedef CF_OPTIONS(uint32_t, CTRunStatus)
+ {
+     kCTRunStatusNoStatus = 0,
+     kCTRunStatusRightToLeft = (1 << 0),

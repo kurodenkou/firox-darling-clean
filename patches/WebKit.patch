@@ -2,7 +2,7 @@ Firox changes to src/external/WebKit
 Upstream: https://github.com/darlinghq/darling-webkit.git @ 7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da
 Apply inside src/external/WebKit (tools/firox-patches apply does it for every patch).
 diff --git a/Source/WTF/wtf/PlatformHave.h b/Source/WTF/wtf/PlatformHave.h
-index 1581c907d..7679df432 100644
+index 1581c907d..aa7e0ed2f 100644
 --- a/Source/WTF/wtf/PlatformHave.h
 +++ b/Source/WTF/wtf/PlatformHave.h
 @@ -582,7 +582,7 @@
@@ -14,6 +14,15 @@ index 1581c907d..7679df432 100644
  #define HAVE_OS_SIGNPOST 1
  #endif
 
+@@ -1477,7 +1477,7 @@
+ #define HAVE_AVPLAYERLAYERVIEW 1
+ #endif
+
+-#if PLATFORM(MAC) || PLATFORM(IOS) || PLATFORM(MACCATALYST) \
++#if (PLATFORM(MAC) && !defined(DARLING)) || PLATFORM(IOS) || PLATFORM(MACCATALYST) \
+     || (PLATFORM(VISION) && __has_include(<CoreTelephony/CoreTelephony.h>))
+ #define HAVE_CORE_TELEPHONY 1
+ #endif
 diff --git a/Source/WTF/wtf/cocoa/LanguageCocoa.mm b/Source/WTF/wtf/cocoa/LanguageCocoa.mm
 index 35efb70a3..13b9f0b02 100644
 --- a/Source/WTF/wtf/cocoa/LanguageCocoa.mm
@@ -366,3 +375,166 @@ index c8b6b5860..3b47b124e 100644
  set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
  set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
  set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+diff --git a/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h b/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h
+index c51dc05f5..7f2403521 100644
+--- a/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h
+@@ -31,6 +31,11 @@
+ DECLARE_SYSTEM_HEADER
+
+ #include <CoreText/CoreText.h>
++#if defined(DARLING)
++#include <CoreText/CTLine.h>
++#include <CoreText/CTRun.h>
++#include <CoreText/CTTypesetter.h>
++#endif
+ #include <pal/spi/cg/CoreGraphicsSPI.h>
+
+ #if USE(APPLE_INTERNAL_SDK)
+diff --git a/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h b/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h
+index 5fe2ca648..354a181a9 100644
+--- a/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h
+@@ -32,6 +32,10 @@ DECLARE_SYSTEM_HEADER
+
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <CoreGraphics/CoreGraphics.h>
++#if defined(DARLING)
++#include <CoreGraphics/CoreGraphicsPrivate.h>
++#include <CoreGraphics/CGPDFDictionary.h>
++#endif
+
+ #ifdef __cplusplus
+ #include <wtf/text/WTFString.h>
+@@ -135,8 +139,12 @@ typedef uint32_t CGImageCachingFlags;
+ #if PLATFORM(COCOA)
+ typedef struct CGSRegionEnumeratorObject* CGSRegionEnumeratorObj;
+ typedef struct CGSRegionObject* CGSRegionObj;
++#if defined(DARLING)
++typedef CGSRegionRef CGRegionRef;
++#else
+ typedef struct CGSRegionObject* CGRegionRef;
+ #endif
++#endif
+
+ #ifdef CGFLOAT_IS_DOUBLE
+ #define CGRound(value) round((value))
+@@ -231,7 +239,11 @@ typedef CF_ENUM (int32_t, CGStyleType)
+
+ #if PLATFORM(MAC)
+
++#if defined(DARLING)
++enum {
++#else
+ typedef CF_ENUM(uint32_t, CGSNotificationType) {
++#endif
+     kCGSFirstConnectionNotification = 900,
+     kCGSFirstSessionNotification = 1500,
+ };
+@@ -301,9 +313,13 @@ WTF_EXTERN_C_END
+
+ #if PLATFORM(COCOA)
+ typedef uint32_t CGSByteCount;
++#if !defined(DARLING)
+ typedef uint32_t CGSConnectionID;
++#endif
+ typedef uint32_t CGSWindowCount;
++#if !defined(DARLING)
+ typedef uint32_t CGSWindowID;
++#endif
+
+ typedef CGSWindowID* CGSWindowIDList;
+ typedef struct CF_BRIDGED_TYPE(id) CGSRegionObject* CGSRegionObj;
+@@ -314,8 +330,10 @@ typedef void* CGSNotificationData;
+
+ #if PLATFORM(MAC)
+ typedef void (*CGSNotifyConnectionProcPtr)(CGSNotificationType, void* data, uint32_t data_length, void* arg, CGSConnectionID);
++#if !defined(DARLING)
+ typedef void (*CGSNotifyProcPtr)(CGSNotificationType, void* data, uint32_t data_length, void* arg);
+ #endif
++#endif
+
+ WTF_EXTERN_C_BEGIN
+
+@@ -457,8 +475,10 @@ IOHIDEventRef CGEventCopyIOHIDEvent(CGEventRef);
+ #endif // PLATFORM(MAC)
+
+ #if PLATFORM(MAC) || PLATFORM(MACCATALYST)
++#if !defined(DARLING)
+ CGError CGSSetDenyWindowServerConnections(bool);
+ #endif
++#endif
+
+ #if HAVE(LOCKDOWN_MODE_PDF_ADDITIONS)
+ CG_EXTERN void CGEnterLockdownModeForPDF();
+diff --git a/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h b/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h
+index ec4f1c014..748f5c145 100644
+--- a/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h
+@@ -30,7 +30,7 @@
+
+ DECLARE_SYSTEM_HEADER
+
+-#if !PLATFORM(WATCHOS) || USE(APPLE_INTERNAL_SDK)
++#if (!PLATFORM(WATCHOS) && !defined(DARLING)) || USE(APPLE_INTERNAL_SDK)
+ #import <LinkPresentation/LinkPresentation.h>
+ #else
+ #import <Foundation/Foundation.h>
+diff --git a/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h b/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h
+index 235af0d9e..a643281c4 100644
+--- a/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h
+@@ -32,6 +32,10 @@ DECLARE_SYSTEM_HEADER
+
+ #import <CoreVideo/CoreVideo.h>
+ #import <QuartzCore/QuartzCore.h>
++#if defined(DARLING)
++#import <QuartzCore/CADisplayLink.h>
++#import <QuartzCore/CASpringAnimation.h>
++#endif
+ #import <pal/spi/cg/CoreGraphicsSPI.h>
+ #import <wtf/spi/cocoa/IOSurfaceSPI.h>
+
+@@ -194,8 +198,10 @@ typedef struct CAColorMatrix CAColorMatrix;
+ + (NSValue *)valueWithCAColorMatrix:(CAColorMatrix)t;
+ @end
+
++#if !defined(DARLING)
+ @interface CAFilter : NSObject <NSCopying, NSMutableCopying, NSCoding>
+ @end
++#endif
+
+ @interface CAFilter ()
+ + (CAFilter *)filterWithType:(NSString *)type;
+diff --git a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h
+index c8471719c..ba6fc6df4 100644
+--- a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h
++++ b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h
+@@ -25,7 +25,11 @@
+
+ #pragma once
+
++#if __has_include(<CoreML/CoreML.h>)
+ #import <CoreML/CoreML.h>
++#else
++@class MLCPUComputeDevice, MLGPUComputeDevice;
++#endif
+ #import <wtf/SoftLinking.h>
+
+ SOFT_LINK_FRAMEWORK_FOR_HEADER(PAL, CoreML)
+diff --git a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm
+index df2ece895..7f565fbdb 100644
+--- a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm
++++ b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm
+@@ -25,7 +25,11 @@
+
+ #import "config.h"
+
++#if __has_include(<CoreML/CoreML.h>)
+ #import <CoreML/CoreML.h>
++#else
++@class MLCPUComputeDevice, MLGPUComputeDevice;
++#endif
+ #import <wtf/SoftLinking.h>
+
+ SOFT_LINK_FRAMEWORK_FOR_SOURCE_WITH_EXPORT(PAL, CoreML, PAL_EXPORT)
