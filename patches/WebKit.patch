@@ -1,6 +1,77 @@
 Firox changes to src/external/WebKit
 Upstream: https://github.com/darlinghq/darling-webkit.git @ 7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da
 Apply inside src/external/WebKit (tools/firox-patches apply does it for every patch).
+diff --git a/Source/WTF/wtf/PlatformHave.h b/Source/WTF/wtf/PlatformHave.h
+index 1581c907d..7679df432 100644
+--- a/Source/WTF/wtf/PlatformHave.h
++++ b/Source/WTF/wtf/PlatformHave.h
+@@ -582,7 +582,7 @@
+ #define HAVE_NEAR_FIELD 1
+ #endif
+
+-#if PLATFORM(COCOA)
++#if PLATFORM(COCOA) && !defined(DARLING)
+ #define HAVE_OS_SIGNPOST 1
+ #endif
+
+diff --git a/Source/WTF/wtf/cocoa/LanguageCocoa.mm b/Source/WTF/wtf/cocoa/LanguageCocoa.mm
+index 35efb70a3..13b9f0b02 100644
+--- a/Source/WTF/wtf/cocoa/LanguageCocoa.mm
++++ b/Source/WTF/wtf/cocoa/LanguageCocoa.mm
+@@ -60,8 +60,8 @@ LocaleComponents parseLocale(const String& localeIdentifier)
+
+     return {
+         locale.get().languageCode,
+-        locale.get().scriptCode,
+-        locale.get().countryCode
++        [locale.get() objectForKey:NSLocaleScriptCode],
++        [locale.get() objectForKey:NSLocaleCountryCode]
+     };
+ }
+
+diff --git a/Source/WTF/wtf/cocoa/TollFreeBridging.h b/Source/WTF/wtf/cocoa/TollFreeBridging.h
+index dfe658b6e..1ee3fa9cb 100644
+--- a/Source/WTF/wtf/cocoa/TollFreeBridging.h
++++ b/Source/WTF/wtf/cocoa/TollFreeBridging.h
+@@ -27,6 +27,7 @@
+
+ #ifdef __OBJC__
+ #import <CoreFoundation/CoreFoundation.h>
++#import <CoreFoundation/CFFileSecurity.h>
+ #import <CoreText/CTFont.h>
+ #import <Foundation/Foundation.h>
+ #import <wtf/spi/cocoa/IOSurfaceSPI.h>
+diff --git a/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm b/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm
+index 859edd67f..4b5638407 100644
+--- a/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm
++++ b/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm
+@@ -171,7 +171,12 @@ void LibraryPathDiagnosticsLogger::logDynamicLibraryInfo(const String& installNa
+     if (!handle)
+         return;
+
++#if defined(DARLING)
++    auto imageHeader = reinterpret_cast<decltype(&_dyld_get_dlopen_image_header)>(dlsym(RTLD_DEFAULT, "_dyld_get_dlopen_image_header"));
++    const struct mach_header *header = imageHeader ? imageHeader(handle) : nullptr;
++#else
+     const struct mach_header *header = _dyld_get_dlopen_image_header(handle);
++#endif
+     if (!header) {
+         logError("Unable to locate mach header for %s", installName.utf8().data());
+         return;
+diff --git a/Source/WTF/wtf/spi/darwin/XPCSPI.h b/Source/WTF/wtf/spi/darwin/XPCSPI.h
+index 4bb236e32..54be5095a 100644
+--- a/Source/WTF/wtf/spi/darwin/XPCSPI.h
++++ b/Source/WTF/wtf/spi/darwin/XPCSPI.h
+@@ -143,7 +143,9 @@ WTF_EXTERN_C_END
+ WTF_EXTERN_C_BEGIN
+
+ extern const char * const XPC_ACTIVITY_RANDOM_INITIAL_DELAY;
++#if !defined(DARLING)
+ extern const char * const XPC_ACTIVITY_REQUIRE_NETWORK_CONNECTIVITY;
++#endif
+
+ #if HAVE(XPC_CONNECTION_COPY_INVALIDATION_REASON)
+ extern char * xpc_connection_copy_invalidation_reason(xpc_connection_t connection);
 diff --git a/Source/WTF/wtf/text/TextStream.h b/Source/WTF/wtf/text/TextStream.h
 index 48c08daa4..d38a13139 100644
 --- a/Source/WTF/wtf/text/TextStream.h
@@ -16,6 +87,20 @@ index 48c08daa4..d38a13139 100644
  namespace WTF {
  
  class Seconds;
+diff --git a/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h b/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h
+index 241da2242..99dc956b6 100644
+--- a/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h
++++ b/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h
+@@ -24,6 +24,9 @@
+
+ #if PLATFORM(COCOA)
+ #include <CoreFoundation/CoreFoundation.h>
++#if defined(DARLING)
++#include <CoreFoundation/CFStringTokenizer.h>
++#endif
+ #endif
+
+ #include <wtf/Platform.h>
 diff --git a/Source/WebKit/PlatformMac.cmake b/Source/WebKit/PlatformMac.cmake
 index 141b3e483..77d46dfa3 100644
 --- a/Source/WebKit/PlatformMac.cmake
@@ -227,28 +312,29 @@ index 5d753ffe6..7980fd788 100644
          link = os.path.join(root, name.lstrip("/"))
          os.makedirs(os.path.dirname(link), exist_ok=True)
 diff --git a/darling/toolchain.cmake.in b/darling/toolchain.cmake.in
-index c8b6b5860..24217f4f4 100644
+index c8b6b5860..3b47b124e 100644
 --- a/darling/toolchain.cmake.in
 +++ b/darling/toolchain.cmake.in
 @@ -21,7 +21,7 @@ set(CMAKE_ASM_COMPILER "@CMAKE_C_COMPILER@")
- 
+
  set(CMAKE_AR "@DARLING_CCTOOLS@/ar/@APPLE_TARGET_TRIPLET_PRIMARY@-ar")
  set(CMAKE_RANLIB "@DARLING_CCTOOLS@/ar/@APPLE_TARGET_TRIPLET_PRIMARY@-ranlib")
 -set(CMAKE_INSTALL_NAME_TOOL "@DARLING_CCTOOLS@/misc/@APPLE_TARGET_TRIPLET_PRIMARY@-install_name_tool")
 +set(CMAKE_INSTALL_NAME_TOOL "@DARLING_INSTALL_NAME_TOOL@")
  set(CMAKE_LIPO "@DARLING_CCTOOLS@/misc/lipo")
- 
+
  # The SDK's umbrella frameworks keep their subframeworks in Frameworks/;
-@@ -33,7 +33,7 @@ foreach (_umbrella IN LISTS _darling_umbrellas)
+@@ -33,7 +33,8 @@ foreach (_umbrella IN LISTS _darling_umbrellas)
  endforeach ()
- 
+
  set(_darling_cxx "-nostdinc++ -isystem @DARLING_LIBCXX_INCLUDE@ -isystem @DARLING_LIBCXXABI_INCLUDE@")
 -set(_darling_slice "@DARLING_WEBKIT_ARCH_FLAGS@")
-+set(_darling_slice "-DDARLING @DARLING_WEBKIT_ARCH_FLAGS@")
++# Darling's BSD headers select the macOS symbol aliases with this define.
++set(_darling_slice "-DDARLING -DPLATFORM_MacOSX @DARLING_WEBKIT_ARCH_FLAGS@")
  foreach (lang C OBJC ASM)
      set(CMAKE_${lang}_FLAGS_INIT "${_darling_slice} ${_darling_frameworks}")
  endforeach ()
-@@ -46,7 +46,7 @@ set(CMAKE_OBJCXX_FLAGS_INIT "${_darling_slice} ${_darling_cxx} ${_darling_framew
+@@ -46,7 +47,7 @@ set(CMAKE_OBJCXX_FLAGS_INIT "${_darling_slice} ${_darling_cxx} ${_darling_framew
  # ld64 looks in the root's /System/Library/Frameworks by itself; private
  # frameworks (CoreUI, ...) need their directory named, which it also looks up
  # under the root.
@@ -257,8 +343,8 @@ index c8b6b5860..24217f4f4 100644
  set(CMAKE_EXE_LINKER_FLAGS_INIT "${_darling_link}")
  # the frameworks' current and compatibility versions
  set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_darling_link} @DARLING_WEBKIT_VERSION_FLAGS@")
-@@ -57,7 +57,7 @@ set(CMAKE_MACOSX_FRAMEWORK_LINKER_FLAGS "${_darling_link} @DARLING_WEBKIT_VERSIO
- 
+@@ -57,7 +58,7 @@ set(CMAKE_MACOSX_FRAMEWORK_LINKER_FLAGS "${_darling_link} @DARLING_WEBKIT_VERSIO
+
  # Headers come from the SDK, libraries and frameworks from the link root;
  # programs (ruby, perl, gperf, ...) from the host.
 -set(CMAKE_FIND_ROOT_PATH "${CMAKE_OSX_SYSROOT}" "@DARLING_LINK_ROOT@")
