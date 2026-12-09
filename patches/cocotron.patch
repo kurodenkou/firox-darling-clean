@@ -10614,10 +10614,10 @@ index 19c565903be1e720e91accad78f3a0a45ab56ca8..90fd1745c112578b49e3caf3c8ec6b7f
  
  @end
 diff --git a/AppKit/NSTextInput.m b/AppKit/NSTextInput.m
-index 9177a986fa6d583127c47eefd0289c153f5b6ccd..a491207b6a17c7d5ae51edb7f6fadaf0979af34b 100644
+index 9177a986f..16c3601b5 100644
 --- a/AppKit/NSTextInput.m
 +++ b/AppKit/NSTextInput.m
-@@ -1,5 +1,13 @@
+@@ -1,10 +1,68 @@
  #include <AppKit/NSTextInput.h>
  #include <AppKit/NSTextInput_Internal.h>
 +#import <AppKit/NSApplication.h>
@@ -10631,7 +10631,8 @@ index 9177a986fa6d583127c47eefd0289c153f5b6ccd..a491207b6a17c7d5ae51edb7f6fadaf0
  
  NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NSTextInputContextKeyboardSelectionDidChangeNotification";
  
-@@ -7,4 +15,53 @@ NSString *const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacem
+ NSString *const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacementRangeAttributeName";
++NSString *const NSTextInsertionUndoableAttributeName = @"NSTextInsertionUndoableAttributeName";
  
  @implementation NSTextInputContext
  
@@ -19457,10 +19458,10 @@ index 1b903db9b2052fe3e9c3abeaaa698e3240614db4..b0dbd67820cb214680599c700d6efb71
  
  @end
 diff --git a/AppKit/include/AppKit/NSTextInput.h b/AppKit/include/AppKit/NSTextInput.h
-index c9dfd7c78763ea5f737aefde280217e806b99bdd..a5cc67f699d2ebc2acd695dc4d7a87db985c27b6 100644
+index c9dfd7c78..9913e6690 100644
 --- a/AppKit/include/AppKit/NSTextInput.h
 +++ b/AppKit/include/AppKit/NSTextInput.h
-@@ -20,11 +20,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -20,11 +20,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <Foundation/NSRange.h>
  #import <Foundation/NSObject.h>
  #import <AppKit/AppKitExport.h>
@@ -19471,6 +19472,8 @@ index c9dfd7c78763ea5f737aefde280217e806b99bdd..a5cc67f699d2ebc2acd695dc4d7a87db
  
 -@interface NSTextInputContext : NSObject
 +APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification;
++APPKIT_EXPORT NSString *const NSTextInputReplacementRangeAttributeName;
++APPKIT_EXPORT NSString *const NSTextInsertionUndoableAttributeName;
  
 +@interface NSTextInputContext : NSObject {
 +@private

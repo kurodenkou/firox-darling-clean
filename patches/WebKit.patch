@@ -1128,3 +1128,19 @@ index 72094e438..6bd976d47 100644
  typedef PlatformPath* PlatformPathPtr;
  #elif USE(CAIRO)
  typedef cairo_t* PlatformPathPtr;
+diff --git a/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h b/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h
+index e8f5e1ab3..bc2c0243c 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h
+@@ -62,7 +62,11 @@ DECLARE_SYSTEM_HEADER
+ 
+ #endif // USE(APPLE_INTERNAL_SDK)
+ 
++#if defined(DARLING)
++#import <AppKit/NSTextInput.h>
++#else
+ APPKIT_EXTERN NSString *NSTextInsertionUndoableAttributeName;
+ APPKIT_EXTERN NSString *NSTextInputReplacementRangeAttributeName;
++#endif
+ 
+ #endif // PLATFORM(MAC)
