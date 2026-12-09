@@ -24486,17 +24486,20 @@ index 2a43beaca5ad0be1ccb791191f4208b605914b87..61513fee9f0faf8b7ec26ccd17ec4bfc
 +@property CGFloat lineWidth;
  @end
 diff --git a/QuartzCore/include/QuartzCore/CATransform3D.h b/QuartzCore/include/QuartzCore/CATransform3D.h
-index 29df93bba..1149c7ad0 100644
+index 29df93bba..b38287618 100644
 --- a/QuartzCore/include/QuartzCore/CATransform3D.h
 +++ b/QuartzCore/include/QuartzCore/CATransform3D.h
-@@ -1,5 +1,7 @@
+@@ -1,7 +1,9 @@
 
  #import <QuartzCore/CABase.h>
 +#import <CoreGraphics/CGGeometry.h>
 +#include <stdbool.h>
 
- typedef struct {
+-typedef struct {
++typedef struct CATransform3D {
      CGFloat m11, m12, m13, m14;
+     CGFloat m21, m22, m23, m24;
+     CGFloat m31, m32, m33, m34;
 @@ -9,3 +11,11 @@ typedef struct {
  } CATransform3D;
 
@@ -34412,3 +34415,16 @@ index fab347297..2017c7368 100644
  {
      kCTRunStatusNoStatus = 0,
      kCTRunStatusRightToLeft = (1 << 0),
+diff --git a/CoreGraphics/include/CoreGraphics/CGAffineTransform.h b/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
+index 22400c3a6..863e7c495 100644
+--- a/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
++++ b/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
+@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <CoreGraphics/CGGeometry.h>
+ #import <CoreGraphics/CoreGraphicsExport.h>
+
+-typedef struct {
++typedef struct CGAffineTransform {
+     CGFloat a;
+     CGFloat b;
+     CGFloat c;

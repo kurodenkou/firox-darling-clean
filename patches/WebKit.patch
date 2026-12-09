@@ -626,3 +626,334 @@ index be4f50ade..c077b60b9 100644
  }
 
  } // namespace WebCore
+diff --git a/Source/WebCore/accessibility/AXCoreObject.h b/Source/WebCore/accessibility/AXCoreObject.h
+index a32986b90..ddea6ba21 100644
+--- a/Source/WebCore/accessibility/AXCoreObject.h
++++ b/Source/WebCore/accessibility/AXCoreObject.h
+@@ -67,7 +67,11 @@ typedef WebAccessibilityObjectWrapper AccessibilityObjectWrapper;
+ typedef struct _NSRange NSRange;
+ typedef const struct __AXTextMarker* AXTextMarkerRef;
+ typedef const struct __AXTextMarkerRange* AXTextMarkerRangeRef;
++#if defined(DARLING)
++#include <CoreText/CTFont.h>
++#else
+ typedef const struct __CTFont* CTFontRef;
++#endif
+ OBJC_CLASS NSAttributedString;
+ OBJC_CLASS NSMutableAttributedString;
+ #elif USE(ATSPI)
+diff --git a/Source/WebCore/platform/DragImage.h b/Source/WebCore/platform/DragImage.h
+index b85f7570d..2c6e846c1 100644
+--- a/Source/WebCore/platform/DragImage.h
++++ b/Source/WebCore/platform/DragImage.h
+@@ -36,7 +36,11 @@
+ #include <wtf/Platform.h>
+ #if PLATFORM(IOS_FAMILY)
+ #include <wtf/RetainPtr.h>
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage *CGImageRef;
++#endif
+ #elif PLATFORM(MAC)
+ #include <wtf/RetainPtr.h>
+ OBJC_CLASS NSImage;
+diff --git a/Source/WebCore/platform/PlatformScreen.h b/Source/WebCore/platform/PlatformScreen.h
+index 4566e5537..8713981d9 100644
+--- a/Source/WebCore/platform/PlatformScreen.h
++++ b/Source/WebCore/platform/PlatformScreen.h
+@@ -42,8 +42,12 @@ OBJC_CLASS UIScreen;
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGColorSpace.h>
++#else
+ typedef struct CGColorSpace *CGColorSpaceRef;
+ #endif
++#endif
+
+ // X11 headers define a bunch of macros with common terms, interfering with WebCore and WTF enum values.
+ // As a workaround, we explicitly undef them here.
+diff --git a/Source/WebCore/platform/graphics/Color.h b/Source/WebCore/platform/graphics/Color.h
+index 5c1f84e1f..31922b157 100644
+--- a/Source/WebCore/platform/graphics/Color.h
++++ b/Source/WebCore/platform/graphics/Color.h
+@@ -53,8 +53,12 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGColor.h>
++#else
+ typedef struct CGColor* CGColorRef;
+ #endif
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/FontCustomPlatformData.h b/Source/WebCore/platform/graphics/FontCustomPlatformData.h
+index 8ebb91aa2..8c8cb6cd7 100644
+--- a/Source/WebCore/platform/graphics/FontCustomPlatformData.h
++++ b/Source/WebCore/platform/graphics/FontCustomPlatformData.h
+@@ -39,7 +39,11 @@
+ #include <wtf/RetainPtr.h>
+
+ typedef struct CGFont* CGFontRef;
++#if defined(DARLING)
++#include <CoreText/CTFontDescriptor.h>
++#else
+ typedef const struct __CTFontDescriptor* CTFontDescriptorRef;
++#endif
+ #elif USE(CAIRO)
+ #include "RefPtrCairo.h"
+
+diff --git a/Source/WebCore/platform/graphics/FontPlatformData.h b/Source/WebCore/platform/graphics/FontPlatformData.h
+index e63d521cc..4b8df78da 100644
+--- a/Source/WebCore/platform/graphics/FontPlatformData.h
++++ b/Source/WebCore/platform/graphics/FontPlatformData.h
+@@ -64,8 +64,12 @@ OBJC_CLASS NSFont;
+
+ #if USE(CORE_TEXT)
+ #include <pal/spi/cf/CoreTextSPI.h>
++#if defined(DARLING)
++#include <CoreText/CTFont.h>
++#else
+ typedef const struct __CTFont* CTFontRef;
+ #endif
++#endif
+
+ #if USE(CG)
+ #include <CoreGraphics/CoreGraphics.h>
+diff --git a/Source/WebCore/platform/graphics/Gradient.h b/Source/WebCore/platform/graphics/Gradient.h
+index 01e066e4d..a68b5a420 100644
+--- a/Source/WebCore/platform/graphics/Gradient.h
++++ b/Source/WebCore/platform/graphics/Gradient.h
+@@ -47,8 +47,12 @@
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext* CGContextRef;
+ #endif
++#endif
+
+ #if USE(CAIRO)
+ typedef struct _cairo_pattern cairo_pattern_t;
+diff --git a/Source/WebCore/platform/graphics/ImageTypes.h b/Source/WebCore/platform/graphics/ImageTypes.h
+index 401b175a7..df10ec877 100644
+--- a/Source/WebCore/platform/graphics/ImageTypes.h
++++ b/Source/WebCore/platform/graphics/ImageTypes.h
+@@ -26,8 +26,12 @@
+ #pragma once
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <ImageIO/CGImageSource.h>
++#else
+ typedef struct CGImageSource* CGImageSourceRef;
+ #endif
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/Pattern.h b/Source/WebCore/platform/graphics/Pattern.h
+index 370488c64..b7fbcd88e 100644
+--- a/Source/WebCore/platform/graphics/Pattern.h
++++ b/Source/WebCore/platform/graphics/Pattern.h
+@@ -34,7 +34,11 @@
+ #include <wtf/RefCounted.h>
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGPattern.h>
++#else
+ typedef struct CGPattern* CGPatternRef;
++#endif
+ typedef RetainPtr<CGPatternRef> PlatformPatternPtr;
+ #elif USE(CAIRO)
+ typedef struct _cairo_pattern cairo_pattern_t;
+diff --git a/Source/WebCore/platform/graphics/PlatformColorSpace.h b/Source/WebCore/platform/graphics/PlatformColorSpace.h
+index 803811efe..230427a0c 100644
+--- a/Source/WebCore/platform/graphics/PlatformColorSpace.h
++++ b/Source/WebCore/platform/graphics/PlatformColorSpace.h
+@@ -27,7 +27,11 @@
+
+ #if USE(CG)
+ #include <wtf/RetainPtr.h>
++#if defined(DARLING)
++#include <CoreGraphics/CGColorSpace.h>
++#else
+ typedef struct CGColorSpace* CGColorSpaceRef;
++#endif
+ #elif USE(SKIA)
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #include <skia/core/SkColorSpace.h>
+diff --git a/Source/WebCore/platform/graphics/PlatformGraphicsContext.h b/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
+index a388083d2..d1afacfe7 100644
+--- a/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
++++ b/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
+@@ -36,7 +36,11 @@ typedef unsigned char UInt8;
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++using PlatformGraphicsContext = struct O2Context;
++#else
+ using PlatformGraphicsContext = struct CGContext;
++#endif
+ #elif USE(CAIRO)
+ namespace WebCore {
+ class GraphicsContextCairo;
+diff --git a/Source/WebCore/platform/graphics/PlatformImage.h b/Source/WebCore/platform/graphics/PlatformImage.h
+index bfec7161a..160028013 100644
+--- a/Source/WebCore/platform/graphics/PlatformImage.h
++++ b/Source/WebCore/platform/graphics/PlatformImage.h
+@@ -29,7 +29,11 @@
+
+ #if USE(CG)
+ #include <wtf/RetainPtr.h>
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage* CGImageRef;
++#endif
+ #elif USE(CAIRO)
+ #include "RefPtrCairo.h"
+ #elif USE(SKIA)
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h
+index ca7bda6ab..0a77c9deb 100644
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h
+@@ -55,7 +55,11 @@ OBJC_CLASS WebCoreAVFLoaderDelegate;
+ OBJC_CLASS WebCoreAVFMovieObserver;
+ OBJC_CLASS WebCoreAVFPullDelegate;
+
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage *CGImageRef;
++#endif
+ typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVPixelBufferRef;
+ typedef struct OpaqueFigVideoTarget *FigVideoTargetRef;
+ typedef NSString *AVMediaCharacteristic;
+diff --git a/Source/WebCore/platform/graphics/ca/PlatformCALayer.h b/Source/WebCore/platform/graphics/ca/PlatformCALayer.h
+index 08579a3ef..a1ab3994f 100644
+--- a/Source/WebCore/platform/graphics/ca/PlatformCALayer.h
++++ b/Source/WebCore/platform/graphics/ca/PlatformCALayer.h
+@@ -40,7 +40,11 @@
+
+ OBJC_CLASS AVPlayerLayer;
+
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext *CGContextRef;
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/ca/TileGrid.h b/Source/WebCore/platform/graphics/ca/TileGrid.h
+index 895b6b7ec..f7ba1db2a 100644
+--- a/Source/WebCore/platform/graphics/ca/TileGrid.h
++++ b/Source/WebCore/platform/graphics/ca/TileGrid.h
+@@ -42,8 +42,12 @@
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext *CGContextRef;
+ #endif
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/cg/PathCG.h b/Source/WebCore/platform/graphics/cg/PathCG.h
+index c6ef43f56..7994ed57e 100644
+--- a/Source/WebCore/platform/graphics/cg/PathCG.h
++++ b/Source/WebCore/platform/graphics/cg/PathCG.h
+@@ -33,7 +33,11 @@
+ #include <wtf/Function.h>
+ #include <wtf/TZoneMalloc.h>
+
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext* CGContextRef;
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h b/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h
+index 3294d8788..dfd6fc911 100644
+--- a/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h
++++ b/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h
+@@ -27,7 +27,11 @@
+
+ #include <wtf/RetainPtr.h>
+
++#if defined(DARLING)
++#include <CoreText/CTFontDescriptor.h>
++#else
+ typedef const struct __CTFontDescriptor* CTFontDescriptorRef;
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h b/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h
+index 03479f792..45d329a5d 100644
+--- a/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h
++++ b/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h
+@@ -30,7 +30,11 @@
+ #include <wtf/Platform.h>
+ #include <wtf/RetainPtr.h>
+
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage *CGImageRef;
++#endif
+ typedef struct OpaqueVTPixelTransferSession* VTPixelTransferSessionRef;
+ typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVPixelBufferRef;
+ typedef struct __CVPixelBufferPool *CVPixelBufferPoolRef;
+diff --git a/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h b/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h
+index a4d15f815..ca29697de 100644
+--- a/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h
++++ b/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h
+@@ -28,8 +28,16 @@
+ #include <wtf/RetainPtr.h>
+ #include <wtf/TZoneMalloc.h>
+
++#if defined(DARLING)
++#include <CoreGraphics/CGColorSpace.h>
++#else
+ typedef struct CGColorSpace *CGColorSpaceRef;
++#endif
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage* CGImageRef;
++#endif
+ typedef struct OpaqueVTPixelBufferConformer* VTPixelBufferConformerRef;
+ typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVPixelBufferRef;
+
+diff --git a/Source/WebCore/rendering/AttachmentLayout.h b/Source/WebCore/rendering/AttachmentLayout.h
+index be9dd3289..18e949e52 100644
+--- a/Source/WebCore/rendering/AttachmentLayout.h
++++ b/Source/WebCore/rendering/AttachmentLayout.h
+@@ -33,7 +33,11 @@
+
+ OBJC_CLASS NSDictionary;
+
++#if defined(DARLING)
++#include <CoreText/CTFont.h>
++#else
+ typedef const struct __CTFont* CTFontRef;
++#endif
+ typedef const struct __CTLine * CTLineRef;
+
+ namespace WebCore {
