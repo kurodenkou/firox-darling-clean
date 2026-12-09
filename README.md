@@ -62,6 +62,16 @@ callbacks, set `BOXARM_NO_FASTMEM=1`. Use a thin ARM64 Sublime executable
 to exercise BoxArm on x86-64 hosts. Darling normally selects the native
 x86-64 slice from a universal Sublime executable on those hosts.
 
+Native Intel macOS apps can select the Wayland backend with
+`DARLING_APPKIT_BACKEND=wayland` in the app environment. The container needs
+access to the compositor socket and the app needs `WAYLAND_DISPLAY` and
+`XDG_RUNTIME_DIR`. ARM64 apps under BoxArm use the X11 backend.
+
+Set `DARLING_APPLE_WEBKIT=1` when running `rpm/build-fedora45.sh` to build the
+optional `darling-webkit` RPM from upstream's Apple WebKit sources. This
+build also uses upstream JavaScriptCore and libc++ 19. The standard Fedora
+build uses Firox's WebKitGTK backend.
+
 The rest of this README is upstream's.
 
 ![Darling logo](https://darlinghq.org/img/darling250.png)
