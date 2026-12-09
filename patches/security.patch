@@ -3,7 +3,7 @@ Upstream: https://github.com/darlinghq/darling-security.git @ 3cfffcf2c5b5900169
 Apply inside src/external/security (tools/firox-patches apply does it for every patch).
 
 diff --git a/OSX/CMakeLists.txt b/OSX/CMakeLists.txt
-index 6d257decbcc453d959e50046c09142d2625b53e1..f42a1ee9a346e2e401d89547a2b83a802ecccff8 100644
+index 6d257dec..f42a1ee9 100644
 --- a/OSX/CMakeLists.txt
 +++ b/OSX/CMakeLists.txt
 @@ -62,6 +62,20 @@ set(EXP_IN_FLAGS ${EXP_IN_FLAGS} ${DirOpts})
@@ -128,3 +128,11 @@ index 6d257decbcc453d959e50046c09142d2625b53e1..f42a1ee9a346e2e401d89547a2b83a80
 +    )
 +    target_link_libraries(Security_arm64_firstpass PRIVATE ${security_static_libraries} DER aks pam_arm64 commonCrypto_arm64)
 +endif ()
+diff --git a/darling/include/macOS/Security/SecAsn1Templates.h b/darling/include/macOS/Security/SecAsn1Templates.h
+new file mode 120000
+index 00000000..39c8c3d6
+--- /dev/null
++++ b/darling/include/macOS/Security/SecAsn1Templates.h
+@@ -0,0 +1 @@
++../../../../OSX/libsecurity_asn1/lib/SecAsn1Templates.h
+\ No newline at end of file
