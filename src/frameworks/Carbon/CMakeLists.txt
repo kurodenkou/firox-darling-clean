@@ -81,5 +81,8 @@ if (BUILD_TARGET_ARM64)
         CoreFoundation_arm64_firstpass HIToolbox_arm64)
     target_link_options(Carbon_arm64_firstpass PRIVATE
         -Wl,-flat_namespace -Wl,-undefined,suppress
-        "-Wl,-reexport_library,$<TARGET_FILE:HIToolbox_arm64>")
+        "-Wl,-reexport_library,$<TARGET_FILE:HIToolbox_arm64>"
+        # ld64 follows HIToolbox's CoreGraphics dependency and then IOKit.
+        "-Wl,-dylib_file,/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics:$<TARGET_FILE:CoreGraphics_arm64_firstpass>"
+        "-Wl,-dylib_file,/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit:$<TARGET_FILE:IOKit_arm64_firstpass>")
 endif ()
