@@ -1,6 +1,37 @@
 Firox changes to src/external/WebKit
 Upstream: https://github.com/darlinghq/darling-webkit.git @ 7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da
 Apply inside src/external/WebKit (tools/firox-patches apply does it for every patch).
+diff --git a/Source/WebKit/PlatformMac.cmake b/Source/WebKit/PlatformMac.cmake
+index 141b3e483..77d46dfa3 100644
+--- a/Source/WebKit/PlatformMac.cmake
++++ b/Source/WebKit/PlatformMac.cmake
+@@ -15,7 +15,6 @@ find_library(QUARTZ_LIBRARY Quartz)
+ find_library(UNIFORMTYPEIDENTIFIERS_LIBRARY UniformTypeIdentifiers)
+ find_library(AVFOUNDATION_LIBRARY AVFoundation)
+ find_library(AVFAUDIO_LIBRARY AVFAudio HINTS ${AVFOUNDATION_LIBRARY}/Versions/*/Frameworks)
+-find_library(DEVICEIDENTITY_LIBRARY DeviceIdentity HINTS ${CMAKE_OSX_SYSROOT}/System/Library/PrivateFrameworks)
+ add_definitions(-iframework ${QUARTZ_LIBRARY}/Frameworks)
+ add_definitions(-iframework ${CARBON_LIBRARY}/Frameworks)
+ add_definitions(-iframework ${APPLICATIONSERVICES_LIBRARY}/Versions/Current/Frameworks)
+@@ -32,12 +31,17 @@ list(APPEND WebKit_PRIVATE_LIBRARIES
+     WebKitLegacy
+     ${APPLICATIONSERVICES_LIBRARY}
+     ${CORESERVICES_LIBRARY}
+-    ${DEVICEIDENTITY_LIBRARY}
+     ${NETWORK_LIBRARY}
+     ${SECURITYINTERFACE_LIBRARY}
+     ${UNIFORMTYPEIDENTIFIERS_LIBRARY}
+ )
+ 
++# Darling's WebKit configuration has no DeviceIdentity calls.
++if (NOT DARLING)
++    find_library(DEVICEIDENTITY_LIBRARY DeviceIdentity HINTS ${CMAKE_OSX_SYSROOT}/System/Library/PrivateFrameworks)
++    list(APPEND WebKit_PRIVATE_LIBRARIES ${DEVICEIDENTITY_LIBRARY})
++endif ()
++
+ if (AVFAUDIO_LIBRARY)
+     list(APPEND WebKit_LIBRARIES ${AVFAUDIO_LIBRARY})
+ endif ()
 diff --git a/darling/CMakeLists.txt b/darling/CMakeLists.txt
 index 891e11e97..12ae88819 100644
 --- a/darling/CMakeLists.txt

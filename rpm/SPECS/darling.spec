@@ -43,6 +43,7 @@ BuildRequires:  vulkan-headers llvm-devel libcap-devel bash vulkan-loader-devel
 BuildRequires:  wayland-devel wayland-protocols-devel libxkbcommon-devel
 %if %{with apple_webkit}
 BuildRequires:  ruby ruby-default-gems gperf unifdef llvm
+BuildRequires:  perl(English) perl(FindBin) perl(JSON::PP)
 %endif
 
 BuildRequires: lld libX11-devel gcc gcc-c++ boost-devel fmt-devel libXi-devel gawk xz
