@@ -67,6 +67,9 @@ build() {
     git lfs install --local
     git lfs pull
     git submodule update --init --recursive
+    if [[ $apple_webkit == 1 ]]; then
+      git -C src/external/webkit-runtime/icu lfs pull --include=darling/data/icudt78l.dat.xz
+    fi
     printf 'Source commit: '
     git rev-parse HEAD
     bash tools/firox-patches apply

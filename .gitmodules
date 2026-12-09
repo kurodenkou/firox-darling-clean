@@ -469,3 +469,6 @@
 [submodule "src/external/webkit-runtime/libcxxabi"]
 	path = src/external/webkit-runtime/libcxxabi
 	url = https://github.com/darlinghq/darling-libcxxabi.git
+[submodule "src/external/webkit-runtime/icu"]
+	path = src/external/webkit-runtime/icu
+	url = https://github.com/darlinghq/darling-icu.git

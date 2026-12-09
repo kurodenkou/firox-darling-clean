@@ -1,0 +1,30 @@
+Firox changes to src/external/webkit-runtime/icu
+Upstream: https://github.com/darlinghq/darling-icu.git @ 89b3618a521950763c46a3cea07c4e36e0cb3baf
+Apply inside src/external/webkit-runtime/icu (tools/firox-patches apply does it for every patch).
+
+diff --git a/darling/CMakeLists.txt b/darling/CMakeLists.txt
+index 8b376d70..8a057a4c 100644
+--- a/darling/CMakeLists.txt
++++ b/darling/CMakeLists.txt
+@@ -48,9 +48,21 @@ include_directories(BEFORE
+
+ include(icucore_sources.cmake)
+
++if (BUILD_TARGET_ARM64)
++	add_library(icucore_arm64_obj OBJECT ${icucore_SRCS})
++	target_compile_options(icucore_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
++endif ()
++
+ set(DYLIB_INSTALL_NAME "/usr/lib/libicucore.A.dylib")
+ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "78.1.0")
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(icucore_arm64_firstpass $<TARGET_OBJECTS:icucore_arm64_obj>)
++	target_link_options(icucore_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
++	add_darling_arm64_library(icucore_arm64 $<TARGET_OBJECTS:icucore_arm64_obj>)
++	target_link_libraries(icucore_arm64 PRIVATE system_arm64_firstpass cxx_arm64)
++endif ()
++
+ add_darling_library(icucore SHARED ${icucore_SRCS})
+ make_fat(icucore)
+ set_target_properties(icucore PROPERTIES OUTPUT_NAME "icucore.A")

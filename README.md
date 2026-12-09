@@ -69,7 +69,7 @@ access to the compositor socket and the app needs `WAYLAND_DISPLAY` and
 
 Set `DARLING_APPLE_WEBKIT=1` when running `rpm/build-fedora45.sh` to build the
 optional `darling-webkit` RPM from upstream's Apple WebKit sources. This
-build also uses upstream JavaScriptCore and libc++ 19. The standard Fedora
+build also uses upstream JavaScriptCore, ICU 78, and libc++ 19. The standard Fedora
 build uses Firox's WebKitGTK backend.
 
 The rest of this README is upstream's.
