@@ -693,21 +693,23 @@ index 5c1f84e1f..31922b157 100644
  namespace WebCore {
 
 diff --git a/Source/WebCore/platform/graphics/FontCustomPlatformData.h b/Source/WebCore/platform/graphics/FontCustomPlatformData.h
-index 8ebb91aa2..8c8cb6cd7 100644
+index 8ebb91aa2..7365a1ad4 100644
 --- a/Source/WebCore/platform/graphics/FontCustomPlatformData.h
 +++ b/Source/WebCore/platform/graphics/FontCustomPlatformData.h
-@@ -39,7 +39,11 @@
+@@ -38,8 +38,13 @@
+ #include <CoreFoundation/CFBase.h>
  #include <wtf/RetainPtr.h>
-
- typedef struct CGFont* CGFontRef;
+ 
 +#if defined(DARLING)
++#include <CoreGraphics/CGFont.h>
 +#include <CoreText/CTFontDescriptor.h>
 +#else
+ typedef struct CGFont* CGFontRef;
  typedef const struct __CTFontDescriptor* CTFontDescriptorRef;
 +#endif
  #elif USE(CAIRO)
  #include "RefPtrCairo.h"
-
+ 
 diff --git a/Source/WebCore/platform/graphics/FontPlatformData.h b/Source/WebCore/platform/graphics/FontPlatformData.h
 index e63d521cc..4b8df78da 100644
 --- a/Source/WebCore/platform/graphics/FontPlatformData.h
