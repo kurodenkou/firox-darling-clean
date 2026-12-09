@@ -15410,7 +15410,7 @@ index 5ae29bf41..ea4304236 100644
              [window propertyNotify: &ev->xproperty];
          }
 diff --git a/AppKit/X11.backend/X11Pasteboard.h b/AppKit/X11.backend/X11Pasteboard.h
-index 411903cc8..918b26d55 100644
+index 411903cc8..c0c4d107c 100644
 --- a/AppKit/X11.backend/X11Pasteboard.h
 +++ b/AppKit/X11.backend/X11Pasteboard.h
 @@ -20,6 +20,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
@@ -15421,7 +15421,7 @@ index 411903cc8..918b26d55 100644
  
  @interface X11Pasteboard : NSPasteboard {
      NSPasteboardName _name;
-@@ -30,14 +31,49 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+@@ -30,14 +31,54 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
      NSMutableDictionary<NSPasteboardType, NSData *> *_typeToData;
      NSMutableDictionary<NSPasteboardType, id<NSPasteboardTypeOwner>>
              *_typeToOwner;
@@ -15432,6 +15432,11 @@ index 411903cc8..918b26d55 100644
 -    enum { WAITING, SUCCESS, NONE } _selectionNotifyResult;
 +    Atom _incrAtom;
 +    Atom _targetsAtom;
++    Atom _textAtom;
++    Atom _utf8StringAtom;
++    // The property type of the last reply read, which for TEXT says what
++    // encoding the owner chose.
++    Atom _receivedType;
 +    Atom _awaitingTarget;
 +    NSArray<NSPasteboardType> *_remoteTypes;
 +    Window _remoteOwner;
@@ -15473,7 +15478,7 @@ index 411903cc8..918b26d55 100644
  - (void) selectionNotify: (XSelectionEvent *) event;
  - (void) selectionRequest: (XSelectionRequestEvent *) event;
 diff --git a/AppKit/X11.backend/X11Pasteboard.m b/AppKit/X11.backend/X11Pasteboard.m
-index 0e91a5d13..e0c536840 100644
+index 0e91a5d13..d55588829 100644
 --- a/AppKit/X11.backend/X11Pasteboard.m
 +++ b/AppKit/X11.backend/X11Pasteboard.m
 @@ -19,17 +19,71 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
@@ -15549,12 +15554,14 @@ index 0e91a5d13..e0c536840 100644
          name = @"CLIPBOARD";
      }
  
-@@ -49,21 +103,28 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -49,21 +103,33 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      _display = [x11Display display];
      _selectionName = XInternAtom(_display, [name UTF8String], False);
      _receivingProperty = XInternAtom(_display, "RECEIVING_PROPERTY", False);
 +    _incrAtom = XInternAtom(_display, "INCR", False);
 +    _targetsAtom = XInternAtom(_display, "TARGETS", False);
++    _textAtom = XInternAtom(_display, "TEXT", False);
++    _utf8StringAtom = XInternAtom(_display, "UTF8_STRING", False);
 +    _incrTransfers = [[NSMutableDictionary alloc] init];
  
      int screen = DefaultScreen(_display);
@@ -15563,6 +15570,9 @@ index 0e91a5d13..e0c536840 100644
 -    XSelectInput(_display, _window,
 -                 SelectionClear | SelectionRequest | SelectionNotify |
 -                         PropertyNotify);
++    // XSelectInput() takes event masks, not event types. The selection events
++    // are always delivered; PropertyNotify is what an INCR transfer into this
++    // window waits for, and it needs PropertyChangeMask.
 +    XSelectInput(_display, _window, PropertyChangeMask);
  
      [x11Display setWindow: self forID: _window];
@@ -15582,7 +15592,7 @@ index 0e91a5d13..e0c536840 100644
          // Already an owner.
          return;
      }
-@@ -72,34 +133,51 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -72,34 +138,52 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
                         CurrentTime); // FIXME: don't use CurrentTime
      XFlush(_display);
  
@@ -15616,7 +15626,8 @@ index 0e91a5d13..e0c536840 100644
 +    _changeCount++;
 +
 +    for (id owner in owners) {
-+        [owner pasteboardChangedOwner: self];
++        if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
++            [owner pasteboardChangedOwner: self];
 +    }
  
      return _changeCount;
@@ -15644,7 +15655,7 @@ index 0e91a5d13..e0c536840 100644
  }
  
  - (NSString *) name {
-@@ -107,15 +185,21 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -107,15 +191,21 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
  }
  
  - (void) dealloc {
@@ -15667,7 +15678,7 @@ index 0e91a5d13..e0c536840 100644
      return _changeCount;
  }
  
-@@ -123,6 +207,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -123,6 +213,24 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      [self giveUpSelectionOwner];
  }
  
@@ -15677,8 +15688,10 @@ index 0e91a5d13..e0c536840 100644
 +// return whether anybody took the event.
 ++ (BOOL) dispatchPropertyNotify: (XPropertyEvent *) event {
 +    for (X11Pasteboard *board in [nameToPboard allValues]) {
-+        if ([board respondsToSelector: @selector(propertyNotify:)]
-+                && board->_incrTransfers[[NSNumber numberWithUnsignedLong: event->window]] != nil
++        // The pasteboard whose own window this is has already seen the event.
++        if (board->_window == event->window)
++            continue;
++        if (board->_incrTransfers[[NSNumber numberWithUnsignedLong: event->window]] != nil
 +                && event->state == PropertyDelete) {
 +            [board propertyNotify: event];
 +            return YES;
@@ -15690,7 +15703,7 @@ index 0e91a5d13..e0c536840 100644
  + (NSArray<NSString *> *) targetsForType: (NSPasteboardType) type {
      if ([type isEqual: NSStringPboardType]) {
          return @[
-@@ -145,37 +245,248 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -145,37 +253,257 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      return target;
  }
  
@@ -15726,7 +15739,10 @@ index 0e91a5d13..e0c536840 100644
 -        // ???
 -        XFree(propValue);
 -        return nil;
-+    if (type != target) {
++    // TEXT lets the owner pick the encoding, and the property type says which.
++    _receivedType = type;
++    if (type != target && !(target == _textAtom &&
++                            (type == XA_STRING || type == _utf8StringAtom))) {
 +        // The bytes would be read as a flavour nobody asked for.
 +        NSLog(@"X11 pasteboard: the selection owner answered one target with the "
 +              "type of another");
@@ -15783,9 +15799,15 @@ index 0e91a5d13..e0c536840 100644
 +        if (remaining <= 0)
 +            return NO;
 +
++        // A PropertyNotify posts no NSEvent, so when the run loop's socket
++        // callback is the one that handles it, -nextEventMatchingMask: has
++        // nothing to return and would sleep until its date. Wait in short
++        // slices, as -receiveDataForTarget: does, so the next chunk is seen
++        // right away instead of after the whole remaining timeout.
++        NSTimeInterval slice = MIN(kSelectionPollInterval, remaining);
 +        [[NSDisplay currentDisplay]
 +                nextEventMatchingMask: NSAnyEventMask
-+                            untilDate: [NSDate dateWithTimeIntervalSinceNow: remaining]
++                            untilDate: [NSDate dateWithTimeIntervalSinceNow: slice]
 +                               inMode: NSDefaultRunLoopMode
 +                              dequeue: NO];
 +    }
@@ -15951,7 +15973,7 @@ index 0e91a5d13..e0c536840 100644
  - (NSData *) dataForType: (NSPasteboardType) type {
  
      if (_typeToOwner != nil) {
-@@ -185,21 +496,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -185,25 +513,44 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
          return _typeToData[type];
      }
  
@@ -15975,8 +15997,24 @@ index 0e91a5d13..e0c536840 100644
 +            + SelectionTimeout;
 +    for (NSString *target in [X11Pasteboard targetsForType: type]) {
 +        Atom targetAtom = XInternAtom(_display, [target UTF8String], False);
++        _receivedType = None;
 +        NSData *data = [self receiveDataForTarget: targetAtom format: 8
 +                                         deadline: deadline];
++        if (data == nil)
++            continue;
++        if (![type isEqual: NSStringPboardType])
++            return data;
++        // Text is kept as UTF-8. ICCCM's STRING is ISO Latin-1, and a TEXT
++        // reply is in whichever encoding its type names.
++        if (_receivedType == XA_STRING) {
++            NSString *text = [[[NSString alloc]
++                    initWithData: data
++                        encoding: NSISOLatin1StringEncoding] autorelease];
++            data = [text dataUsingEncoding: NSUTF8StringEncoding];
++        } else if (targetAtom == _textAtom && _receivedType != _utf8StringAtom) {
++            // COMPOUND_TEXT or something else we cannot decode.
++            continue;
++        }
 +        if (data != nil)
 +            return data;
      }
@@ -15986,7 +16024,13 @@ index 0e91a5d13..e0c536840 100644
  }
  
  - (NSString *) stringForType: (NSPasteboardType) type {
-@@ -219,7 +531,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     NSData *data = [self dataForType: type];
++    if (data == nil)
++        return nil;
+ 
+     NSStringEncoding encoding = NSUnicodeStringEncoding;
+     if ([type isEqual: NSStringPboardType]) {
+@@ -219,7 +566,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      [self ensureSelectionOwner];
      for (NSPasteboardType type in types) {
          [_typeToData removeObjectForKey: type];
@@ -16002,16 +16046,18 @@ index 0e91a5d13..e0c536840 100644
      }
      return _changeCount;
  }
-@@ -237,7 +556,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -237,7 +591,9 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      // because it might be the owner that is providing us
      // with this data.
      _typeToData[type] = data;
 -    // NOT SENT: [_typeToOwner[type] pasteboardChangedOwner: self];
-+    [_typeToOwner[type] pasteboardChangedOwner: self];
++    id previousOwner = _typeToOwner[type];
++    if ([previousOwner respondsToSelector: @selector(pasteboardChangedOwner:)])
++        [previousOwner pasteboardChangedOwner: self];
      [_typeToOwner removeObjectForKey: type];
      return YES;
  }
-@@ -251,17 +570,94 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -251,17 +607,94 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      return [self setData: data forType: type];
  }
  
@@ -16113,16 +16159,20 @@ index 0e91a5d13..e0c536840 100644
  }
  
  - (void) selectionRequest: (XSelectionRequestEvent *) event {
-@@ -272,7 +668,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -272,9 +705,10 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
        re->requestor = event->requestor;
        re->selection = event->selection;
        re->target = event->target;
 -      re->property = success ? event->property : None;
 +      re->property = success ? ((event->property == None) ? event->target : event->property) : None;
        re->time = event->time;
-       XSendEvent(_display, event->requestor, True, NoEventMask, &replyEvent);
+-      XSendEvent(_display, event->requestor, True, NoEventMask, &replyEvent);
++      // ICCCM 2.2: the SelectionNotify goes to the requestor alone (propagate False).
++      XSendEvent(_display, event->requestor, False, NoEventMask, &replyEvent);
        XFlush(_display);
-@@ -284,17 +680,27 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     };
+ 
+@@ -284,17 +718,27 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
      }
  
      char *rawTarget = XGetAtomName(_display, event->target);
@@ -16153,7 +16203,7 @@ index 0e91a5d13..e0c536840 100644
          size_t i = 0;
          for (NSPasteboardType type in types) {
              NSArray<NSString *> *ts = [X11Pasteboard targetsForType: type];
-@@ -303,14 +709,33 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -303,14 +747,33 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
              }
          }
          targets[i++] = event->target; // TARGETS itself
@@ -16189,17 +16239,38 @@ index 0e91a5d13..e0c536840 100644
      NSPasteboardType type = [X11Pasteboard typeForTarget: target];
  
      id<NSPasteboardTypeOwner> owner = _typeToOwner[type];
-@@ -322,16 +747,96 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -322,16 +785,137 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
          return;
      }
  
 -    // TODO: INCR
++    // Text is held as UTF-8. STRING promises ISO Latin-1, so text that does not
++    // fit is refused and the requestor can ask for UTF8_STRING instead; TEXT
++    // leaves the encoding to the owner, and the reply's type names it.
++    Atom replyType = event->target;
++    if ([type isEqual: NSStringPboardType]) {
++        if (event->target == XA_STRING) {
++            NSString *text = [[[NSString alloc]
++                    initWithData: data
++                        encoding: NSUTF8StringEncoding] autorelease];
++            data = [text dataUsingEncoding: NSISOLatin1StringEncoding];
++            if (data == nil) {
++                reply(NO);
++                return;
++            }
++        } else if (event->target == _textAtom) {
++            replyType = _utf8StringAtom;
++        }
++    }
++
 +    if ([data length] > MaximumPropertyBytes(_display)) {
 +        // ICCCM 2.7.2: more than fits in one property write, so hand it over as
 +        // INCR. The marker and the reply go out now; -propertyNotify: paces the
 +        // chunks from the requestor's acknowledgements, so nothing here waits on
 +        // the peer.
-+        [self startIncrementalTransferForRequest: event data: data];
++        [self startIncrementalTransferForRequest: event
++                                            type: replyType
++                                            data: data];
 +        reply(YES);
 +        return;
 +    }
@@ -16210,7 +16281,7 @@ index 0e91a5d13..e0c536840 100644
 +        reply(NO);
 +        return;
 +    }
-+    XChangeProperty(_display, event->requestor, targetProperty, event->target,
++    XChangeProperty(_display, event->requestor, targetProperty, replyType,
                      8, PropModeReplace, [data bytes], [data length]);
  
      reply(YES);
@@ -16234,7 +16305,6 @@ index 0e91a5d13..e0c536840 100644
 +        transfer->_property != event->atom)
 +        return;
 +
-+    [_incrTransfers removeObjectForKey: requestor];
 +    NSUInteger left = [transfer->_data length] - transfer->_offset;
 +    NSUInteger chunk = left > X11IncrChunkSize ? X11IncrChunkSize : left;
 +    if (chunk == 0) {
@@ -16244,13 +16314,29 @@ index 0e91a5d13..e0c536840 100644
 +        // receiver would wait for data that never comes.
 +        XChangeProperty(_display, event->window, event->atom, transfer->_type, 8,
 +                        PropModeReplace, NULL, 0);
++        [self stopWatchingRequestor: event->window];
++        // Releases the transfer; nothing of it is used past this point.
++        [_incrTransfers removeObjectForKey: requestor];
 +    } else {
 +        XChangeProperty(_display, event->window, event->atom, transfer->_type, 8,
 +                        PropModeReplace, [transfer->_data bytes] + transfer->_offset,
 +                        chunk);
++        // The transfer stays in the table until the terminator has been
++        // written: every chunk is asked for by its own deletion.
++        transfer->_offset += chunk;
 +    }
 +    XFlush(_display);
-+    [transfer release];
++}
++
++// A requestor that is one of this process's windows already selects what it
++// needs, and XSelectInput() would replace that mask rather than add to it.
++- (BOOL) isForeignWindow: (Window) window {
++    return [(X11Display *) [NSDisplay currentDisplay] windowForID: window] == nil;
++}
++
++- (void) stopWatchingRequestor: (Window) requestor {
++    if ([self isForeignWindow: requestor])
++        XSelectInput(_display, requestor, NoEventMask);
 +}
 +
 +// Start handing a selection over as INCR, because it is larger than one property
@@ -16258,23 +16344,28 @@ index 0e91a5d13..e0c536840 100644
 +// requestor's window; this only has to write the INCR marker the requestor is
 +// waiting for and subscribe to the deletions that pace it.
 +- (void) startIncrementalTransferForRequest: (XSelectionRequestEvent *) event
++                                       type: (Atom) type
 +                                       data: (NSData *) data {
 +    // ICCCM 2.7.2: the owner writes the property with type INCR and the total
 +    // length as its value, and the requestor then deletes the property to say it
 +    // is ready for a chunk. The length is what lets the requestor size its read,
 +    // so it is the payload here, not the atom.
++    // An obsolete requestor names no property; ICCCM 2.2 has the owner use the
++    // target atom as the property name then.
++    Atom property = (event->property == None) ? event->target : event->property;
 +    unsigned long length = (unsigned long) [data length];
-+    XChangeProperty(_display, event->requestor, event->property, _incrAtom, 32,
++    XChangeProperty(_display, event->requestor, property, _incrAtom, 32,
 +                    PropModeReplace, (unsigned char *) &length, 1);
 +
 +    // Deletions arrive as PropertyNotify on the requestor's window, which we do
 +    // not otherwise select for: it belongs to another client.
-+    XSelectInput(_display, event->requestor, PropertyChangeMask);
++    if ([self isForeignWindow: event->requestor])
++        XSelectInput(_display, event->requestor, PropertyChangeMask);
 +
 +    NSNumber *requestor = [NSNumber numberWithUnsignedLong: event->requestor];
 +    _incrTransfers[requestor] =
-+            [[[X11IncrTransfer alloc] initWithProperty: event->property
-+                                                   type: event->target
++            [[[X11IncrTransfer alloc] initWithProperty: property
++                                                   type: type
 +                                                   data: data] autorelease];
 +
 +    XFlush(_display);
