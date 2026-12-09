@@ -957,3 +957,16 @@ index be9dd3289..18e949e52 100644
  typedef const struct __CTLine * CTLineRef;
 
  namespace WebCore {
+diff --git a/Source/WebCore/editing/mac/UniversalAccessZoom.mm b/Source/WebCore/editing/mac/UniversalAccessZoom.mm
+index b002b237e..4502525e1 100644
+--- a/Source/WebCore/editing/mac/UniversalAccessZoom.mm
++++ b/Source/WebCore/editing/mac/UniversalAccessZoom.mm
+@@ -33,7 +33,7 @@ namespace WebCore {
+
+ void changeUniversalAccessZoomFocus(const IntRect& viewRect, const IntRect& selectionRect)
+ {
+-#if PLATFORM(MAC)
++#if PLATFORM(MAC) && !defined(DARLING)
+     if (!UAZoomEnabled())
+         return;
+

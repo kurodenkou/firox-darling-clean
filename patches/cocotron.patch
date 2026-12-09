@@ -198,7 +198,7 @@ index 393a1eb36..de6356c89 100644
 +		"wayland-cursor, xkbcommon and wayland-protocols headers and wayland-scanner)")
 +endif ()
 diff --git a/AppKit/NSAccessibility.m b/AppKit/NSAccessibility.m
-index 39d1b10454fd91343f876accf2a13781c5259c38..739e311d8cb244fa8ce1b42fc8acc89bd2795fe0 100644
+index 39d1b1045..e7f30bf74 100644
 --- a/AppKit/NSAccessibility.m
 +++ b/AppKit/NSAccessibility.m
 @@ -1,8 +1,50 @@
@@ -209,7 +209,7 @@ index 39d1b10454fd91343f876accf2a13781c5259c38..739e311d8cb244fa8ce1b42fc8acc89b
  #import <Foundation/NSString.h>
  #import <AppKit/NSAccessibilityConstants.h>
  #import <AppKit/NSView.h>
- 
+
 +@implementation NSAccessibilityCustomAction
 +
 +@synthesize name = _name, handler = _handler, selector = _selector;
@@ -252,23 +252,31 @@ index 39d1b10454fd91343f876accf2a13781c5259c38..739e311d8cb244fa8ce1b42fc8acc89b
  NSString *const NSAccessibilityChildrenAttribute =
          @"NSAccessibilityChildrenAttribute";
  NSString *const NSAccessibilityContentsAttribute =
-@@ -116,6 +158,7 @@ NSString *const NSAccessibilityVisibleNameKey =
- 
+@@ -23,6 +65,7 @@ NSString *const NSAccessibilityParentAttribute =
+ NSString *const NSAccessibilityPositionAttribute =
+         @"NSAccessibilityPositionAttribute";
+ NSString *const NSAccessibilityRoleAttribute = @"NSAccessibilityRoleAttribute";
++NSString *const NSAccessibilityRequiredAttribute = @"AXRequired";
+ NSString *const NSAccessibilityRoleDescriptionAttribute =
+         @"NSAccessibilityRoleDescriptionAttribute";
+ NSString *const NSAccessibilitySelectedChildrenAttribute =
+@@ -116,6 +159,7 @@ NSString *const NSAccessibilityVisibleNameKey =
+
  NSString *const NSAccessibilityCancelButtonAttribute =
          @"NSAccessibilityCancelButtonAttribute";
 +NSString *const NSAccessibilityFullScreenButtonAttribute = @"AXFullScreenButton";
  NSString *const NSAccessibilityCloseButtonAttribute =
          @"NSAccessibilityCloseButtonAttribute";
  NSString *const NSAccessibilityDefaultButtonAttribute =
-@@ -420,6 +463,7 @@ NSString *const NSAccessibilityWindowRole = @"NSAccessibilityWindowRole";
- 
+@@ -420,6 +464,7 @@ NSString *const NSAccessibilityWindowRole = @"NSAccessibilityWindowRole";
+
  NSString *const NSAccessibilityCloseButtonSubrole =
          @"NSAccessibilityCloseButtonSubrole";
 +NSString *const NSAccessibilityTabButtonSubrole = @"AXTabButton";
  NSString *const NSAccessibilityDecrementArrowSubrole =
          @"NSAccessibilityDecrementArrowSubrole";
  NSString *const NSAccessibilityDecrementPageSubrole =
-@@ -618,3 +662,43 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
+@@ -618,3 +663,43 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
  {
      printf("STUB %s\n", __PRETTY_FUNCTION__);
  }
@@ -16880,20 +16888,28 @@ index e441489de611cfa28e7b5aefd9ab9ec59bc48113..4b3fb03083273c9f472cd621a4de4edb
 +
  @end
 diff --git a/AppKit/include/AppKit/NSAccessibilityConstants.h b/AppKit/include/AppKit/NSAccessibilityConstants.h
-index 282312de517fa6965bfc2011a67f11044973000a..4253f9760e66ceb87d50c2de90138282da9a0441 100644
+index 282312de5..fe4366b3f 100644
 --- a/AppKit/include/AppKit/NSAccessibilityConstants.h
 +++ b/AppKit/include/AppKit/NSAccessibilityConstants.h
-@@ -72,6 +72,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityVisibleNameKey;
- 
+@@ -15,6 +15,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityMinValueAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityParentAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityPositionAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityRoleAttribute;
++APPKIT_EXPORT NSString *const NSAccessibilityRequiredAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityRoleDescriptionAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilitySelectedChildrenAttribute;
+ APPKIT_EXPORT NSString *const NSAccessibilityShownMenuAttribute;
+@@ -72,6 +73,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityVisibleNameKey;
+
  APPKIT_EXPORT NSString *const NSAccessibilityCancelButtonAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityCloseButtonAttribute;
 +APPKIT_EXPORT NSString *const NSAccessibilityFullScreenButtonAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityDefaultButtonAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityGrowAreaAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityMainAttribute;
-@@ -262,6 +263,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityValueIndicatorRole;
+@@ -262,6 +264,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityValueIndicatorRole;
  APPKIT_EXPORT NSString *const NSAccessibilityWindowRole;
- 
+
  APPKIT_EXPORT NSString *const NSAccessibilityCloseButtonSubrole;
 +APPKIT_EXPORT NSString *const NSAccessibilityTabButtonSubrole;
  APPKIT_EXPORT NSString *const NSAccessibilityDecrementArrowSubrole;
@@ -20948,10 +20964,18 @@ index e702dfb37..c7f73eb61 100644
 +	target_link_libraries(CoreGraphics_arm64_firstpass PRIVATE IOKit_arm64_firstpass)
 +endif ()
 diff --git a/CoreGraphics/include/CoreGraphics/CGContext.h b/CoreGraphics/include/CoreGraphics/CGContext.h
-index 973670ba9ef73b978abe508db9f142d074676757..32c88647b24d5459201bd466b6ec45fa2f95557d 100644
+index 973670ba9..12b3bdf10 100644
 --- a/CoreGraphics/include/CoreGraphics/CGContext.h
 +++ b/CoreGraphics/include/CoreGraphics/CGContext.h
-@@ -114,6 +114,9 @@ COREGRAPHICS_EXPORT void CGContextSetAllowsAntialiasing(CGContextRef context,
+@@ -66,6 +66,7 @@ typedef enum {
+     kCGInterpolationNone,
+     kCGInterpolationLow,
+     kCGInterpolationHigh,
++    kCGInterpolationMedium = 4,
+ } CGInterpolationQuality;
+
+ typedef enum {
+@@ -114,6 +115,9 @@ COREGRAPHICS_EXPORT void CGContextSetAllowsAntialiasing(CGContextRef context,
  // layers
  COREGRAPHICS_EXPORT void
  CGContextBeginTransparencyLayer(CGContextRef context, CFDictionaryRef unused);
@@ -20959,9 +20983,9 @@ index 973670ba9ef73b978abe508db9f142d074676757..32c88647b24d5459201bd466b6ec45fa
 +CGContextBeginTransparencyLayerWithRect(CGContextRef context, CGRect rect,
 +                                        CFDictionaryRef auxInfo);
  COREGRAPHICS_EXPORT void CGContextEndTransparencyLayer(CGContextRef context);
- 
+
  // path
-@@ -280,6 +283,8 @@ COREGRAPHICS_EXPORT void CGContextSetFontSize(CGContextRef context,
+@@ -280,6 +284,8 @@ COREGRAPHICS_EXPORT void CGContextSetFontSize(CGContextRef context,
  COREGRAPHICS_EXPORT void CGContextSelectFont(CGContextRef context,
                                               const char *name, CGFloat size,
                                               CGTextEncoding encoding);
@@ -20969,7 +20993,7 @@ index 973670ba9ef73b978abe508db9f142d074676757..32c88647b24d5459201bd466b6ec45fa
 +COREGRAPHICS_EXPORT void CGContextSetFontSmoothingStyle(CGContextRef context, int style);
  COREGRAPHICS_EXPORT void CGContextSetShouldSmoothFonts(CGContextRef context,
                                                         bool yesOrNo);
- 
+
 diff --git a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
 index dd3f54791e15682a27e026268e0ac746a8414fdd..4e3e2d9ad30ccd3c8372c37b546178efab8ed983 100644
 --- a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
@@ -34428,3 +34452,83 @@ index 22400c3a6..863e7c495 100644
      CGFloat a;
      CGFloat b;
      CGFloat c;
+diff --git a/AppKit/NSAttributedString.m b/AppKit/NSAttributedString.m
+index c36d0d9c3..d226a60ca 100644
+--- a/AppKit/NSAttributedString.m
++++ b/AppKit/NSAttributedString.m
+@@ -34,6 +34,7 @@ NSAttributedStringKey NSBackgroundColorAttributeName = @"NSBackgroundColorAttrib
+ NSAttributedStringKey NSUnderlineStyleAttributeName = @"NSUnderlineStyleAttributeName";
+ NSAttributedStringKey NSUnderlineColorAttributeName = @"NSUnderlineColorAttributeName";
+ NSAttributedStringKey NSAttachmentAttributeName = @"NSAttachmentAttributeName";
++NSAttributedStringKey NSTextAlternativesAttributeName = @"NSTextAlternatives";
+ NSAttributedStringKey NSKernAttributeName = @"NSKernAttributeName";
+ NSAttributedStringKey NSLigatureAttributeName = @"NSLigatureAttributeName";
+ NSAttributedStringKey NSStrikethroughStyleAttributeName = @"NSStrikethroughStyleAttributeName";
+diff --git a/AppKit/include/AppKit/NSAttributedString.h b/AppKit/include/AppKit/NSAttributedString.h
+index b978b6973..54b95b8eb 100644
+--- a/AppKit/include/AppKit/NSAttributedString.h
++++ b/AppKit/include/AppKit/NSAttributedString.h
+@@ -38,6 +38,7 @@ APPKIT_EXPORT NSAttributedStringKey NSBackgroundColorAttributeName;
+ APPKIT_EXPORT NSAttributedStringKey NSUnderlineStyleAttributeName;
+ APPKIT_EXPORT NSAttributedStringKey NSUnderlineColorAttributeName;
+ APPKIT_EXPORT NSAttributedStringKey NSAttachmentAttributeName;
++APPKIT_EXPORT NSAttributedStringKey NSTextAlternativesAttributeName;
+ APPKIT_EXPORT NSAttributedStringKey NSKernAttributeName;
+ APPKIT_EXPORT NSAttributedStringKey NSLigatureAttributeName;
+ APPKIT_EXPORT NSAttributedStringKey NSStrikethroughStyleAttributeName;
+diff --git a/AppKit/include/AppKit/NSTextAlternatives.h b/AppKit/include/AppKit/NSTextAlternatives.h
+new file mode 100644
+index 000000000..aa49bd37a
+--- /dev/null
++++ b/AppKit/include/AppKit/NSTextAlternatives.h
+@@ -0,0 +1,50 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/Foundation.h>
++#import <AppKit/AppKitExport.h>
++
++NS_ASSUME_NONNULL_BEGIN
++
++// A string and the strings that could replace it (for instance, the other
++// readings a dictation produced), as the value of
++// NSTextAlternativesAttributeName. Implemented by UIFoundation.
++@interface NSTextAlternatives : NSObject <NSSecureCoding> {
++@private
++    NSString *_primaryString;
++    NSArray<NSString *> *_alternativeStrings;
++#if defined(__i386__)
++    void *_reserved;
++#endif
++}
++
++- (instancetype) initWithPrimaryString: (NSString *) primaryString alternativeStrings: (NSArray<NSString *> *) alternativeStrings;
++
++@property (readonly, copy) NSString *primaryString;
++@property (readonly, copy) NSArray<NSString *> *alternativeStrings;
++
++// Tells observers (NSTextAlternativesSelectedAlternativeStringNotification)
++// that the user chose one of the alternatives.
++- (void) noteSelectedAlternativeString: (NSString *) alternativeString;
++
++@end
++
++APPKIT_EXPORT NSNotificationName const NSTextAlternativesSelectedAlternativeStringNotification;
++
++NS_ASSUME_NONNULL_END
