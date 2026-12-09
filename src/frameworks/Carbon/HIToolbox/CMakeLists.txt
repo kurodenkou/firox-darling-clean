@@ -15,6 +15,7 @@ set(HIToolbox_sources
 	src/Keyboards.cpp
 	src/Events.cpp
 	src/CarbonEventsCore.c
+	src/MacApplication.c
 	src/MacWindows.cpp
 	src/TextInputSources.mm
 	src/IBCarbonRuntime.c

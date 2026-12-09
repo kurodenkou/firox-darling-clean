@@ -10,6 +10,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17")
 
 set(audiotoolbox_sources
 	AUComponent.cpp
+	AUParameter.m
 	AudioConverter.cpp
 	AudioConverterImpl.cpp
 	AudioFile.cpp
@@ -47,6 +48,7 @@ add_framework(AudioToolbox
 		swresample
 		avcodec
 		avutil
+		pulse
 )
 
 add_framework(AudioUnit

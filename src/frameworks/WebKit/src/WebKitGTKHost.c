@@ -203,19 +203,19 @@ static void snapshotReply(const void *png, size_t length, void *data)
         sendPart(png, length);
 }
 
-static void subresourceDomainsReply(const void *text, size_t length, void *data)
-{
-    if (length > WebKitGTKMaxMessageSize)
-        length = 0;
-    if (sendHeader(WebKitGTKSubresourceDomainsResult, (uintptr_t)data, length))
-        sendPart(text, length);
-}
-
 static void itpReply(const void *text, size_t length, void *data)
 {
     if (length > WebKitGTKMaxMessageSize)
         length = 0;
     if (sendHeader(WebKitGTKITPResult, (uintptr_t)data, length))
+        sendPart(text, length);
+}
+
+static void subresourceDomainsReply(const void *text, size_t length, void *data)
+{
+    if (length > WebKitGTKMaxMessageSize)
+        length = 0;
+    if (sendHeader(WebKitGTKSubresourceDomainsResult, (uintptr_t)data, length))
         sendPart(text, length);
 }
 
@@ -689,6 +689,16 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
             return false;
         WebKitGTKGetITPSummary(view, itpReply, (void *)(uintptr_t)header.tag);
         return true;
+    case WebKitGTKSubresourceDomainsRequest:
+        if (header.length)
+            return false;
+        WebKitGTKGetSubresourceDomains(view, subresourceDomainsReply, (void *)(uintptr_t)header.tag);
+        return true;
+    case WebKitGTKClearSubresourceDomainsRequest:
+        if (header.length)
+            return false;
+        WebKitGTKClearSubresourceDomains(view);
+        return true;
     case WebKitGTKRegisterScheme:
         if (!header.length || memchr(payload, 0, header.length) != payload + header.length - 1)
             return false;
@@ -716,6 +726,16 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
         if (!header.length || memchr(payload, 0, header.length) != payload + header.length - 1)
             return false;
         WebKitGTKGetCookies(view, *payload ? payload : NULL, cookieReply, (void *)(uintptr_t)header.tag);
+        return true;
+    case WebKitGTKAudioMuted:
+        if (header.length != 1 || (unsigned char)payload[0] > 1)
+            return false;
+        WebKitGTKSetAudioMuted(view, payload[0]);
+        return true;
+    case WebKitGTKStopCapture:
+        if (header.length)
+            return false;
+        WebKitGTKStopMediaCapture(view);
         return true;
     case WebKitGTKMinimumFontSize: {
         uint32_t size;
@@ -783,16 +803,6 @@ static bool handleMessage(WebKitGTKMessage header, char *payload)
         return true;
     case WebKitGTKUserScripts:
         WebKitGTKSetUserScripts(view, payload, header.length);
-        return true;
-    case WebKitGTKSubresourceDomainsRequest:
-        if (header.length)
-            return false;
-        WebKitGTKGetSubresourceDomains(view, subresourceDomainsReply, (void *)(uintptr_t)header.tag);
-        return true;
-    case WebKitGTKClearSubresourceDomainsRequest:
-        if (header.length)
-            return false;
-        WebKitGTKClearSubresourceDomains(view);
         return true;
     case WebKitGTKSnapshotRequest: {
         WebKitGTKSnapshotOptions options;

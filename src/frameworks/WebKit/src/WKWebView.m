@@ -486,7 +486,6 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
         WebKitGTKClearSubresourceDomains(_engine);
 }
 
-
 - (instancetype)initWithFrame:(NSRect)frame
 {
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
@@ -667,10 +666,78 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
     }
 }
 
+- (void)_destroyPage
+{
+    WebKitGTKView *engine = _engine;
+    if (!engine)
+        return;
+    _engine = NULL;
+
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center removeObserver:self name:DarlingWebKitPlatformFeatureChanged object:nil];
+    [center removeObserver:self name:DarlingWebKitUserScriptsChanged object:nil];
+    [center removeObserver:self name:DarlingWebKitMessageHandlersChanged object:nil];
+
+    [_webTimer invalidate];
+    [_webTimer release];
+    _webTimer = nil;
+
+    [_configuration.preferences removeObserver:self forKeyPath:@"minimumFontSize"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"javaScriptEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"mediaSourceEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"fullScreenEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"developerExtrasEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"storageBlockingPolicy"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"mediaStreamEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"mediaDevicesEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"compositingIndicatorsVisible"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.websiteDataStore _detachEngine:engine];
+    @try {
+        [self _cancelSchemeTasks];
+    } @finally {
+        WebKitGTKDestroy(engine);
+    }
+}
+
+- (void)_close
+{
+    if (!_engine || _closeScheduled)
+        return;
+    _closeScheduled = YES;
+
+    // A policy, navigation or script callback can close its own page while the
+    // backend is still dispatching the callback.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!_pagePollDepth)
+            [self _destroyPage];
+    });
+}
+
+- (void)_pollPageIncludingFrame:(BOOL)includeFrame
+{
+    if (!_engine)
+        return;
+    ++_pagePollDepth;
+    @try {
+        WebKitGTKPoll(_engine, includeFrame);
+    } @finally {
+        if (--_pagePollDepth == 0 && _closeScheduled)
+            [self _destroyPage];
+    }
+}
+
 - (void)dealloc
 {
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:DarlingWebKitPlatformFeatureChanged object:nil];
-    [self _cancelSchemeTasks];
+    [self _destroyPage];
     [_schemeTasks release];
     [_remoteObjectRegistry release];
     [_resourceInterceptorDelegates release];
@@ -678,32 +745,6 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
     if (_darlingInspector) {
         _darlingInspector->_view = nil;
         [_darlingInspector release];
-    }
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:DarlingWebKitUserScriptsChanged object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:DarlingWebKitMessageHandlersChanged object:nil];
-    [_webTimer invalidate];
-    [_webTimer release];
-    if (_engine) {
-        [_configuration.preferences removeObserver:self forKeyPath:@"minimumFontSize"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"javaScriptEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"mediaSourceEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"fullScreenEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"developerExtrasEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"storageBlockingPolicy"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"mediaStreamEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"mediaDevicesEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"compositingIndicatorsVisible"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.websiteDataStore _detachEngine:_engine];
-        WebKitGTKDestroy(_engine);
     }
     [_webImage release];
     [_sampledPageTopColor release];
@@ -1591,7 +1632,9 @@ static NSColor *samplePageTopColor(NSData *data, CGFloat minimumHeight, CGFloat 
 
 - (void)_updateWebContent
 {
-    WebKitGTKPoll(_engine, self.window != nil);
+    [self _pollPageIncludingFrame:self.window != nil];
+    if (!_engine)
+        return;
     unsigned long revision = WebKitGTKPaintRevision(_engine);
     if (!self.window || (_webImage && revision == _paintedRevision))
         return;
@@ -1723,6 +1766,32 @@ static NSColor *samplePageTopColor(NSData *data, CGFloat minimumHeight, CGFloat 
 @synthesize hasOnlySecureContent = _hasOnlySecureContent;
 @synthesize cameraCaptureState = _cameraCaptureState;
 @synthesize microphoneCaptureState = _microphoneCaptureState;
+
+enum { WKMediaAudioMuted = 1 << 0 };
+
+- (NSUInteger)_mediaMutedState
+{
+    return _pageAudioMuted ? WKMediaAudioMuted : 0;
+}
+
+- (void)_setPageMuted:(NSUInteger)mutedState
+{
+    BOOL audioMuted = (mutedState & WKMediaAudioMuted) != 0;
+    if (_pageAudioMuted == audioMuted)
+        return;
+
+    [self willChangeValueForKey:@"_mediaMutedState"];
+    _pageAudioMuted = audioMuted;
+    if (_engine)
+        WebKitGTKSetAudioMuted(_engine, audioMuted);
+    [self didChangeValueForKey:@"_mediaMutedState"];
+}
+
+- (void)_stopMediaCapture
+{
+    if (_engine)
+        WebKitGTKStopMediaCapture(_engine);
+}
 
 - (SecTrustRef)serverTrust
 {
@@ -2318,8 +2387,8 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
 {
     /* Pump only this connection. The caller may already be on the main dispatch queue. */
     uint64_t deadline = clock_gettime_nsec_np(CLOCK_MONOTONIC) + 5 * NSEC_PER_SEC;
-    while (!*finished && clock_gettime_nsec_np(CLOCK_MONOTONIC) < deadline) {
-        WebKitGTKPoll(_engine, 0);
+    while (_engine && !*finished && clock_gettime_nsec_np(CLOCK_MONOTONIC) < deadline) {
+        [self _pollPageIncludingFrame:NO];
         if (!*finished)
             usleep(1000);
     }

@@ -28,10 +28,16 @@ typedef struct UnicodeMapping              UnicodeMapping;
 typedef UnicodeMapping*                    UnicodeMappingPtr;
 typedef const UnicodeMapping*              ConstUnicodeMappingPtr;
 
+extern OSStatus CreateTextToUnicodeInfo(ConstUnicodeMappingPtr iUnicodeMapping, TextToUnicodeInfo *oTextToUnicodeInfo);
+extern OSStatus CreateTextToUnicodeInfoByEncoding(TextEncoding iEncoding, TextToUnicodeInfo *oTextToUnicodeInfo);
 extern OSStatus CreateUnicodeToTextInfo(ConstUnicodeMappingPtr iUnicodeMapping, UnicodeToTextInfo *oUnicodeToTextInfo);
 extern OSStatus CreateUnicodeToTextInfoByEncoding(TextEncoding iEncoding, UnicodeToTextInfo *oUnicodeToTextInfo);
-extern OSStatus CreateUnicodeToTextInfo(ConstUnicodeMappingPtr iUnicodeMapping, UnicodeToTextInfo *oUnicodeToTextInfo);
-extern OSStatus CreateUnicodeToTextInfoByEncoding(TextEncoding iEncoding, UnicodeToTextInfo *oUnicodeToTextInfo);
+
+enum {
+    kUnicodeUseFallbacksMask = 1 << 0,
+    kUnicodeKeepInfoMask = 1 << 1,
+    kUnicodeStringUnterminatedMask = 1 << 6,
+};
 
 extern OSStatus CreateUnicodeToTextRunInfo(ItemCount iNumberOfMappings,
                                            const UnicodeMapping iUnicodeMappings[],

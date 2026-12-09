@@ -6,14 +6,16 @@ AudioQueue::AudioQueue(const AudioStreamBasicDescription* format, void* userData
 			CFRunLoopRef runloop, CFStringRef runloopMode, UInt32 flags)
 : m_format(*format), m_userData(userData), m_flags(flags)
 {
-	m_runloop = (CFRunLoopRef) CFRetain(runloop);
-	m_runloopMode = (CFStringRef) CFRetain(runloopMode);
+	m_runloop = runloop ? (CFRunLoopRef) CFRetain(runloop) : nullptr;
+	m_runloopMode = runloopMode ? (CFStringRef) CFRetain(runloopMode) : nullptr;
 }
 
 AudioQueue::~AudioQueue()
 {
-	CFRelease(m_runloop);
-	CFRelease(m_runloopMode);
+	if (m_runloop)
+		CFRelease(m_runloop);
+	if (m_runloopMode)
+		CFRelease(m_runloopMode);
 }
 
 OSStatus AudioQueue::getParameter(AudioQueueParameterID inParamID, AudioQueueParameterValue *outValue)

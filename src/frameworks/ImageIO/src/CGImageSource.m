@@ -6,6 +6,7 @@ const CFStringRef kCGImageSourceCreateThumbnailFromImageIfAbsent = CFSTR("kCGIma
 const CFStringRef kCGImageSourceCreateThumbnailWithTransform = CFSTR("kCGImageSourceCreateThumbnailWithTransform");
 const CFStringRef kCGImageSourceShouldAllowFloat = CFSTR("kCGImageSourceShouldAllowFloat");
 const CFStringRef kCGImageSourceShouldCache = CFSTR("kCGImageSourceShouldCache");
+const CFStringRef kCGImageSourceShouldCacheImmediately = CFSTR("kCGImageSourceShouldCacheImmediately");
 const CFStringRef kCGImageSourceThumbnailMaxPixelSize = CFSTR("kCGImageSourceThumbnailMaxPixelSize");
 
 @interface _O2ImageSource : O2ImageSource

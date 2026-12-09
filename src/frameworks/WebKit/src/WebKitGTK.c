@@ -23,6 +23,7 @@ typedef struct _GAsyncResult GAsyncResult;
 typedef struct _GCancellable GCancellable;
 typedef struct _GObject GObject;
 typedef struct _GBytes GBytes;
+typedef struct _GDateTime GDateTime;
 typedef struct _GUri GUri;
 typedef struct _WebKitWebResource WebKitWebResource;
 typedef struct _GDateTime GDateTime;
@@ -169,6 +170,7 @@ typedef struct _WebKitURIRequest WebKitURIRequest;
 typedef struct _SoupMessageHeaders SoupMessageHeaders;
 typedef void (*SoupHeadersCallback)(const char *, const char *, void *);
 typedef struct _WebKitURIResponse WebKitURIResponse;
+typedef struct _WebKitWebResource WebKitWebResource;
 typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
 
 #define WEBKIT_GTK_FUNCTIONS(X) \
@@ -212,13 +214,13 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(void, cairo_paint, (cairo_t *)) \
     X(void, gdk_cairo_set_source_pixbuf, (cairo_t *, const GdkPixbuf *, double, double)) \
     X(unsigned long, g_signal_connect_data, (void *, const char *, void (*)(void), void *, void (*)(void *, GClosure *), int)) \
+    X(unsigned long, g_signal_connect_object, (void *, const char *, void (*)(void), void *, int)) \
     X(void *, g_object_get_data, (void *, const char *)) \
     X(void, g_object_set_data, (void *, const char *, void *)) \
     X(void, g_object_unref, (void *)) \
     X(GBytes *, g_bytes_new, (const void *, size_t)) \
     X(void, g_bytes_unref, (GBytes *)) \
     X(void, g_free, (void *)) \
-    X(unsigned long, g_signal_connect_object, (void *, const char *, void (*)(void), void *, int)) \
     X(GList *, g_list_prepend, (GList *, void *)) \
     X(GUri *, g_uri_parse, (const char *, unsigned, GError **)) \
     X(const char *, g_uri_get_host, (GUri *)) \
@@ -387,8 +389,12 @@ typedef struct _WebKitResponsePolicyDecision WebKitResponsePolicyDecision;
     X(double, webkit_web_view_get_estimated_load_progress, (WebKitWebView *)) \
     X(int, webkit_web_view_is_loading, (WebKitWebView *)) \
     X(int, webkit_web_view_is_playing_audio, (WebKitWebView *)) \
+    X(void, webkit_web_view_set_is_muted, (WebKitWebView *, int)) \
     X(int, webkit_web_view_get_camera_capture_state, (WebKitWebView *)) \
     X(int, webkit_web_view_get_microphone_capture_state, (WebKitWebView *)) \
+    X(void, webkit_web_view_set_camera_capture_state, (WebKitWebView *, int)) \
+    X(void, webkit_web_view_set_microphone_capture_state, (WebKitWebView *, int)) \
+    X(void, webkit_web_view_set_display_capture_state, (WebKitWebView *, int)) \
     X(int, webkit_web_view_get_tls_info, (WebKitWebView *, void **, unsigned *)) \
     X(int, webkit_website_data_manager_get_tls_errors_policy, (WebKitWebsiteDataManager *)) \
     X(int, webkit_web_view_can_go_back, (WebKitWebView *)) \
@@ -421,6 +427,9 @@ struct WebKitGTKView {
     int insecureContent;
     int inFullscreen;
     unsigned mouseButtons;
+    unsigned storageBlockingPolicy;
+    unsigned cookieAcceptPolicy;
+    uint32_t enabledStorageFeatures;
     GList *subresourceDomains;
     unsigned storageBlockingPolicy;
     unsigned cookieAcceptPolicy;
@@ -1579,6 +1588,19 @@ void WebKitGTKGetCookies(WebKitGTKView *view, const char *uri, WebKitGTKBinaryRe
         api.webkit_cookie_manager_get_cookies(manager, uri, NULL, cookiesFinished, request);
     else
         api.webkit_cookie_manager_get_all_cookies(manager, NULL, cookiesFinished, request);
+}
+
+void WebKitGTKSetAudioMuted(WebKitGTKView *view, int muted)
+{
+    api.webkit_web_view_set_is_muted(view->webView, muted != 0);
+}
+
+void WebKitGTKStopMediaCapture(WebKitGTKView *view)
+{
+    const int captureStateNone = 0;
+    api.webkit_web_view_set_camera_capture_state(view->webView, captureStateNone);
+    api.webkit_web_view_set_microphone_capture_state(view->webView, captureStateNone);
+    api.webkit_web_view_set_display_capture_state(view->webView, captureStateNone);
 }
 
 void WebKitGTKSetMinimumFontSize(WebKitGTKView *view, uint32_t size)

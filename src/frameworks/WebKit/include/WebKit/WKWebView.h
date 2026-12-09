@@ -87,6 +87,9 @@ typedef NS_ENUM(NSInteger, WKMediaCaptureState) {
     BOOL _playingAudio;
     WKMediaCaptureState _cameraCaptureState;
     WKMediaCaptureState _microphoneCaptureState;
+    BOOL _pageAudioMuted;
+    BOOL _closeScheduled;
+    NSUInteger _pagePollDepth;
     BOOL _playingVideo;
     NSTimeInterval _lastVideoStateQuery;
     BOOL _hasOnlySecureContent;

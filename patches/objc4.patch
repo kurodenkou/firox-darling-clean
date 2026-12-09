@@ -130,3 +130,72 @@ index 1429c2dbbbf555774fcb727bbd61f2184e46b64b..5ae5bc400fbf979f2848e220c97a1b96
      }
 
      neworder->second->predecessors.push_back(oldorder->second);
+diff --git a/runtime/objc-object.h b/runtime/objc-object.h
+index d15d5a8..006b582 100644
+--- a/runtime/objc-object.h
++++ b/runtime/objc-object.h
+@@ -73,13 +73,24 @@ objc_object::isClass()
+ 
+ #if SUPPORT_TAGGED_POINTERS
+ 
++static inline uintptr_t taggedPointerBits(const objc_object *object)
++{
++    uintptr_t bits = reinterpret_cast<uintptr_t>(object);
++#if !SUPPORT_MSB_TAGGED_POINTERS
++    // A tagged receiver need not satisfy the alignment of C++'s this pointer.
++    __asm__("" : "+r"(bits));
++#endif
++    return bits;
++}
++
+ inline Class
+ objc_object::getIsa() 
+ {
+-    if (fastpath(!isTaggedPointer())) return ISA();
++    uintptr_t ptr = taggedPointerBits(this);
++    if (fastpath((ptr & _OBJC_TAG_MASK) != _OBJC_TAG_MASK)) return ISA();
+ 
+     extern objc_class OBJC_CLASS_$___NSUnrecognizedTaggedPointer;
+-    uintptr_t slot, ptr = (uintptr_t)this;
++    uintptr_t slot;
+     Class cls;
+ 
+     slot = (ptr >> _OBJC_TAG_SLOT_SHIFT) & _OBJC_TAG_SLOT_MASK;
+@@ -100,13 +111,13 @@ objc_object::isaBits() const
+ inline bool 
+ objc_object::isTaggedPointer() 
+ {
+-    return _objc_isTaggedPointer(this);
++    return (taggedPointerBits(this) & _OBJC_TAG_MASK) == _OBJC_TAG_MASK;
+ }
+ 
+ inline bool
+ objc_object::isTaggedPointerOrNil()
+ {
+-    return _objc_isTaggedPointerOrNil(this);
++    return !this || isTaggedPointer();
+ }
+ 
+ inline bool 
+@@ -118,7 +129,7 @@ objc_object::isBasicTaggedPointer()
+ inline bool 
+ objc_object::isExtTaggedPointer() 
+ {
+-    uintptr_t ptr = _objc_decodeTaggedPointer(this);
++    uintptr_t ptr = _objc_decodeTaggedPointer((const void *)taggedPointerBits(this));
+     return (ptr & _OBJC_TAG_EXT_MASK) == _OBJC_TAG_EXT_MASK;
+ }
+ 
+diff --git a/runtime/objc-class-old.mm b/runtime/objc-class-old.mm
+index 630a69500265fb41f39eab77ebba051d7f2615c1..18d17acb014cc9cac44b0c28dc16776e4e0f1867 100644
+--- a/runtime/objc-class-old.mm
++++ b/runtime/objc-class-old.mm
+@@ -572,7 +572,7 @@ IMP lookUpImpOrForward(id inst, SEL sel, Class cls, int behavior)
+ 
+     if ((behavior & LOOKUP_RESOLVER)  &&  !triedResolver) {
+         methodListLock.unlock();
+-        _class_resolveMethod(cls, sel, inst);
++        _class_resolveMethod(inst, sel, cls);
+         triedResolver = YES;
+         goto retry;
+     }

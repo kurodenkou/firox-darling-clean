@@ -3009,6 +3009,8 @@ extern "C" {
 #endif
 
 extern void SysError(short errorCode);
+const char* GetMacOSStatusErrorString(OSStatus error);
+const char* GetMacOSStatusCommentString(OSStatus error);
 
 #ifdef __cplusplus
 }
