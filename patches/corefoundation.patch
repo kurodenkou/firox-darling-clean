@@ -1,3 +1,6 @@
+Firox changes to src/external/corefoundation
+Based on upstream commit a3640a77410cf1825f7855172b1551ae7917c461
+
 diff --git a/CFForwardingPrep.S b/CFForwardingPrep.S
 index a399c43549de20ecab5e58af4b6310f5a8047e45..fafe6aae69241ff6bc932895fbba01787084af97 100644
 --- a/CFForwardingPrep.S

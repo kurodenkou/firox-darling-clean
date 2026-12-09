@@ -333,6 +333,7 @@ pushd build
 	DESTDIR=tmp/cli-devenv %{__cmake} -DCOMPONENT=cli_dev -P cmake_install.cmake
 	rm -f %{_sourcedir}/darling-cli-devenv.tar.gz
 	tar -z --transform "s|^\./|darling-cli-devenv/|" -cf %{_sourcedir}/darling-cli-devenv.tar.gz -C tmp/cli-devenv .
+	install -m 0755 src/buildtools/elfdep %{_sourcedir}/darling-elfdep
 popd
 
 %files

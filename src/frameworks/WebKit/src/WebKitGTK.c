@@ -431,9 +431,6 @@ struct WebKitGTKView {
     unsigned cookieAcceptPolicy;
     uint32_t enabledStorageFeatures;
     GList *subresourceDomains;
-    unsigned storageBlockingPolicy;
-    unsigned cookieAcceptPolicy;
-    uint32_t enabledStorageFeatures;
 };
 
 static WebKitFeatureList *(*allFeatures)(void);
