@@ -2045,3 +2045,22 @@ index 4bde893c..5cc66e8b 100644
 -#endif /* __CLANG_STDATOMIC_H */
 +#endif /* DARLING_STDATOMIC_H */
  
+diff --git a/osfmk/mach/kern_return.h b/osfmk/mach/kern_return.h
+index addc157f..fa2e579d 100644
+--- a/osfmk/mach/kern_return.h
++++ b/osfmk/mach/kern_return.h
+@@ -335,6 +335,14 @@
+ /* The KC on which the function is operating is invalid
+  */
+ 
++#define KERN_NOT_FOUND                  56
++/* No result was found by a search or query operation.
++ */
++
++#define KERN_INVALID_GUARD_OBJECT_SLOT  57
++/* An access to a guarded object slot was attempted.
++ */
++
+ #define KERN_RETURN_MAX                 0x100
+ /* Maximum return value allowable
+  */
