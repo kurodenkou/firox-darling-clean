@@ -17803,10 +17803,10 @@ index ffab9c6b565c172a814f252e4a2b8263c4ba4115..6361632c7e274a0753f1bd59299b2a7d
  
  - (BOOL) isDrawingToScreen;
 diff --git a/AppKit/include/AppKit/NSImage.h b/AppKit/include/AppKit/NSImage.h
-index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..5eefe26298a57b363a5d694f5cd8a252df2f7b72 100644
+index 325619c2f..784037e74 100644
 --- a/AppKit/include/AppKit/NSImage.h
 +++ b/AppKit/include/AppKit/NSImage.h
-@@ -18,9 +18,56 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+@@ -18,9 +18,33 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  
  #import <AppKit/NSBitmapImageRep.h>
@@ -17838,33 +17838,10 @@ index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..5eefe26298a57b363a5d694f5cd8a252
 ++ (instancetype) configurationPreferringMulticolor;
 +- (NSImageSymbolConfiguration *) configurationByApplyingConfiguration: (NSImageSymbolConfiguration *) configuration;
 +@end
-+
-+typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
-+    NSImageSymbolScaleUnspecified = 0,
-+    NSImageSymbolScaleSmall = 1,
-+    NSImageSymbolScaleMedium = 2,
-+    NSImageSymbolScaleLarge = 3,
-+};
-+
-+@interface NSImageSymbolConfiguration : NSObject <NSCopying> {
-+    CGFloat _pointSize;
-+    NSFontWeight _weight;
-+    NSImageSymbolScale _scale;
-+    NSArray *_colors;
-+}
-++ (instancetype) configurationWithPointSize: (CGFloat) pointSize weight: (NSFontWeight) weight;
-++ (instancetype) configurationWithPointSize: (CGFloat) pointSize weight: (NSFontWeight) weight
-+                                      scale: (NSImageSymbolScale) scale;
-++ (instancetype) configurationWithScale: (NSImageSymbolScale) scale;
-++ (instancetype) configurationWithHierarchicalColor: (NSColor *) color;
-++ (instancetype) configurationWithPaletteColors: (NSArray<NSColor *> *) colors;
-++ (instancetype) configurationPreferringMulticolor;
-+- (NSImageSymbolConfiguration *) configurationByApplyingConfiguration: (NSImageSymbolConfiguration *) configuration;
-+@end
  
  typedef enum {
      NSImageCacheDefault,
-@@ -31,6 +78,9 @@ typedef enum {
+@@ -31,6 +55,9 @@ typedef enum {
  
  @interface NSImage : NSObject <NSCopying, NSCoding> {
      NSString *_name;
@@ -17874,7 +17851,7 @@ index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..5eefe26298a57b363a5d694f5cd8a252
      NSSize _size;
      NSColor *_backgroundColor;
      NSMutableArray *_representations;
-@@ -46,8 +96,13 @@ typedef enum {
+@@ -46,8 +73,13 @@ typedef enum {
      BOOL _isDataRetained;
      BOOL _cacheIsValid;
      NSImageCacheMode _cacheMode;
@@ -17888,7 +17865,7 @@ index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..5eefe26298a57b363a5d694f5cd8a252
  + (NSArray *) imageFileTypes;
  + (NSArray *) imageUnfilteredFileTypes;
  + (NSArray *) imagePasteboardTypes;
-@@ -56,8 +111,16 @@ typedef enum {
+@@ -56,8 +88,16 @@ typedef enum {
  + (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard;
  
  + imageNamed: (NSString *) name;
@@ -17905,7 +17882,7 @@ index 325619c2f1df4ef7964355fd7b0b69aa20f60b91..5eefe26298a57b363a5d694f5cd8a252
  - initWithData: (NSData *) data;
  - initWithContentsOfFile: (NSString *) path;
  - initWithContentsOfURL: (NSURL *) url;
-@@ -104,6 +167,9 @@ typedef enum {
+@@ -104,6 +144,9 @@ typedef enum {
  - (void) addRepresentations: (NSArray *) array;
  - (void) removeRepresentation: (NSImageRep *) representation;
  - (NSImageRep *) bestRepresentationForDevice: (NSDictionary *) device;
