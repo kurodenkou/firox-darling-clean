@@ -1088,3 +1088,19 @@ index 894a43394..ad721d889 100644
  #import <pal/spi/cg/CoreGraphicsSPI.h>
  #import <pal/spi/mac/CoreUISPI.h>
  #import <pal/spi/mac/NSAppearanceSPI.h>
+diff --git a/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h b/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h
+index 3bb96a8c4..7b6b7abe7 100644
+--- a/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h
++++ b/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h
+@@ -39,7 +39,11 @@
+ #define USE_PDFKIT_FOR_PDFDOCUMENTIMAGE 1
+ #endif
+ 
++#if defined(DARLING)
++#include <CoreGraphics/CGPDFDocument.h>
++#else
+ typedef struct CGPDFDocument *CGPDFDocumentRef;
++#endif
+ OBJC_CLASS PDFDocument;
+ 
+ namespace WebCore {

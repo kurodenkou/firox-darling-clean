@@ -17799,7 +17799,7 @@ index 440e176b0cd854a0bf873ea7e06e32270ef1c3c6..5ef904204cea9bcb3feb0b564b7c917d
  + (NSArray *) writableTypes;
  
 diff --git a/AppKit/include/AppKit/NSEvent.h b/AppKit/include/AppKit/NSEvent.h
-index 0677f2e78..5641f5f77 100644
+index 0677f2e78..2073132ce 100644
 --- a/AppKit/include/AppKit/NSEvent.h
 +++ b/AppKit/include/AppKit/NSEvent.h
 @@ -75,6 +75,9 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
@@ -17812,7 +17812,15 @@ index 0677f2e78..5641f5f77 100644
      NSEventTypeScrollWheel = 22,
      NSScrollWheel = 22,
  
-@@ -202,6 +205,16 @@ enum : unsigned int {
+@@ -109,6 +112,7 @@ typedef NS_OPTIONS(unsigned long long, NSEventMask) {
+     NSApplicationDefinedMask = 1 << NSApplicationDefined,
+     NSAppKitDefinedMask = 1 << NSAppKitDefined,
+     NSAnyEventMask = 0xffffffff,
++    NSEventMaskAny = ~0ULL,
+ 
+     NSPlatformSpecificDisplayMask = 1 << NSPlatformSpecificDisplayEvent,
+ };
+@@ -202,6 +206,16 @@ enum : unsigned int {
  
  enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  
@@ -17829,7 +17837,7 @@ index 0677f2e78..5641f5f77 100644
  @interface NSEvent : NSObject {
      NSEventType _type;
      NSTimeInterval _timestamp;
-@@ -211,6 +224,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+@@ -211,6 +225,7 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  }
  
  + (NSPoint) mouseLocation;
@@ -17837,7 +17845,7 @@ index 0677f2e78..5641f5f77 100644
  + (NSEventModifierFlags) modifierFlags;
  
  - (instancetype) initWithType: (NSEventType) type
-@@ -283,6 +297,8 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
+@@ -283,6 +298,8 @@ enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
  - (NSInteger) windowNumber;
  
  - (NSInteger) clickCount;
