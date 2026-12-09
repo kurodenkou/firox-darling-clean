@@ -34640,3 +34640,23 @@ index f1ced01cd..13d12b2d5 100644
  } NSBitmapImageFileType;
  
  typedef enum {
+diff --git a/CoreText/include/CoreText/CTFont.h b/CoreText/include/CoreText/CTFont.h
+index 9d078837e..1d47d0916 100644
+--- a/CoreText/include/CoreText/CTFont.h
++++ b/CoreText/include/CoreText/CTFont.h
+@@ -17,6 +17,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
++#ifndef _CORETEXT_CTFONT_H_
++#define _CORETEXT_CTFONT_H_
++
+ #import <CoreGraphics/CGContext.h>
+ #import <CoreText/CTFontDescriptor.h>
+ #import <CoreText/CTParagraphStyle.h>
+@@ -284,3 +287,5 @@ CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table,
+ CORETEXT_EXPORT CFTypeID CTFontGetTypeID(void);
+ 
+ CF_IMPLICIT_BRIDGING_DISABLED
++
++#endif
