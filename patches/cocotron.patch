@@ -35074,3 +35074,38 @@ index bb886e989..b4672aa35 100644
  APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
  
  @interface NSTextTab : NSObject <NSCoding, NSCopying> {
+diff --git a/CoreGraphics/CGColor.m b/CoreGraphics/CGColor.m
+index 742f244f7..fe6767a76 100644
+--- a/CoreGraphics/CGColor.m
++++ b/CoreGraphics/CGColor.m
+@@ -34,6 +34,17 @@ CGColorRef CGColorCreate(CGColorSpaceRef colorSpace, const CGFloat *components)
+     return (CGColorRef)O2ColorCreate((O2ColorSpaceRef)colorSpace, components);
+ }
+ 
++CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
++    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    if (!space)
++        return NULL;
++
++    const CGFloat components[] = { red, green, blue, alpha };
++    CGColorRef color = CGColorCreate(space, components);
++    CGColorSpaceRelease(space);
++    return color;
++}
++
+ CGColorRef CGColorCreateGenericGray(CGFloat gray, CGFloat a) {
+     return (CGColorRef)O2ColorCreateGenericGray(gray, a);
+ }
+diff --git a/CoreGraphics/include/CoreGraphics/CGColor.h b/CoreGraphics/include/CoreGraphics/CGColor.h
+index 2c2d78bbb..f47869a6c 100644
+--- a/CoreGraphics/include/CoreGraphics/CGColor.h
++++ b/CoreGraphics/include/CoreGraphics/CGColor.h
+@@ -32,6 +32,8 @@ COREGRAPHICS_EXPORT void CGColorRelease(CGColorRef self);
+ 
+ COREGRAPHICS_EXPORT CGColorRef CGColorCreate(CGColorSpaceRef colorSpace,
+                                              const CGFloat *components);
++COREGRAPHICS_EXPORT CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green,
++                                                CGFloat blue, CGFloat alpha);
+ COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericGray(CGFloat gray,
+                                                         CGFloat a);
+ COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericRGB(CGFloat r, CGFloat g,
