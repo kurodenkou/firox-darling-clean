@@ -47,6 +47,7 @@ static CFMutableDictionaryRef g_displays;
 static pthread_mutex_t g_displaysMutex = PTHREAD_MUTEX_INITIALIZER;
 
 struct _CGLContextObj {
+    CGLPixelFormatObj pixel_format;
     GLuint retain_count;
     pthread_mutex_t lock;
     EGLContext egl_context;
@@ -406,6 +407,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CG
     }
 
     context->retain_count = 1;
+    context->pixel_format = CGLRetainPixelFormat(pixelFormat);
     context->egl_context = egl_context;
     context->egl_surface = NULL;
     context->swap_interval = display_platform ? 0 : 1;
@@ -413,6 +415,10 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CG
     *resultp = context;
 
     return kCGLNoError;
+}
+
+CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj context) {
+    return context ? context->pixel_format : NULL;
 }
 
 CGLContextObj CGLRetainContext(CGLContextObj context) {
@@ -442,6 +448,7 @@ void CGLReleaseContext(CGLContextObj context) {
     pthread_mutex_destroy(&(context->lock));
 
     eglDestroyContext(display, context->egl_context);
+    CGLReleasePixelFormat(context->pixel_format);
 
     free(context);
 }

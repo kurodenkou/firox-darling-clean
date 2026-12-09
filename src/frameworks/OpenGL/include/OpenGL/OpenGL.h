@@ -32,6 +32,7 @@ CGL_EXPORT CGLError CGLGetParameter(CGLContextObj context, CGLContextParameter p
 CGL_EXPORT CGLError CGLFlushDrawable(CGLContextObj context);
 
 CGL_EXPORT CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes, CGLPixelFormatObj *pixelFormatp, GLint *numberOfScreensp);
+CGL_EXPORT CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj context);
 CGL_EXPORT CGLPixelFormatObj CGLRetainPixelFormat(CGLPixelFormatObj pixelFormat);
 CGL_EXPORT void CGLReleasePixelFormat(CGLPixelFormatObj pixelFormat);
 CGL_EXPORT CGLError CGLDestroyPixelFormat(CGLPixelFormatObj pixelFormat);
