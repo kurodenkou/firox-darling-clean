@@ -481,3 +481,6 @@
 [submodule "src/external/webkit-runtime/libressl"]
 	path = src/external/webkit-runtime/libressl
 	url = https://github.com/darlinghq/darling-libressl.git
+[submodule "src/external/webkit-runtime/brotli"]
+	path = src/external/webkit-runtime/brotli
+	url = https://github.com/google/brotli.git
