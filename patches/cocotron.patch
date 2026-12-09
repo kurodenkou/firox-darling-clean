@@ -35167,10 +35167,29 @@ index bb886e989..b4672aa35 100644
  
  @interface NSTextTab : NSObject <NSCoding, NSCopying> {
 diff --git a/CoreGraphics/CGColor.m b/CoreGraphics/CGColor.m
-index 742f244f7..fe6767a76 100644
+index 742f244f7..a02557ba1 100644
 --- a/CoreGraphics/CGColor.m
 +++ b/CoreGraphics/CGColor.m
-@@ -34,6 +34,17 @@ CGColorRef CGColorCreate(CGColorSpaceRef colorSpace, const CGFloat *components)
+@@ -21,6 +21,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <Onyx2D/O2Color.h>
+ #import <Onyx2D/O2ColorSpace.h>
+ 
++@implementation O2Color (CGColorTypeID)
++
++- (CFTypeID) _cfTypeID {
++    return CGColorGetTypeID();
++}
++
++@end
++
++CFTypeID CGColorGetTypeID(void) {
++    return (CFTypeID) [O2Color self];
++}
++
+ CGColorRef CGColorRetain(CGColorRef self) {
+     return (CGColorRef)O2ColorRetain((O2ColorRef)self);
+ }
+@@ -34,6 +46,17 @@ CGColorRef CGColorCreate(CGColorSpaceRef colorSpace, const CGFloat *components)
      return (CGColorRef)O2ColorCreate((O2ColorSpaceRef)colorSpace, components);
  }
  
@@ -35189,10 +35208,16 @@ index 742f244f7..fe6767a76 100644
      return (CGColorRef)O2ColorCreateGenericGray(gray, a);
  }
 diff --git a/CoreGraphics/include/CoreGraphics/CGColor.h b/CoreGraphics/include/CoreGraphics/CGColor.h
-index 2c2d78bbb..f47869a6c 100644
+index 2c2d78bbb..fee2c21e5 100644
 --- a/CoreGraphics/include/CoreGraphics/CGColor.h
 +++ b/CoreGraphics/include/CoreGraphics/CGColor.h
-@@ -32,6 +32,8 @@ COREGRAPHICS_EXPORT void CGColorRelease(CGColorRef self);
+@@ -27,11 +27,14 @@ typedef struct CF_BRIDGED_TYPE(id) O2Color *CGColorRef;
+ 
+ CF_IMPLICIT_BRIDGING_ENABLED
+ 
++COREGRAPHICS_EXPORT CFTypeID CGColorGetTypeID(void);
+ COREGRAPHICS_EXPORT CGColorRef CGColorRetain(CGColorRef self);
+ COREGRAPHICS_EXPORT void CGColorRelease(CGColorRef self);
  
  COREGRAPHICS_EXPORT CGColorRef CGColorCreate(CGColorSpaceRef colorSpace,
                                               const CGFloat *components);
