@@ -21189,18 +21189,19 @@ index 1ec116205..7e7012297 100644
 +    target_link_options(CoreText_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/CoreText/CTFont.m b/CoreText/CTFont.m
-index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473b22bb85c 100644
+index 94ddabf9b..cea9fb65b 100644
 --- a/CoreText/CTFont.m
 +++ b/CoreText/CTFont.m
-@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -20,6 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <CoreText/CTFont.h>
  #import <CoreText/CoreText.h>
  #import <CoreText/KTFont.h>
 +#import <Onyx2D/O2Font_freetype.h>
++#include <math.h>
  
  const CFStringRef kCTFontCopyrightNameKey = CFSTR("CTFontCopyrightName");
  const CFStringRef kCTFontFamilyNameKey = CFSTR("CTFontFamilyName");
-@@ -58,10 +59,28 @@ const CFStringRef kCTFontFeatureSelectorSettingKey = CFSTR("CTFeatureSelectorSet
+@@ -58,10 +60,28 @@ const CFStringRef kCTFontFeatureSelectorSettingKey = CFSTR("CTFeatureSelectorSet
  const CFStringRef kCTFontFeatureSampleTextKey = CFSTR("CTFeatureSampleText");
  const CFStringRef kCTFontFeatureTooltipTextKey = CFSTR("CTFeatureTooltipText");
  
@@ -21231,7 +21232,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  }
  
  CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
-@@ -99,8 +118,34 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
+@@ -99,8 +119,34 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
                                           const CGAffineTransform *matrix,
                                           CTFontDescriptorRef attributes)
  {
@@ -21268,7 +21269,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  }
  
  CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
-@@ -108,7 +153,30 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
+@@ -108,7 +154,30 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
                                               CTFontSymbolicTraits symTraitValue, 
                                               CTFontSymbolicTraits symTraitMask)
  {
@@ -21300,7 +21301,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
      return nil;
  }
  
-@@ -150,14 +218,40 @@ CGFloat CTFontGetSize(CTFontRef self) {
+@@ -150,20 +219,83 @@ CGFloat CTFontGetSize(CTFontRef self) {
  
  CGAffineTransform CTFontGetMatrix(CTFontRef font)
  {
@@ -21345,7 +21346,52 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  }
  
  CFDictionaryRef CTFontCopyTraits(CTFontRef font)
-@@ -209,8 +303,9 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!font)
++        return NULL;
++
++    CGFontRef graphicsFont = [concreteFont(font) graphicsFont];
++    CGFloat weight = 0, width = 0, slant = 0;
++
++    CFDataRef os2 = CGFontCopyTableForTag(graphicsFont, kCTFontTableOS2);
++    if (os2) {
++        if (CFDataGetLength(os2) >= 8) {
++            const UInt8 *bytes = CFDataGetBytePtr(os2);
++            // OS/2 usWeightClass and usWidthClass are big-endian at offsets 4 and 6.
++            unsigned weightClass = (bytes[4] << 8) | bytes[5];
++            unsigned widthClass = (bytes[6] << 8) | bytes[7];
++            if (weightClass)
++                weight = (weightClass - 400.0) / (weightClass < 400 ? 300.0 : 500.0);
++            if (widthClass)
++                width = (widthClass - 5.0) / 4.0;
++        }
++        CFRelease(os2);
++    }
++
++    CFDataRef post = CGFontCopyTableForTag(graphicsFont, kCTFontTablePost);
++    if (post) {
++        if (CFDataGetLength(post) >= 8) {
++            const UInt8 *bytes = CFDataGetBytePtr(post);
++            // italicAngle is a big-endian signed 16.16 value in degrees.
++            int32_t angle = (int32_t)(((uint32_t)bytes[4] << 24) |
++                ((uint32_t)bytes[5] << 16) | ((uint32_t)bytes[6] << 8) | bytes[7]);
++            slant = -angle / (30.0 * 65536.0);
++        }
++        CFRelease(post);
++    }
++
++    return (CFDictionaryRef)[@{
++        (NSString *)kCTFontSymbolicTrait: @(CTFontGetSymbolicTraits(font)),
++        (NSString *)kCTFontWeightTrait: @(fmax(-1, fmin(1, weight))),
++        (NSString *)kCTFontWidthTrait: @(fmax(-1, fmin(1, width))),
++        (NSString *)kCTFontSlantTrait: @(fmax(-1, fmin(1, slant))),
++    } retain];
+ }
+ 
+ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList)
+@@ -209,8 +341,9 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
  
  CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font)
  {
@@ -21357,7 +21403,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  }
  
  CFStringEncoding CTFontGetStringEncoding(CTFontRef font)
-@@ -287,17 +382,40 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
+@@ -287,17 +420,40 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
                                         const CGGlyph *glyphs, CGRect *boundingRects,
                                         CFIndex count)
  {
@@ -21402,7 +21448,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  
      for (int i = 0; i < count; i++) {
          sum += advances[i].width;
-@@ -347,15 +465,37 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
+@@ -347,15 +503,37 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
  bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
                                    CGGlyph *glyphs, CFIndex count)
  {
@@ -21444,7 +21490,7 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  }
  
  CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *positions,
-@@ -367,8 +507,9 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
+@@ -367,8 +545,9 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
  
  CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef _Nullable *attributes)
  {
@@ -35018,7 +35064,7 @@ index f1ced01cd..13d12b2d5 100644
  
  typedef enum {
 diff --git a/CoreText/include/CoreText/CTFont.h b/CoreText/include/CoreText/CTFont.h
-index 9d078837e..1d47d0916 100644
+index 9d078837e..8fc186ff4 100644
 --- a/CoreText/include/CoreText/CTFont.h
 +++ b/CoreText/include/CoreText/CTFont.h
 @@ -17,6 +17,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
@@ -35031,7 +35077,26 @@ index 9d078837e..1d47d0916 100644
  #import <CoreGraphics/CGContext.h>
  #import <CoreText/CTFontDescriptor.h>
  #import <CoreText/CTParagraphStyle.h>
-@@ -284,3 +287,5 @@ CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table,
+@@ -51,6 +54,8 @@ CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisDefaultValueKey;
+ CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisNameKey;
+ CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisHiddenKey;
+ 
++CORETEXT_EXPORT const CFStringRef kCTFontOpenTypeFeatureTag;
++CORETEXT_EXPORT const CFStringRef kCTFontOpenTypeFeatureValue;
+ CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeIdentifierKey;
+ CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeNameKey;
+ CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeExclusiveKey;
+@@ -137,6 +142,9 @@ enum : unsigned int {
+     kCTFontTableGSUB = 'GSUB',
+     kCTFontTableJSTF = 'JSTF',
+     kCTFontTableLTSH = 'LTSH',
++    kCTFontTableMATH = 'MATH',
++    kCTFontTableSTAT = 'STAT',
++    kCTFontTableSVG  = 'SVG ',
+     kCTFontTableOS2  = 'OS/2',
+     kCTFontTablePCLT = 'PCLT',
+     kCTFontTableVDMX = 'VDMX',
+@@ -284,3 +292,5 @@ CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table,
  CORETEXT_EXPORT CFTypeID CTFontGetTypeID(void);
  
  CF_IMPLICIT_BRIDGING_DISABLED
@@ -35377,3 +35442,75 @@ index e99dc7387..82e7c6aec 100644
      return self;
  }
  
+diff --git a/CoreText/include/CoreText/CTFontTraits.h b/CoreText/include/CoreText/CTFontTraits.h
+index 2b77a5aa3..97ed6613b 100644
+--- a/CoreText/include/CoreText/CTFontTraits.h
++++ b/CoreText/include/CoreText/CTFontTraits.h
+@@ -1,8 +1,14 @@
++#ifndef _CORETEXT_CTFONTTRAITS_H_
++#define _CORETEXT_CTFONTTRAITS_H_
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <CoreText/CoreTextExport.h>
++
+ enum {
+   kCTFontClassMaskShift = 28,
+ };
+ 
+-typedef enum CTFontSymbolicTraits : uint32_t {
++typedef CF_OPTIONS(uint32_t, CTFontSymbolicTraits) {
+   kCTFontTraitItalic = (1 << 0),
+   kCTFontItalicTrait = (1 << 0), // Deprecated
+   kCTFontTraitBold = (1 << 1),
+@@ -18,7 +24,15 @@ typedef enum CTFontSymbolicTraits : uint32_t {
+   kCTFontTraitUIOptimized = (1 << 12),
+   kCTFontUIOptimizedTrait = (1 << 12), // Deprecated
+   kCTFontTraitColorGlyphs = (1 << 13),
++  kCTFontColorGlyphsTrait = kCTFontTraitColorGlyphs,
+   kCTFontTraitComposite = (1 << 14),
+   kCTFontTraitClassMask = (15U << kCTFontClassMaskShift),
+   kCTFontClassMaskTrait = (15U << 28), // Deprecated
+-} CTFontSymbolicTraits;
++};
++
++CORETEXT_EXPORT const CFStringRef kCTFontSymbolicTrait;
++CORETEXT_EXPORT const CFStringRef kCTFontWeightTrait;
++CORETEXT_EXPORT const CFStringRef kCTFontWidthTrait;
++CORETEXT_EXPORT const CFStringRef kCTFontSlantTrait;
++
++#endif
+diff --git a/CoreText/include/CoreText/CoreText.h b/CoreText/include/CoreText/CoreText.h
+index 2178ff269..a19cb579c 100644
+--- a/CoreText/include/CoreText/CoreText.h
++++ b/CoreText/include/CoreText/CoreText.h
+@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ #import <CoreText/CTFont.h>
+ #import <CoreText/CTFontTraits.h>
++#import <CoreText/SFNTLayoutTypes.h>
+ #import <CoreText/CTParagraphStyle.h>
+ #import <CoreText/CTStringAttributes.h>
+ #import <CoreText/CTFontCollection.h>
+diff --git a/CoreText/include/CoreText/SFNTLayoutTypes.h b/CoreText/include/CoreText/SFNTLayoutTypes.h
+new file mode 100644
+index 000000000..53ad6eb38
+--- /dev/null
++++ b/CoreText/include/CoreText/SFNTLayoutTypes.h
+@@ -0,0 +1,17 @@
++#ifndef _CORETEXT_SFNTLAYOUTTYPES_H_
++#define _CORETEXT_SFNTLAYOUTTYPES_H_
++
++enum {
++    kTextSpacingType = 22,
++    kLowerCaseType = 37,
++    kUpperCaseType = 38,
++};
++
++enum {
++    kLowerCaseSmallCapsSelector = 1,
++    kLowerCasePetiteCapsSelector = 2,
++    kUpperCaseSmallCapsSelector = 1,
++    kUpperCasePetiteCapsSelector = 2,
++};
++
++#endif
