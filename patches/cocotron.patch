@@ -34623,3 +34623,20 @@ index 2f5674ff4..e3d03f71f 100644
  COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceRetain(CGColorSpaceRef colorSpace);
  COREGRAPHICS_EXPORT void CGColorSpaceRelease(CGColorSpaceRef colorSpace);
 
+diff --git a/AppKit/include/AppKit/NSBitmapImageRep.h b/AppKit/include/AppKit/NSBitmapImageRep.h
+index f1ced01cd..13d12b2d5 100644
+--- a/AppKit/include/AppKit/NSBitmapImageRep.h
++++ b/AppKit/include/AppKit/NSBitmapImageRep.h
+@@ -29,6 +29,12 @@ typedef enum {
+     NSJPEGFileType,
+     NSPNGFileType,
+     NSJPEG2000FileType,
++    NSBitmapImageFileTypeTIFF = NSTIFFFileType,
++    NSBitmapImageFileTypeBMP = NSBMPFileType,
++    NSBitmapImageFileTypeGIF = NSGIFFileType,
++    NSBitmapImageFileTypeJPEG = NSJPEGFileType,
++    NSBitmapImageFileTypePNG = NSPNGFileType,
++    NSBitmapImageFileTypeJPEG2000 = NSJPEG2000FileType,
+ } NSBitmapImageFileType;
+ 
+ typedef enum {
