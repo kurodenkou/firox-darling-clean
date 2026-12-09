@@ -3,10 +3,23 @@
 
 #include <sys/cdefs.h>
 #include <CoreVideo/CVBase.h>
+#include <CoreFoundation/CoreFoundation.h>
 
 __BEGIN_DECLS
 
 typedef struct CV_BRIDGED_TYPE(id) __CVBuffer* CVBufferRef;
+
+typedef uint32_t CVAttachmentMode;
+enum {
+    kCVAttachmentMode_ShouldNotPropagate = 0,
+    kCVAttachmentMode_ShouldPropagate = 1,
+};
+
+CFTypeRef CVBufferGetAttachment(CVBufferRef buffer, CFStringRef key, CVAttachmentMode *mode);
+CFDictionaryRef CVBufferGetAttachments(CVBufferRef buffer, CVAttachmentMode mode);
+CFDictionaryRef CVBufferCopyAttachments(CVBufferRef buffer, CVAttachmentMode mode);
+void CVBufferSetAttachment(CVBufferRef buffer, CFStringRef key, CFTypeRef value, CVAttachmentMode mode);
+void CVBufferRemoveAttachment(CVBufferRef buffer, CFStringRef key);
 
 __END_DECLS
 

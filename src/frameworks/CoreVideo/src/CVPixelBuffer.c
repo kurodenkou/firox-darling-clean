@@ -28,10 +28,15 @@ struct __CVBuffer {
 	CVPixelBufferReleaseBytesCallback releaseBytes;
 	void *releaseRefCon;
 	Boolean ownsBytes;
+	CFMutableDictionaryRef attachments[2];
 };
 static void pixelBufferFinalize(CFTypeRef object)
 {
 	CVPixelBufferRef buffer = (CVPixelBufferRef)object;
+	for (size_t mode = 0; mode < 2; ++mode) {
+		if (buffer->attachments[mode])
+			CFRelease(buffer->attachments[mode]);
+	}
 	if (buffer->ownsBytes)
 		free(buffer->base);
 	else if (buffer->releaseBytes)
@@ -164,6 +169,64 @@ CVBufferRef CVBufferRetain(CVBufferRef buffer)
 void CVBufferRelease(CVBufferRef buffer)
 {
 	CVPixelBufferRelease(buffer);
+}
+
+CFDictionaryRef CVBufferGetAttachments(CVBufferRef buffer, CVAttachmentMode mode)
+{
+	return buffer && mode <= kCVAttachmentMode_ShouldPropagate ? buffer->attachments[mode] : NULL;
+}
+
+CFDictionaryRef CVBufferCopyAttachments(CVBufferRef buffer, CVAttachmentMode mode)
+{
+	CFDictionaryRef attachments = CVBufferGetAttachments(buffer, mode);
+	return attachments ? CFDictionaryCreateCopy(kCFAllocatorDefault, attachments) : NULL;
+}
+
+CFTypeRef CVBufferGetAttachment(CVBufferRef buffer, CFStringRef key, CVAttachmentMode *modeOut)
+{
+	if (!buffer || !key)
+		return NULL;
+
+	for (CVAttachmentMode mode = kCVAttachmentMode_ShouldNotPropagate;
+	     mode <= kCVAttachmentMode_ShouldPropagate; ++mode) {
+		CFDictionaryRef attachments = buffer->attachments[mode];
+		CFTypeRef value = attachments ? CFDictionaryGetValue(attachments, key) : NULL;
+		if (value) {
+			if (modeOut)
+				*modeOut = mode;
+			return value;
+		}
+	}
+	return NULL;
+}
+
+void CVBufferRemoveAttachment(CVBufferRef buffer, CFStringRef key)
+{
+	if (!buffer || !key)
+		return;
+
+	for (size_t mode = 0; mode < 2; ++mode) {
+		if (buffer->attachments[mode])
+			CFDictionaryRemoveValue(buffer->attachments[mode], key);
+	}
+}
+
+void CVBufferSetAttachment(CVBufferRef buffer, CFStringRef key, CFTypeRef value, CVAttachmentMode mode)
+{
+	if (!buffer || !key || !value || mode > kCVAttachmentMode_ShouldPropagate)
+		return;
+
+	CFMutableDictionaryRef *attachments = &buffer->attachments[mode];
+	if (!*attachments)
+		*attachments = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (!*attachments)
+		return;
+
+	CFDictionarySetValue(*attachments, key, value);
+	CFMutableDictionaryRef other = buffer->attachments[1 - mode];
+	if (other)
+		CFDictionaryRemoveValue(other, key);
 }
 
 size_t CVPixelBufferGetWidth(CVPixelBufferRef buffer)
