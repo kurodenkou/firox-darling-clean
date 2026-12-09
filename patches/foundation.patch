@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d6188870fcf0ed8 100644
+index 961a33b32..02bdc1964 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -125,6 +125,7 @@ set(foundation_sources
@@ -10,10 +10,22 @@ index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d618887
  	src/NSNumber.m
  	src/NSObjCRuntime.m
  	src/NSObjectInternal.m
-@@ -324,3 +325,18 @@ target_link_libraries(defaults Foundation)
+@@ -317,6 +318,11 @@ set_property(
+ 	TARGET Foundation_x86_64 APPEND_STRING PROPERTY
+ 	LINK_FLAGS " -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_x86_64.exp"
+ )
++	if (ENABLE_APPLE_WEBKIT)
++		set(webkit_network_exports "${CMAKE_CURRENT_SOURCE_DIR}/reexport_webkit_network.exp")
++		target_link_options(Foundation_x86_64 PRIVATE "-Wl,-reexported_symbols_list,${webkit_network_exports}")
++		set_property(TARGET Foundation_x86_64 APPEND PROPERTY LINK_DEPENDS "${webkit_network_exports}")
++	endif ()
+ endif (TARGET_x86_64)
+
+ add_darling_executable(defaults tools/defaults.m)
+@@ -324,3 +330,18 @@ target_link_libraries(defaults Foundation)
  install(TARGETS defaults DESTINATION libexec/darling/usr/bin)
  install(FILES tools/defaults.1 DESTINATION libexec/darling/usr/share/man/man1)
- 
+
 +
 +if (BUILD_TARGET_ARM64)
 +	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/Foundation.framework/Versions/${FRAMEWORK_VERSION}/Foundation")
@@ -3876,3 +3888,26 @@ index c9e6d342d..e06acebd4 100644
 +}
 
  @end
+diff --git a/reexport_webkit_network.exp b/reexport_webkit_network.exp
+new file mode 100644
+index 000000000..4a3878ff2
+--- /dev/null
++++ b/reexport_webkit_network.exp
+@@ -0,0 +1,17 @@
++_NSHTTPCookieManagerAcceptPolicyChangedNotification
++_NSHTTPCookieManagerCookiesChangedNotification
++_NSHTTPCookieSameSiteLax
++_NSHTTPCookieSameSitePolicy
++_NSHTTPCookieSameSiteStrict
++_NSURLAuthenticationMethodOAuth
++_NSURLSessionTaskPriorityDefault
++_NSURLSessionTaskPriorityHigh
++_NSURLSessionTaskPriorityLow
++_OBJC_CLASS_$_NSURLSessionDownloadTask
++_OBJC_CLASS_$_NSURLSessionTaskTransactionMetrics
++_OBJC_CLASS_$_NSURLSessionWebSocketMessage
++_OBJC_CLASS_$_NSURLSessionWebSocketTask
++_OBJC_METACLASS_$_NSURLSessionDownloadTask
++_OBJC_METACLASS_$_NSURLSessionTaskTransactionMetrics
++_OBJC_METACLASS_$_NSURLSessionWebSocketMessage
++_OBJC_METACLASS_$_NSURLSessionWebSocketTask
