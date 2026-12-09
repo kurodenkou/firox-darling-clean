@@ -1,6 +1,21 @@
 Firox changes to src/external/WebKit
 Upstream: https://github.com/darlinghq/darling-webkit.git @ 7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da
 Apply inside src/external/WebKit (tools/firox-patches apply does it for every patch).
+diff --git a/Source/WTF/wtf/text/TextStream.h b/Source/WTF/wtf/text/TextStream.h
+index 48c08daa4..d38a13139 100644
+--- a/Source/WTF/wtf/text/TextStream.h
++++ b/Source/WTF/wtf/text/TextStream.h
+@@ -36,6 +36,10 @@
+ #include <wtf/WeakPtr.h>
+ #include <wtf/text/StringBuilder.h>
+ 
++#if PLATFORM(COCOA)
++#include <CoreGraphics/CGGeometry.h>
++#endif
++
+ namespace WTF {
+ 
+ class Seconds;
 diff --git a/Source/WebKit/PlatformMac.cmake b/Source/WebKit/PlatformMac.cmake
 index 141b3e483..77d46dfa3 100644
 --- a/Source/WebKit/PlatformMac.cmake

@@ -21002,10 +21002,18 @@ index 3c979fc3236f89c4eab1823ae11e06ae03382971..6d5eba111a0807d2bf4be06198d3d6c3
  
  COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByTransformingPath(
 diff --git a/CoreText/CMakeLists.txt b/CoreText/CMakeLists.txt
-index 1ec116205be6c18fb9dd1ed2d00360144f2198f1..64f62918da3fd2d1351e50cd43d9aa942a365e58 100644
+index 1ec116205..7e7012297 100644
 --- a/CoreText/CMakeLists.txt
 +++ b/CoreText/CMakeLists.txt
-@@ -59,3 +59,9 @@ add_framework(CoreText
+@@ -28,7 +28,6 @@ set(CoreText_sources
+ 	KTFont.m
+ 	KTFont_FT.m
+ 	constants.c
+-	stubs.c
+ )
+ 
+ set_source_files_properties(${CoreText_sources} LANGUAGE C)
+@@ -59,3 +58,9 @@ add_framework(CoreText
  		# native
  		FreeType
  )
@@ -21284,26 +21292,81 @@ index 94ddabf9b77d71934f7e1d5b6abb8e9e526812cb..af2c4239e84b785b7217046894f33473
  
  CTFontRef
 diff --git a/CoreText/CTFontDescriptor.m b/CoreText/CTFontDescriptor.m
-index 8866ce59b7f316ddc7a9a191384c5315e3a9433d..59363ea8b1ebc64c04a6ed3d7c8e2e45ee7d4e35 100644
+index 8866ce59b..8e061114a 100644
 --- a/CoreText/CTFontDescriptor.m
 +++ b/CoreText/CTFontDescriptor.m
-@@ -1,7 +1,5 @@
+@@ -1,6 +1,6 @@
  #import <CoreText/CTFontDescriptor.h>
- 
--#include <stdio.h>
 -
+-#include <stdio.h>
++#import <CoreFoundation/CFRuntime.h>
++#import <dispatch/dispatch.h>
+ 
  const CFStringRef kCTFontURLAttribute = CFSTR("NSCTFontFileURLAttribute");
  const CFStringRef kCTFontNameAttribute = CFSTR("NSFontNameAttribute");
- const CFStringRef kCTFontDisplayNameAttribute = CFSTR("NSFontVisibleNameAttribute");
-@@ -27,6 +25,8 @@ const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
+@@ -25,8 +25,62 @@ const CFStringRef kCTFontFormatAttribute = CFSTR("NSCTFontFormatAttribute");
+ const CFStringRef kCTFontRegistrationScopeAttribute = CFSTR("NSCTFontRegistrationScopeAttribute");
+ const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
  
++struct __CTFontDescriptor {
++    CFRuntimeBase runtime;
++    CFDictionaryRef attributes;
++};
++
++static void finalizeDescriptor(CFTypeRef object)
++{
++    CTFontDescriptorRef descriptor = (CTFontDescriptorRef)object;
++    if (descriptor->attributes)
++        CFRelease(descriptor->attributes);
++}
++
++CFTypeID CTFontDescriptorGetTypeID(void)
++{
++    static CFTypeID type;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        static const CFRuntimeClass cls = {
++            .className = "CTFontDescriptor",
++            .finalize = finalizeDescriptor,
++        };
++        type = _CFRuntimeRegisterClass(&cls);
++    });
++    return type;
++}
++
++CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes)
++{
++    if (!attributes)
++        return NULL;
++    CFDictionaryRef snapshot = CFDictionaryCreateCopy(kCFAllocatorDefault, attributes);
++    if (!snapshot)
++        return NULL;
++    CTFontDescriptorRef descriptor = (CTFontDescriptorRef)_CFRuntimeCreateInstance(
++        kCFAllocatorDefault, CTFontDescriptorGetTypeID(),
++        sizeof(struct __CTFontDescriptor) - sizeof(CFRuntimeBase), NULL);
++    if (!descriptor) {
++        CFRelease(snapshot);
++        return NULL;
++    }
++    descriptor->attributes = snapshot;
++    return descriptor;
++}
++
  CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute)
  {
 -    printf("STUB %s\n", __PRETTY_FUNCTION__);
 -    return nil;
 +    if (!descriptor || !attribute)
 +        return NULL;
-+    CFTypeRef value = CFDictionaryGetValue((CFDictionaryRef)descriptor, attribute);
++    CFTypeID type = CFGetTypeID(descriptor);
++    CFDictionaryRef attributes = NULL;
++    if (type == CTFontDescriptorGetTypeID())
++        attributes = descriptor->attributes;
++    else if (type == CFDictionaryGetTypeID())
++        attributes = (CFDictionaryRef)descriptor;
++    if (!attributes)
++        return NULL;
++    CFTypeRef value = CFDictionaryGetValue(attributes, attribute);
 +    return value ? CFRetain(value) : NULL;
  }
 diff --git a/CoreText/CTLine.m b/CoreText/CTLine.m
@@ -21688,13 +21751,14 @@ index 33dc18c6f47b24121de791c678a0de6c4494ffcc..68b85a2f9de1206f9bfa2417be19fa09
      }
  
 diff --git a/CoreText/include/CoreText/CTFontDescriptor.h b/CoreText/include/CoreText/CTFontDescriptor.h
-index b268896065e14fbfbe7a92077a22fce4858e0b8b..7499d0a730b9b7878d9b65f282a2495b8947e30c 100644
+index b26889606..e5e75f086 100644
 --- a/CoreText/include/CoreText/CTFontDescriptor.h
 +++ b/CoreText/include/CoreText/CTFontDescriptor.h
-@@ -38,6 +38,7 @@ typedef enum CTFontOrientation : uint32_t {
+@@ -38,6 +38,8 @@ typedef enum CTFontOrientation : uint32_t {
    kCTFontVerticalOrientation = 2, // Deprecated
  } CTFontOrientation;
  
++CORETEXT_EXPORT CFTypeID CTFontDescriptorGetTypeID(void);
 +CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes);
  CORETEXT_EXPORT CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute);
  
@@ -21730,20 +21794,17 @@ index 46a5bab0f2944fdffa4befda39fdacf5703640f8..9de1fc55b7012979d4b393b287d99088
                  size: (CGFloat) size
              language: (NSString *) language;
 diff --git a/CoreText/stubs.c b/CoreText/stubs.c
-index 1287daa52bde9f6b3dfd27c639238c6746d45487..b70ee1fedbf95f56017f256be4bd83fae2e81a62 100644
+deleted file mode 100644
+index 1287daa52..000000000
 --- a/CoreText/stubs.c
-+++ b/CoreText/stubs.c
-@@ -1,6 +1,6 @@
++++ /dev/null
+@@ -1,6 +0,0 @@
 -#include <stdio.h>
-+#include <CoreText/CTFontDescriptor.h>
- 
+-
 -void *CTFontDescriptorCreateWithAttributes(void) {
 -    printf("STUB %s\n", __PRETTY_FUNCTION__);
 -    return NULL;
-+CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes)
-+{
-+    return (CTFontDescriptorRef)CFDictionaryCreateCopy(kCFAllocatorDefault, attributes);
- }
+-}
 diff --git a/Onyx2D/CMakeLists.txt b/Onyx2D/CMakeLists.txt
 index f4b389e1eeecab6d34ee594819ec129ed43a467a..6c1524262706bfeb3dfa328f18c53369960af90f 100644
 --- a/Onyx2D/CMakeLists.txt
