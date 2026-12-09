@@ -57,3 +57,8 @@ float modff(float x, float *integer)
     *integer = whole;
     return result;
 }
+
+float tanhf(float x)
+{
+    return (float)tanh((double)x);
+}

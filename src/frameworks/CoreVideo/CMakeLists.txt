@@ -18,6 +18,7 @@ set(CoreVideo_sources
 	    src/constants.c
 	    src/stubs.c
         src/CVDisplayLink.mm
+        src/CVPixelBuffer.c
 )
 
 add_framework(CoreVideo
@@ -30,6 +31,7 @@ add_framework(CoreVideo
     DEPENDENCIES
         system
         Foundation
+        CoreFoundation
         CoreGraphics
         cxx
 )

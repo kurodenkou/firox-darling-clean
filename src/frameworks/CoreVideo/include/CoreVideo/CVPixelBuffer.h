@@ -81,7 +81,25 @@ extern const CFStringRef kCVPixelBufferMetalCompatibilityKey;
 typedef CVImageBufferRef CVPixelBufferRef;
 typedef void (*CVPixelBufferReleaseBytesCallback)(void *releaseRefCon, const void *baseAddress);
 
-// TODO: This header file is incomplete
+typedef uint64_t CVPixelBufferLockFlags;
+enum { kCVPixelBufferLock_ReadOnly = 1 };
+
+CFTypeID CVPixelBufferGetTypeID(void);
+CVReturn CVPixelBufferCreate(CFAllocatorRef allocator, size_t width, size_t height, OSType pixelFormatType,
+                             CFDictionaryRef attributes, CVPixelBufferRef *pixelBufferOut);
+CVPixelBufferRef CVPixelBufferRetain(CVPixelBufferRef buffer);
+void CVPixelBufferRelease(CVPixelBufferRef buffer);
+size_t CVPixelBufferGetWidth(CVPixelBufferRef buffer);
+size_t CVPixelBufferGetHeight(CVPixelBufferRef buffer);
+size_t CVPixelBufferGetBytesPerRow(CVPixelBufferRef buffer);
+size_t CVPixelBufferGetDataSize(CVPixelBufferRef buffer);
+size_t CVPixelBufferGetPlaneCount(CVPixelBufferRef buffer);
+Boolean CVPixelBufferIsPlanar(CVPixelBufferRef buffer);
+OSType CVPixelBufferGetPixelFormatType(CVPixelBufferRef buffer);
+void *CVPixelBufferGetBaseAddress(CVPixelBufferRef buffer);
+CVReturn CVPixelBufferLockBaseAddress(CVPixelBufferRef buffer, CVPixelBufferLockFlags flags);
+CVReturn CVPixelBufferUnlockBaseAddress(CVPixelBufferRef buffer, CVPixelBufferLockFlags flags);
+
 CVReturn CVPixelBufferCreateWithBytes(CFAllocatorRef allocator, size_t width, size_t height, OSType pixelFormatType, void *baseAddress, size_t bytesPerRow, CVPixelBufferReleaseBytesCallback releaseCallback, void *releaseRefCon, CFDictionaryRef pixelBufferAttributes, CVPixelBufferRef  _Nullable *pixelBufferOut);
 
 __END_DECLS

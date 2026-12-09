@@ -147,7 +147,7 @@ if (COMPONENT_gui_stubs)
 endif()
 
 # Xcode also needs the WebKit symbols in CLI builds.
-if (COMPONENT_dev_gui_common OR COMPONENT_webkit)
+if (NOT ENABLE_APPLE_WEBKIT AND (COMPONENT_dev_gui_common OR COMPONENT_webkit))
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "cli_dev_gui_common")
 	add_subdirectory(WebKit)
 endif()

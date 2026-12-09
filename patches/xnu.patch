@@ -2023,3 +2023,44 @@ index 1367abd56934dcad466e2af663d16d7254590c2a..12ddd7d2de515951d3f5e00f73bfc87b
  	BRANCH_EXTERN(tramp_cerror_nocancel) 		;\
  2:
  
+diff --git a/EXTERNAL_HEADERS/stdatomic.h b/EXTERNAL_HEADERS/stdatomic.h
+index 4bde893c..5cc66e8b 100644
+--- a/EXTERNAL_HEADERS/stdatomic.h
++++ b/EXTERNAL_HEADERS/stdatomic.h
+@@ -25,8 +25,8 @@
+ #error unsupported compiler
+ #endif
+ 
+-#ifndef __CLANG_STDATOMIC_H
+-#define __CLANG_STDATOMIC_H
++#ifndef DARLING_STDATOMIC_H
++#define DARLING_STDATOMIC_H
+ 
+ /* If we're hosted, fall back to the system's stdatomic.h. FreeBSD, for
+  * example, already has a Clang-compatible stdatomic.h header.
+@@ -194,5 +194,5 @@ void atomic_flag_clear_explicit(volatile atomic_flag *, memory_order);
+ #endif
+ 
+ #endif /* __STDC_HOSTED__ */
+-#endif /* __CLANG_STDATOMIC_H */
++#endif /* DARLING_STDATOMIC_H */
+ 
+diff --git a/osfmk/mach/kern_return.h b/osfmk/mach/kern_return.h
+index addc157f..fa2e579d 100644
+--- a/osfmk/mach/kern_return.h
++++ b/osfmk/mach/kern_return.h
+@@ -335,6 +335,14 @@
+ /* The KC on which the function is operating is invalid
+  */
+ 
++#define KERN_NOT_FOUND                  56
++/* No result was found by a search or query operation.
++ */
++
++#define KERN_INVALID_GUARD_OBJECT_SLOT  57
++/* An access to a guarded object slot was attempted.
++ */
++
+ #define KERN_RETURN_MAX                 0x100
+ /* Maximum return value allowable
+  */

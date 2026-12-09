@@ -22,6 +22,7 @@
 #define _HIServices_H_
 #include <CoreServices/MacTypes.h>
 #include "Processes.h"
+#include <HIServices/Accessibility.h>
 
 #ifdef __cplusplus
 extern "C" {

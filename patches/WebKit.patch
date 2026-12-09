@@ -1,0 +1,1163 @@
+Firox changes to src/external/WebKit
+Upstream: https://github.com/darlinghq/darling-webkit.git @ 7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da
+Apply inside src/external/WebKit (tools/firox-patches apply does it for every patch).
+diff --git a/Source/WTF/wtf/PlatformHave.h b/Source/WTF/wtf/PlatformHave.h
+index 1581c907d..aa7e0ed2f 100644
+--- a/Source/WTF/wtf/PlatformHave.h
++++ b/Source/WTF/wtf/PlatformHave.h
+@@ -582,7 +582,7 @@
+ #define HAVE_NEAR_FIELD 1
+ #endif
+
+-#if PLATFORM(COCOA)
++#if PLATFORM(COCOA) && !defined(DARLING)
+ #define HAVE_OS_SIGNPOST 1
+ #endif
+
+@@ -1477,7 +1477,7 @@
+ #define HAVE_AVPLAYERLAYERVIEW 1
+ #endif
+
+-#if PLATFORM(MAC) || PLATFORM(IOS) || PLATFORM(MACCATALYST) \
++#if (PLATFORM(MAC) && !defined(DARLING)) || PLATFORM(IOS) || PLATFORM(MACCATALYST) \
+     || (PLATFORM(VISION) && __has_include(<CoreTelephony/CoreTelephony.h>))
+ #define HAVE_CORE_TELEPHONY 1
+ #endif
+diff --git a/Source/WTF/wtf/cocoa/LanguageCocoa.mm b/Source/WTF/wtf/cocoa/LanguageCocoa.mm
+index 35efb70a3..13b9f0b02 100644
+--- a/Source/WTF/wtf/cocoa/LanguageCocoa.mm
++++ b/Source/WTF/wtf/cocoa/LanguageCocoa.mm
+@@ -60,8 +60,8 @@ LocaleComponents parseLocale(const String& localeIdentifier)
+
+     return {
+         locale.get().languageCode,
+-        locale.get().scriptCode,
+-        locale.get().countryCode
++        [locale.get() objectForKey:NSLocaleScriptCode],
++        [locale.get() objectForKey:NSLocaleCountryCode]
+     };
+ }
+
+diff --git a/Source/WTF/wtf/cocoa/TollFreeBridging.h b/Source/WTF/wtf/cocoa/TollFreeBridging.h
+index dfe658b6e..1ee3fa9cb 100644
+--- a/Source/WTF/wtf/cocoa/TollFreeBridging.h
++++ b/Source/WTF/wtf/cocoa/TollFreeBridging.h
+@@ -27,6 +27,7 @@
+
+ #ifdef __OBJC__
+ #import <CoreFoundation/CoreFoundation.h>
++#import <CoreFoundation/CFFileSecurity.h>
+ #import <CoreText/CTFont.h>
+ #import <Foundation/Foundation.h>
+ #import <wtf/spi/cocoa/IOSurfaceSPI.h>
+diff --git a/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm b/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm
+index 859edd67f..4b5638407 100644
+--- a/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm
++++ b/Source/WTF/wtf/darwin/LibraryPathDiagnostics.mm
+@@ -171,7 +171,12 @@ void LibraryPathDiagnosticsLogger::logDynamicLibraryInfo(const String& installNa
+     if (!handle)
+         return;
+
++#if defined(DARLING)
++    auto imageHeader = reinterpret_cast<decltype(&_dyld_get_dlopen_image_header)>(dlsym(RTLD_DEFAULT, "_dyld_get_dlopen_image_header"));
++    const struct mach_header *header = imageHeader ? imageHeader(handle) : nullptr;
++#else
+     const struct mach_header *header = _dyld_get_dlopen_image_header(handle);
++#endif
+     if (!header) {
+         logError("Unable to locate mach header for %s", installName.utf8().data());
+         return;
+diff --git a/Source/WTF/wtf/spi/darwin/XPCSPI.h b/Source/WTF/wtf/spi/darwin/XPCSPI.h
+index 4bb236e32..54be5095a 100644
+--- a/Source/WTF/wtf/spi/darwin/XPCSPI.h
++++ b/Source/WTF/wtf/spi/darwin/XPCSPI.h
+@@ -143,7 +143,9 @@ WTF_EXTERN_C_END
+ WTF_EXTERN_C_BEGIN
+
+ extern const char * const XPC_ACTIVITY_RANDOM_INITIAL_DELAY;
++#if !defined(DARLING)
+ extern const char * const XPC_ACTIVITY_REQUIRE_NETWORK_CONNECTIVITY;
++#endif
+
+ #if HAVE(XPC_CONNECTION_COPY_INVALIDATION_REASON)
+ extern char * xpc_connection_copy_invalidation_reason(xpc_connection_t connection);
+diff --git a/Source/WTF/wtf/text/TextStream.h b/Source/WTF/wtf/text/TextStream.h
+index 48c08daa4..d38a13139 100644
+--- a/Source/WTF/wtf/text/TextStream.h
++++ b/Source/WTF/wtf/text/TextStream.h
+@@ -36,6 +36,10 @@
+ #include <wtf/WeakPtr.h>
+ #include <wtf/text/StringBuilder.h>
+ 
++#if PLATFORM(COCOA)
++#include <CoreGraphics/CGGeometry.h>
++#endif
++
+ namespace WTF {
+ 
+ class Seconds;
+diff --git a/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h b/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h
+index 241da2242..99dc956b6 100644
+--- a/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h
++++ b/Source/WTF/wtf/text/cf/TextBreakIteratorCFStringTokenizer.h
+@@ -24,6 +24,9 @@
+
+ #if PLATFORM(COCOA)
+ #include <CoreFoundation/CoreFoundation.h>
++#if defined(DARLING)
++#include <CoreFoundation/CFStringTokenizer.h>
++#endif
+ #endif
+
+ #include <wtf/Platform.h>
+diff --git a/Source/WebKit/PlatformMac.cmake b/Source/WebKit/PlatformMac.cmake
+index 141b3e483..77d46dfa3 100644
+--- a/Source/WebKit/PlatformMac.cmake
++++ b/Source/WebKit/PlatformMac.cmake
+@@ -15,7 +15,6 @@ find_library(QUARTZ_LIBRARY Quartz)
+ find_library(UNIFORMTYPEIDENTIFIERS_LIBRARY UniformTypeIdentifiers)
+ find_library(AVFOUNDATION_LIBRARY AVFoundation)
+ find_library(AVFAUDIO_LIBRARY AVFAudio HINTS ${AVFOUNDATION_LIBRARY}/Versions/*/Frameworks)
+-find_library(DEVICEIDENTITY_LIBRARY DeviceIdentity HINTS ${CMAKE_OSX_SYSROOT}/System/Library/PrivateFrameworks)
+ add_definitions(-iframework ${QUARTZ_LIBRARY}/Frameworks)
+ add_definitions(-iframework ${CARBON_LIBRARY}/Frameworks)
+ add_definitions(-iframework ${APPLICATIONSERVICES_LIBRARY}/Versions/Current/Frameworks)
+@@ -32,12 +31,17 @@ list(APPEND WebKit_PRIVATE_LIBRARIES
+     WebKitLegacy
+     ${APPLICATIONSERVICES_LIBRARY}
+     ${CORESERVICES_LIBRARY}
+-    ${DEVICEIDENTITY_LIBRARY}
+     ${NETWORK_LIBRARY}
+     ${SECURITYINTERFACE_LIBRARY}
+     ${UNIFORMTYPEIDENTIFIERS_LIBRARY}
+ )
+ 
++# Darling's WebKit configuration has no DeviceIdentity calls.
++if (NOT DARLING)
++    find_library(DEVICEIDENTITY_LIBRARY DeviceIdentity HINTS ${CMAKE_OSX_SYSROOT}/System/Library/PrivateFrameworks)
++    list(APPEND WebKit_PRIVATE_LIBRARIES ${DEVICEIDENTITY_LIBRARY})
++endif ()
++
+ if (AVFAUDIO_LIBRARY)
+     list(APPEND WebKit_LIBRARIES ${AVFAUDIO_LIBRARY})
+ endif ()
+diff --git a/Source/cmake/WebKitCommon.cmake b/Source/cmake/WebKitCommon.cmake
+index 98ee788a5..116585356 100644
+--- a/Source/cmake/WebKitCommon.cmake
++++ b/Source/cmake/WebKitCommon.cmake
+@@ -195,6 +195,9 @@ if (NOT HAS_RUN_WEBKIT_COMMON)
+     # TODO Enforce version requirement for perl
+     find_package(Perl 5.10.0 REQUIRED)
+     find_package(PerlModules COMPONENTS English FindBin JSON::PP REQUIRED)
++    if (DARLING)
++        find_package(PerlModules COMPONENTS bigint File::Compare File::Copy File::Find REQUIRED)
++    endif ()
+
+     # This module looks preferably for version 3 of Python. If not found, version 2 is searched.
+     find_package(Python COMPONENTS Interpreter REQUIRED)
+diff --git a/darling/CMakeLists.txt b/darling/CMakeLists.txt
+index 891e11e97..b2fc1e27f 100644
+--- a/darling/CMakeLists.txt
++++ b/darling/CMakeLists.txt
+@@ -14,6 +14,8 @@
+ 
+ include(ExternalProject)
+ include(InstallSymlink)
++find_package(Python3 REQUIRED COMPONENTS Interpreter)
++find_program(DARLING_INSTALL_NAME_TOOL llvm-install-name-tool REQUIRED)
+ 
+ set(WEBKIT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
+ 
+@@ -41,8 +43,8 @@ set(DARLING_WEBKIT_DARWIN_VERSION 25.4.0)
+ set(DARLING_SDK "${CMAKE_SOURCE_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk")
+ set(DARLING_CCTOOLS "${CMAKE_BINARY_DIR}/src/external/cctools-port/cctools")
+ set(DARLING_LD64 "${DARLING_CCTOOLS}/ld64/src/${APPLE_TARGET_TRIPLET_PRIMARY}-ld")
+-set(DARLING_LIBCXX_INCLUDE "${CMAKE_SOURCE_DIR}/src/external/libcxx/include")
+-set(DARLING_LIBCXXABI_INCLUDE "${CMAKE_SOURCE_DIR}/src/external/libcxxabi/include")
++set(DARLING_LIBCXX_INCLUDE "${darling_cxx_source_dir}/libcxx/include")
++set(DARLING_LIBCXXABI_INCLUDE "${darling_cxx_source_dir}/libcxxabi/include")
+ set(DARLING_LINK_ROOT "${CMAKE_CURRENT_BINARY_DIR}/link-root")
+ 
+ find_program(RUBY_EXECUTABLE ruby REQUIRED)
+@@ -66,6 +68,8 @@ find_program(UNIFDEF_EXECUTABLE unifdef REQUIRED)
+ 
+ set(_link_root_list "${CMAKE_CURRENT_BINARY_DIR}/link-root.list")
+ set(_link_root_stamp "${CMAKE_CURRENT_BINARY_DIR}/link-root.stamp")
++set(_arm64_link_root "${DARLING_LINK_ROOT}-arm64")
++set(_arm64_overlay "${CMAKE_CURRENT_BINARY_DIR}/link-root-arm64.list")
+ set(_link_root_excluded "")
+ if (COMPONENT_gui)
+ 	# the real frameworks are built; leave out their stubs
+@@ -76,8 +80,11 @@ add_custom_command(OUTPUT "${_link_root_stamp}"
+ 	COMMAND "${CMAKE_COMMAND}" -E rm -rf "${DARLING_LINK_ROOT}"
+ 	COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
+ 		"${DARLING_LINK_ROOT}" "${_link_root_list}" ${_link_root_excluded}
++	COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_arm64_link_root}"
++	COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
++		"${_arm64_link_root}" "${_link_root_list}" --overlay "${_arm64_overlay}" ${_link_root_excluded}
+ 	COMMAND "${CMAKE_COMMAND}" -E touch "${_link_root_stamp}"
+-	DEPENDS "${_link_root_list}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
++	DEPENDS "${_link_root_list}" "${_arm64_overlay}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
+ 	COMMENT "Creating the link root of the WebKit build"
+ 	VERBATIM)
+ add_custom_target(webkit_link_root DEPENDS "${_link_root_stamp}")
+@@ -155,29 +162,62 @@ function(_darling_webkit_collect_libraries dir out)
+ 	set(${out} ${result} PARENT_SCOPE)
+ endfunction()
+ 
+-function(_darling_webkit_write_link_root_list list target)
++function(_darling_webkit_write_link_root_list list overlay target)
+ 	_darling_webkit_collect_libraries("${CMAKE_SOURCE_DIR}" libraries)
+ 	set(content "")
+ 	foreach (target IN LISTS libraries)
+ 		string(APPEND content "$<TARGET_FILE:${target}>\n")
+ 	endforeach ()
+ 	file(GENERATE OUTPUT "${list}" CONTENT "${content}")
++	get_property(slices GLOBAL PROPERTY DARLING_ARM64_SLICES)
++	set(install_names)
++	foreach (entry IN LISTS slices)
++		string(REPLACE "|" ";" entry "${entry}")
++		list(GET entry 0 name)
++		list(GET entry 1 slice)
++		string(MAKE_C_IDENTIFIER "${name}" key)
++		if (NOT DEFINED chosen_${key} OR (chosen_${key} MATCHES "_firstpass$" AND NOT slice MATCHES "_firstpass$"))
++			set(chosen_${key} "${slice}")
++		endif ()
++		list(APPEND install_names "${name}")
++	endforeach ()
++	list(REMOVE_DUPLICATES install_names)
++	set(overlay_content "")
++	foreach (name IN LISTS install_names)
++		string(MAKE_C_IDENTIFIER "${name}" key)
++		set(slice "${chosen_${key}}")
++		string(APPEND overlay_content "${name}\t$<TARGET_FILE:${slice}>\n")
++		list(APPEND libraries "${slice}")
++	endforeach ()
++	file(GENERATE OUTPUT "${overlay}" CONTENT "${overlay_content}")
+ 	add_dependencies(${target} ${libraries})
+ endfunction()
+ # The call runs in the scope of the top-level directory, so the arguments are
+ # expanded now (the EVAL makes them literal in the deferred call).
+ cmake_language(EVAL CODE "
+ 	cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]]
+-		CALL _darling_webkit_write_link_root_list [[${_link_root_list}]] webkit_link_root)")
++		CALL _darling_webkit_write_link_root_list [[${_link_root_list}]] [[${_arm64_overlay}]] webkit_link_root)")
+ 
+ # --- The slices --------------------------------------------------------------
+ 
+-darling_archs(DARLING_WEBKIT_JSC_ARCHS)
+-darling_archs(DARLING_WEBKIT_WEBKIT_ARCHS 64BIT_ONLY)
++set(DARLING_WEBKIT_JSC_ARCHS)
++set(DARLING_WEBKIT_WEBKIT_ARCHS)
++if (TARGET_i386)
++	list(APPEND DARLING_WEBKIT_JSC_ARCHS i386)
++endif ()
++foreach (arch IN ITEMS x86_64 arm64)
++	if (TARGET_${arch})
++		list(APPEND DARLING_WEBKIT_JSC_ARCHS ${arch})
++		list(APPEND DARLING_WEBKIT_WEBKIT_ARCHS ${arch})
++	endif ()
++endforeach ()
++if (NOT DARLING_WEBKIT_WEBKIT_ARCHS)
++	message(FATAL_ERROR "Apple WebKit requires a 64-bit slice")
++endif ()
+ 
+ set(_tools
+ 	"${APPLE_TARGET_TRIPLET_PRIMARY}-ld" "${APPLE_TARGET_TRIPLET_PRIMARY}-ar" ranlib
+-	install_name_tool_host lipo migexe migcom)
++	lipo migexe migcom)
+ 
+ set(DARLING_WEBKIT_VERSION_FLAGS
+ 	"-Wl,-current_version,${DARLING_WEBKIT_CURRENT_VERSION} -Wl,-compatibility_version,1")
+@@ -196,6 +236,10 @@ foreach (arch IN LISTS DARLING_WEBKIT_JSC_ARCHS)
+ 			-DENABLE_WEBASSEMBLY=OFF -DENABLE_SAMPLING_PROFILER=OFF)
+ 	endif ()
+ 
++	set(slice_link_root "${DARLING_LINK_ROOT}")
++	if (arch STREQUAL "arm64")
++		set(slice_link_root "${_arm64_link_root}")
++	endif ()
+ 	set(toolchain "${CMAKE_CURRENT_BINARY_DIR}/toolchain-${arch}.cmake")
+ 	configure_file(toolchain.cmake.in "${toolchain}" @ONLY)
+ 
+@@ -255,10 +299,10 @@ foreach (arch IN LISTS DARLING_WEBKIT_JSC_ARCHS)
+ 			"-DUNIFDEF_EXECUTABLE=${UNIFDEF_EXECUTABLE}"
+ 			"-DPython_EXECUTABLE=${Python3_EXECUTABLE}"
+ 			"-DICU_INCLUDE_DIR=${WEBKIT_SOURCE_DIR}/Source/WTF/icu"
+-			"-DICU_UC_LIBRARY_RELEASE=${DARLING_LINK_ROOT}/usr/lib/libicucore.dylib"
+-			"-DICU_I18N_LIBRARY_RELEASE=${DARLING_LINK_ROOT}/usr/lib/libicucore.dylib"
+-			"-DICU_DATA_LIBRARY_RELEASE=${DARLING_LINK_ROOT}/usr/lib/libicucore.dylib"
+-			"-DREADLINE_LIBRARY=${DARLING_LINK_ROOT}/usr/lib/libedit.dylib"
++			"-DICU_UC_LIBRARY_RELEASE=${slice_link_root}/usr/lib/libicucore.dylib"
++			"-DICU_I18N_LIBRARY_RELEASE=${slice_link_root}/usr/lib/libicucore.dylib"
++			"-DICU_DATA_LIBRARY_RELEASE=${slice_link_root}/usr/lib/libicucore.dylib"
++			"-DREADLINE_LIBRARY=${slice_link_root}/usr/lib/libedit.dylib"
+ 			"-DMIG_EXECUTABLE=${CMAKE_BINARY_DIR}/build-mig"
+ 			"-DMIG_FLAGS=-arch ${arch} -target ${arch}-apple-macos${DARLING_WEBKIT_DEPLOYMENT_TARGET} -isysroot ${DARLING_SDK}"
+ 			${arch_args}
+@@ -437,6 +481,7 @@ endfunction()
+ # (their install names are set in WebKit's Source/*/PlatformMac.cmake), and
+ # only exist for the 64-bit slices.
+ if (COMPONENT_webkit)
++	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "webkit")
+ 	darling_webkit_framework(WebKit "${DARLING_WEBKIT_WEBKIT_ARCHS}")
+ 	darling_webkit_framework(WebCore "${DARLING_WEBKIT_WEBKIT_ARCHS}" IN WebKit)
+ 	darling_webkit_framework(WebKitLegacy "${DARLING_WEBKIT_WEBKIT_ARCHS}" IN WebKit)
+diff --git a/darling/scripts/link-root.py b/darling/scripts/link-root.py
+index 5d753ffe6..7980fd788 100644
+--- a/darling/scripts/link-root.py
++++ b/darling/scripts/link-root.py
+@@ -74,7 +74,12 @@ def install_name(path):
+ 
+ def main():
+     root, listing = sys.argv[1], sys.argv[2]
+-    excluded = [os.path.join(os.path.abspath(d), "") for d in sys.argv[3:]]
++    options = sys.argv[3:]
++    overlay = None
++    if options[:1] == ["--overlay"]:
++        overlay = options[1]
++        options = options[2:]
++    excluded = [os.path.join(os.path.abspath(d), "") for d in options]
+     with open(listing) as f:
+         files = [line.strip() for line in f if line.strip()]
+     files = [p for p in files if not any(os.path.abspath(p).startswith(d) for d in excluded)]
+@@ -99,6 +104,12 @@ def main():
+                          % (name, ", ".join(sorted(candidates[name]))))
+         chosen[name] = paths.pop()
+ 
++    if overlay is not None:
++        with open(overlay) as f:
++            for line in f:
++                name, path = line.rstrip("\n").split("\t")
++                chosen[name] = path
++
+     for name, path in sorted(chosen.items()):
+         link = os.path.join(root, name.lstrip("/"))
+         os.makedirs(os.path.dirname(link), exist_ok=True)
+diff --git a/darling/toolchain.cmake.in b/darling/toolchain.cmake.in
+index c8b6b5860..fd386a793 100644
+--- a/darling/toolchain.cmake.in
++++ b/darling/toolchain.cmake.in
+@@ -21,7 +21,7 @@ set(CMAKE_ASM_COMPILER "@CMAKE_C_COMPILER@")
+
+ set(CMAKE_AR "@DARLING_CCTOOLS@/ar/@APPLE_TARGET_TRIPLET_PRIMARY@-ar")
+ set(CMAKE_RANLIB "@DARLING_CCTOOLS@/ar/@APPLE_TARGET_TRIPLET_PRIMARY@-ranlib")
+-set(CMAKE_INSTALL_NAME_TOOL "@DARLING_CCTOOLS@/misc/@APPLE_TARGET_TRIPLET_PRIMARY@-install_name_tool")
++set(CMAKE_INSTALL_NAME_TOOL "@DARLING_INSTALL_NAME_TOOL@")
+ set(CMAKE_LIPO "@DARLING_CCTOOLS@/misc/lipo")
+
+ # The SDK's umbrella frameworks keep their subframeworks in Frameworks/;
+@@ -33,7 +33,8 @@ foreach (_umbrella IN LISTS _darling_umbrellas)
+ endforeach ()
+
+ set(_darling_cxx "-nostdinc++ -isystem @DARLING_LIBCXX_INCLUDE@ -isystem @DARLING_LIBCXXABI_INCLUDE@")
+-set(_darling_slice "@DARLING_WEBKIT_ARCH_FLAGS@")
++# Darling's BSD headers select the macOS symbol aliases with this define.
++set(_darling_slice "-DDARLING -DPLATFORM_MacOSX -DDARLING_WEBKIT_NETWORK @DARLING_WEBKIT_ARCH_FLAGS@ -isystem @CMAKE_SOURCE_DIR@/src/external/webkit-runtime/cfnetwork/darling-framework/include")
+ foreach (lang C OBJC ASM)
+     set(CMAKE_${lang}_FLAGS_INIT "${_darling_slice} ${_darling_frameworks}")
+ endforeach ()
+@@ -46,7 +47,7 @@ set(CMAKE_OBJCXX_FLAGS_INIT "${_darling_slice} ${_darling_cxx} ${_darling_framew
+ # ld64 looks in the root's /System/Library/Frameworks by itself; private
+ # frameworks (CoreUI, ...) need their directory named, which it also looks up
+ # under the root.
+-set(_darling_link "-fuse-ld=@DARLING_LD64@ -isysroot @DARLING_LINK_ROOT@ -nostdlib++ -lc++ -F/System/Library/PrivateFrameworks")
++set(_darling_link "-fuse-ld=@DARLING_LD64@ -isysroot @slice_link_root@ -nostdlib++ -lc++ -F/System/Library/PrivateFrameworks")
+ set(CMAKE_EXE_LINKER_FLAGS_INIT "${_darling_link}")
+ # the frameworks' current and compatibility versions
+ set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_darling_link} @DARLING_WEBKIT_VERSION_FLAGS@")
+@@ -57,7 +58,7 @@ set(CMAKE_MACOSX_FRAMEWORK_LINKER_FLAGS "${_darling_link} @DARLING_WEBKIT_VERSIO
+
+ # Headers come from the SDK, libraries and frameworks from the link root;
+ # programs (ruby, perl, gperf, ...) from the host.
+-set(CMAKE_FIND_ROOT_PATH "${CMAKE_OSX_SYSROOT}" "@DARLING_LINK_ROOT@")
++set(CMAKE_FIND_ROOT_PATH "${CMAKE_OSX_SYSROOT}" "@slice_link_root@")
+ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+diff --git a/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h b/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h
+index c51dc05f5..7f2403521 100644
+--- a/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cf/CoreTextSPI.h
+@@ -31,6 +31,11 @@
+ DECLARE_SYSTEM_HEADER
+
+ #include <CoreText/CoreText.h>
++#if defined(DARLING)
++#include <CoreText/CTLine.h>
++#include <CoreText/CTRun.h>
++#include <CoreText/CTTypesetter.h>
++#endif
+ #include <pal/spi/cg/CoreGraphicsSPI.h>
+
+ #if USE(APPLE_INTERNAL_SDK)
+diff --git a/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h b/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h
+index 5fe2ca648..354a181a9 100644
+--- a/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h
+@@ -32,6 +32,10 @@ DECLARE_SYSTEM_HEADER
+
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <CoreGraphics/CoreGraphics.h>
++#if defined(DARLING)
++#include <CoreGraphics/CoreGraphicsPrivate.h>
++#include <CoreGraphics/CGPDFDictionary.h>
++#endif
+
+ #ifdef __cplusplus
+ #include <wtf/text/WTFString.h>
+@@ -135,8 +139,12 @@ typedef uint32_t CGImageCachingFlags;
+ #if PLATFORM(COCOA)
+ typedef struct CGSRegionEnumeratorObject* CGSRegionEnumeratorObj;
+ typedef struct CGSRegionObject* CGSRegionObj;
++#if defined(DARLING)
++typedef CGSRegionRef CGRegionRef;
++#else
+ typedef struct CGSRegionObject* CGRegionRef;
+ #endif
++#endif
+
+ #ifdef CGFLOAT_IS_DOUBLE
+ #define CGRound(value) round((value))
+@@ -231,7 +239,11 @@ typedef CF_ENUM (int32_t, CGStyleType)
+
+ #if PLATFORM(MAC)
+
++#if defined(DARLING)
++enum {
++#else
+ typedef CF_ENUM(uint32_t, CGSNotificationType) {
++#endif
+     kCGSFirstConnectionNotification = 900,
+     kCGSFirstSessionNotification = 1500,
+ };
+@@ -301,9 +313,13 @@ WTF_EXTERN_C_END
+
+ #if PLATFORM(COCOA)
+ typedef uint32_t CGSByteCount;
++#if !defined(DARLING)
+ typedef uint32_t CGSConnectionID;
++#endif
+ typedef uint32_t CGSWindowCount;
++#if !defined(DARLING)
+ typedef uint32_t CGSWindowID;
++#endif
+
+ typedef CGSWindowID* CGSWindowIDList;
+ typedef struct CF_BRIDGED_TYPE(id) CGSRegionObject* CGSRegionObj;
+@@ -314,8 +330,10 @@ typedef void* CGSNotificationData;
+
+ #if PLATFORM(MAC)
+ typedef void (*CGSNotifyConnectionProcPtr)(CGSNotificationType, void* data, uint32_t data_length, void* arg, CGSConnectionID);
++#if !defined(DARLING)
+ typedef void (*CGSNotifyProcPtr)(CGSNotificationType, void* data, uint32_t data_length, void* arg);
+ #endif
++#endif
+
+ WTF_EXTERN_C_BEGIN
+
+@@ -457,8 +475,10 @@ IOHIDEventRef CGEventCopyIOHIDEvent(CGEventRef);
+ #endif // PLATFORM(MAC)
+
+ #if PLATFORM(MAC) || PLATFORM(MACCATALYST)
++#if !defined(DARLING)
+ CGError CGSSetDenyWindowServerConnections(bool);
+ #endif
++#endif
+
+ #if HAVE(LOCKDOWN_MODE_PDF_ADDITIONS)
+ CG_EXTERN void CGEnterLockdownModeForPDF();
+diff --git a/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h b/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h
+index ec4f1c014..748f5c145 100644
+--- a/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cocoa/LinkPresentationSPI.h
+@@ -30,7 +30,7 @@
+
+ DECLARE_SYSTEM_HEADER
+
+-#if !PLATFORM(WATCHOS) || USE(APPLE_INTERNAL_SDK)
++#if (!PLATFORM(WATCHOS) && !defined(DARLING)) || USE(APPLE_INTERNAL_SDK)
+ #import <LinkPresentation/LinkPresentation.h>
+ #else
+ #import <Foundation/Foundation.h>
+diff --git a/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h b/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h
+index 235af0d9e..a643281c4 100644
+--- a/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h
+@@ -32,6 +32,10 @@ DECLARE_SYSTEM_HEADER
+
+ #import <CoreVideo/CoreVideo.h>
+ #import <QuartzCore/QuartzCore.h>
++#if defined(DARLING)
++#import <QuartzCore/CADisplayLink.h>
++#import <QuartzCore/CASpringAnimation.h>
++#endif
+ #import <pal/spi/cg/CoreGraphicsSPI.h>
+ #import <wtf/spi/cocoa/IOSurfaceSPI.h>
+
+@@ -194,8 +198,10 @@ typedef struct CAColorMatrix CAColorMatrix;
+ + (NSValue *)valueWithCAColorMatrix:(CAColorMatrix)t;
+ @end
+
++#if !defined(DARLING)
+ @interface CAFilter : NSObject <NSCopying, NSMutableCopying, NSCoding>
+ @end
++#endif
+
+ @interface CAFilter ()
+ + (CAFilter *)filterWithType:(NSString *)type;
+diff --git a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h
+index c8471719c..ba6fc6df4 100644
+--- a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h
++++ b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.h
+@@ -25,7 +25,11 @@
+
+ #pragma once
+
++#if __has_include(<CoreML/CoreML.h>)
+ #import <CoreML/CoreML.h>
++#else
++@class MLCPUComputeDevice, MLGPUComputeDevice;
++#endif
+ #import <wtf/SoftLinking.h>
+
+ SOFT_LINK_FRAMEWORK_FOR_HEADER(PAL, CoreML)
+diff --git a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm
+index df2ece895..7f565fbdb 100644
+--- a/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm
++++ b/Source/WebCore/PAL/pal/cocoa/CoreMLSoftLink.mm
+@@ -25,7 +25,11 @@
+
+ #import "config.h"
+
++#if __has_include(<CoreML/CoreML.h>)
+ #import <CoreML/CoreML.h>
++#else
++@class MLCPUComputeDevice, MLGPUComputeDevice;
++#endif
+ #import <wtf/SoftLinking.h>
+
+ SOFT_LINK_FRAMEWORK_FOR_SOURCE_WITH_EXPORT(PAL, CoreML, PAL_EXPORT)
+diff --git a/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h b/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h
+index 847e4dc85..6628ad272 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/DataDetectorsSPI.h
+@@ -58,6 +58,8 @@ DECLARE_SYSTEM_HEADER
+ @end
+ #endif
+
++@class NSPersonNameComponents;
++
+ @interface DDActionContext : NSObject <NSCopying, NSSecureCoding>
+
+ @property NSRect highlightFrame;
+diff --git a/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h b/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h
+index 163c8a82c..16a3ec018 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/NSWindowSPI.h
+@@ -63,8 +63,10 @@ enum {
+
+ #endif
+
++#if !defined(DARLING)
+ extern NSNotificationName NSWindowDidOrderOffScreenNotification;
+ extern NSNotificationName NSWindowDidOrderOnScreenNotification;
++#endif
+ extern NSNotificationName NSWindowWillOrderOffScreenNotification;
+ extern NSNotificationName NSWindowWillOrderOnScreenNotification;
+ extern NSNotificationName const _NSWindowDidChangeContentsHostedInLayerSurfaceNotification;
+diff --git a/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h b/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h
+index e891af7a6..6ff7441e9 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/QuickLookMacSPI.h
+@@ -33,6 +33,10 @@ DECLARE_SYSTEM_HEADER
+ #if PLATFORM(MAC)
+
+ #import <Quartz/Quartz.h>
++#if defined(DARLING)
++#import <AppKit/AppKit.h>
++@protocol QLPreviewItem;
++#endif
+
+ // FIXME: (rdar://167376152) Remove the `__has_feature(modules)` condition when possible.
+ #if USE(APPLE_INTERNAL_SDK) && !__has_feature(modules)
+diff --git a/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm b/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm
+index f3f7cc528..121bd346e 100644
+--- a/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm
++++ b/Source/WebCore/PAL/pal/system/mac/PopupMenu.mm
+@@ -43,6 +43,10 @@ namespace PAL {
+
+ void popUpMenu(NSMenu *menu, NSPoint location, float width, NSView *view, int selectedItem, NSFont *font, NSControlSize controlSize, bool usesCustomAppearance)
+ {
++#if defined(DARLING)
++    NSMenuItem *item = selectedItem >= 0 && selectedItem < [menu numberOfItems] ? [menu itemAtIndex:selectedItem] : nil;
++    [menu popUpMenuPositioningItem:item atLocation:location inView:view];
++#else
+     NSRect adjustedPopupBounds = [view.window convertRectToScreen:[view convertRect:view.bounds toView:nil]];
+     if (controlSize != NSControlSizeMini) {
+         adjustedPopupBounds.origin.x -= 3;
+@@ -65,6 +69,7 @@ void popUpMenu(NSMenu *menu, NSPoint location, float width, NSView *view, int se
+         [options setObject:@"" forKey:NSPopUpMenuPopupButtonWidget];
+
+     [[menu _menuImpl] popUpMenu:menu atLocation:location width:width forView:view withSelectedItem:selectedItem withFont:font withFlags:(usesCustomAppearance ? 0 : NSPopUpMenuIsPopupButton) withOptions:options.get()];
++#endif
+ }
+
+ } // namespace PAL
+diff --git a/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm b/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm
+index be4f50ade..c077b60b9 100644
+--- a/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm
++++ b/Source/WebCore/PAL/pal/text/mac/TextEncodingRegistryMac.mm
+@@ -35,6 +35,9 @@ namespace PAL {
+
+ CFStringEncoding webDefaultCFStringEncoding()
+ {
++#if defined(DARLING)
++    return CFStringGetSystemEncoding();
++#else
+     UInt32 script = 0;
+     UInt32 region = 0;
+     ::TextEncoding encoding;
+@@ -52,6 +55,7 @@ CFStringEncoding webDefaultCFStringEncoding()
+     if (err != noErr)
+         encoding = kCFStringEncodingISOLatin1;
+     return encoding;
++#endif
+ }
+
+ } // namespace WebCore
+diff --git a/Source/WebCore/accessibility/AXCoreObject.h b/Source/WebCore/accessibility/AXCoreObject.h
+index a32986b90..ddea6ba21 100644
+--- a/Source/WebCore/accessibility/AXCoreObject.h
++++ b/Source/WebCore/accessibility/AXCoreObject.h
+@@ -67,7 +67,11 @@ typedef WebAccessibilityObjectWrapper AccessibilityObjectWrapper;
+ typedef struct _NSRange NSRange;
+ typedef const struct __AXTextMarker* AXTextMarkerRef;
+ typedef const struct __AXTextMarkerRange* AXTextMarkerRangeRef;
++#if defined(DARLING)
++#include <CoreText/CTFont.h>
++#else
+ typedef const struct __CTFont* CTFontRef;
++#endif
+ OBJC_CLASS NSAttributedString;
+ OBJC_CLASS NSMutableAttributedString;
+ #elif USE(ATSPI)
+diff --git a/Source/WebCore/platform/DragImage.h b/Source/WebCore/platform/DragImage.h
+index b85f7570d..2c6e846c1 100644
+--- a/Source/WebCore/platform/DragImage.h
++++ b/Source/WebCore/platform/DragImage.h
+@@ -36,7 +36,11 @@
+ #include <wtf/Platform.h>
+ #if PLATFORM(IOS_FAMILY)
+ #include <wtf/RetainPtr.h>
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage *CGImageRef;
++#endif
+ #elif PLATFORM(MAC)
+ #include <wtf/RetainPtr.h>
+ OBJC_CLASS NSImage;
+diff --git a/Source/WebCore/platform/PlatformScreen.h b/Source/WebCore/platform/PlatformScreen.h
+index 4566e5537..8713981d9 100644
+--- a/Source/WebCore/platform/PlatformScreen.h
++++ b/Source/WebCore/platform/PlatformScreen.h
+@@ -42,8 +42,12 @@ OBJC_CLASS UIScreen;
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGColorSpace.h>
++#else
+ typedef struct CGColorSpace *CGColorSpaceRef;
+ #endif
++#endif
+
+ // X11 headers define a bunch of macros with common terms, interfering with WebCore and WTF enum values.
+ // As a workaround, we explicitly undef them here.
+diff --git a/Source/WebCore/platform/graphics/Color.h b/Source/WebCore/platform/graphics/Color.h
+index 5c1f84e1f..31922b157 100644
+--- a/Source/WebCore/platform/graphics/Color.h
++++ b/Source/WebCore/platform/graphics/Color.h
+@@ -53,8 +53,12 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGColor.h>
++#else
+ typedef struct CGColor* CGColorRef;
+ #endif
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/FontCustomPlatformData.h b/Source/WebCore/platform/graphics/FontCustomPlatformData.h
+index 8ebb91aa2..7365a1ad4 100644
+--- a/Source/WebCore/platform/graphics/FontCustomPlatformData.h
++++ b/Source/WebCore/platform/graphics/FontCustomPlatformData.h
+@@ -38,8 +38,13 @@
+ #include <CoreFoundation/CFBase.h>
+ #include <wtf/RetainPtr.h>
+ 
++#if defined(DARLING)
++#include <CoreGraphics/CGFont.h>
++#include <CoreText/CTFontDescriptor.h>
++#else
+ typedef struct CGFont* CGFontRef;
+ typedef const struct __CTFontDescriptor* CTFontDescriptorRef;
++#endif
+ #elif USE(CAIRO)
+ #include "RefPtrCairo.h"
+ 
+diff --git a/Source/WebCore/platform/graphics/FontPlatformData.h b/Source/WebCore/platform/graphics/FontPlatformData.h
+index e63d521cc..4b8df78da 100644
+--- a/Source/WebCore/platform/graphics/FontPlatformData.h
++++ b/Source/WebCore/platform/graphics/FontPlatformData.h
+@@ -64,8 +64,12 @@ OBJC_CLASS NSFont;
+
+ #if USE(CORE_TEXT)
+ #include <pal/spi/cf/CoreTextSPI.h>
++#if defined(DARLING)
++#include <CoreText/CTFont.h>
++#else
+ typedef const struct __CTFont* CTFontRef;
+ #endif
++#endif
+
+ #if USE(CG)
+ #include <CoreGraphics/CoreGraphics.h>
+diff --git a/Source/WebCore/platform/graphics/Gradient.h b/Source/WebCore/platform/graphics/Gradient.h
+index 01e066e4d..a68b5a420 100644
+--- a/Source/WebCore/platform/graphics/Gradient.h
++++ b/Source/WebCore/platform/graphics/Gradient.h
+@@ -47,8 +47,12 @@
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext* CGContextRef;
+ #endif
++#endif
+
+ #if USE(CAIRO)
+ typedef struct _cairo_pattern cairo_pattern_t;
+diff --git a/Source/WebCore/platform/graphics/ImageTypes.h b/Source/WebCore/platform/graphics/ImageTypes.h
+index 401b175a7..df10ec877 100644
+--- a/Source/WebCore/platform/graphics/ImageTypes.h
++++ b/Source/WebCore/platform/graphics/ImageTypes.h
+@@ -26,8 +26,12 @@
+ #pragma once
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <ImageIO/CGImageSource.h>
++#else
+ typedef struct CGImageSource* CGImageSourceRef;
+ #endif
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/Pattern.h b/Source/WebCore/platform/graphics/Pattern.h
+index 370488c64..b7fbcd88e 100644
+--- a/Source/WebCore/platform/graphics/Pattern.h
++++ b/Source/WebCore/platform/graphics/Pattern.h
+@@ -34,7 +34,11 @@
+ #include <wtf/RefCounted.h>
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGPattern.h>
++#else
+ typedef struct CGPattern* CGPatternRef;
++#endif
+ typedef RetainPtr<CGPatternRef> PlatformPatternPtr;
+ #elif USE(CAIRO)
+ typedef struct _cairo_pattern cairo_pattern_t;
+diff --git a/Source/WebCore/platform/graphics/PlatformColorSpace.h b/Source/WebCore/platform/graphics/PlatformColorSpace.h
+index 803811efe..230427a0c 100644
+--- a/Source/WebCore/platform/graphics/PlatformColorSpace.h
++++ b/Source/WebCore/platform/graphics/PlatformColorSpace.h
+@@ -27,7 +27,11 @@
+
+ #if USE(CG)
+ #include <wtf/RetainPtr.h>
++#if defined(DARLING)
++#include <CoreGraphics/CGColorSpace.h>
++#else
+ typedef struct CGColorSpace* CGColorSpaceRef;
++#endif
+ #elif USE(SKIA)
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #include <skia/core/SkColorSpace.h>
+diff --git a/Source/WebCore/platform/graphics/PlatformGraphicsContext.h b/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
+index a388083d2..d1afacfe7 100644
+--- a/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
++++ b/Source/WebCore/platform/graphics/PlatformGraphicsContext.h
+@@ -36,7 +36,11 @@ typedef unsigned char UInt8;
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++using PlatformGraphicsContext = struct O2Context;
++#else
+ using PlatformGraphicsContext = struct CGContext;
++#endif
+ #elif USE(CAIRO)
+ namespace WebCore {
+ class GraphicsContextCairo;
+diff --git a/Source/WebCore/platform/graphics/PlatformImage.h b/Source/WebCore/platform/graphics/PlatformImage.h
+index bfec7161a..160028013 100644
+--- a/Source/WebCore/platform/graphics/PlatformImage.h
++++ b/Source/WebCore/platform/graphics/PlatformImage.h
+@@ -29,7 +29,11 @@
+
+ #if USE(CG)
+ #include <wtf/RetainPtr.h>
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage* CGImageRef;
++#endif
+ #elif USE(CAIRO)
+ #include "RefPtrCairo.h"
+ #elif USE(SKIA)
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h
+index ca7bda6ab..0a77c9deb 100644
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateAVFoundationObjC.h
+@@ -55,7 +55,11 @@ OBJC_CLASS WebCoreAVFLoaderDelegate;
+ OBJC_CLASS WebCoreAVFMovieObserver;
+ OBJC_CLASS WebCoreAVFPullDelegate;
+
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage *CGImageRef;
++#endif
+ typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVPixelBufferRef;
+ typedef struct OpaqueFigVideoTarget *FigVideoTargetRef;
+ typedef NSString *AVMediaCharacteristic;
+diff --git a/Source/WebCore/platform/graphics/ca/PlatformCALayer.h b/Source/WebCore/platform/graphics/ca/PlatformCALayer.h
+index 08579a3ef..a1ab3994f 100644
+--- a/Source/WebCore/platform/graphics/ca/PlatformCALayer.h
++++ b/Source/WebCore/platform/graphics/ca/PlatformCALayer.h
+@@ -40,7 +40,11 @@
+
+ OBJC_CLASS AVPlayerLayer;
+
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext *CGContextRef;
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/ca/TileGrid.h b/Source/WebCore/platform/graphics/ca/TileGrid.h
+index 895b6b7ec..f7ba1db2a 100644
+--- a/Source/WebCore/platform/graphics/ca/TileGrid.h
++++ b/Source/WebCore/platform/graphics/ca/TileGrid.h
+@@ -42,8 +42,12 @@
+ #endif
+
+ #if USE(CG)
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext *CGContextRef;
+ #endif
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/cg/PathCG.h b/Source/WebCore/platform/graphics/cg/PathCG.h
+index c6ef43f56..7994ed57e 100644
+--- a/Source/WebCore/platform/graphics/cg/PathCG.h
++++ b/Source/WebCore/platform/graphics/cg/PathCG.h
+@@ -33,7 +33,11 @@
+ #include <wtf/Function.h>
+ #include <wtf/TZoneMalloc.h>
+
++#if defined(DARLING)
++#include <CoreGraphics/CGContext.h>
++#else
+ typedef struct CGContext* CGContextRef;
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h b/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h
+index 3294d8788..dfd6fc911 100644
+--- a/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h
++++ b/Source/WebCore/platform/graphics/cocoa/FontFamilySpecificationCoreText.h
+@@ -27,7 +27,11 @@
+
+ #include <wtf/RetainPtr.h>
+
++#if defined(DARLING)
++#include <CoreText/CTFontDescriptor.h>
++#else
+ typedef const struct __CTFontDescriptor* CTFontDescriptorRef;
++#endif
+
+ namespace WebCore {
+
+diff --git a/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h b/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h
+index 03479f792..45d329a5d 100644
+--- a/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h
++++ b/Source/WebCore/platform/graphics/cv/ImageTransferSessionVT.h
+@@ -30,7 +30,11 @@
+ #include <wtf/Platform.h>
+ #include <wtf/RetainPtr.h>
+
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage *CGImageRef;
++#endif
+ typedef struct OpaqueVTPixelTransferSession* VTPixelTransferSessionRef;
+ typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVPixelBufferRef;
+ typedef struct __CVPixelBufferPool *CVPixelBufferPoolRef;
+diff --git a/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h b/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h
+index a4d15f815..ca29697de 100644
+--- a/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h
++++ b/Source/WebCore/platform/graphics/cv/PixelBufferConformerCV.h
+@@ -28,8 +28,16 @@
+ #include <wtf/RetainPtr.h>
+ #include <wtf/TZoneMalloc.h>
+
++#if defined(DARLING)
++#include <CoreGraphics/CGColorSpace.h>
++#else
+ typedef struct CGColorSpace *CGColorSpaceRef;
++#endif
++#if defined(DARLING)
++#include <CoreGraphics/CGImage.h>
++#else
+ typedef struct CGImage* CGImageRef;
++#endif
+ typedef struct OpaqueVTPixelBufferConformer* VTPixelBufferConformerRef;
+ typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVPixelBufferRef;
+
+diff --git a/Source/WebCore/rendering/AttachmentLayout.h b/Source/WebCore/rendering/AttachmentLayout.h
+index be9dd3289..18e949e52 100644
+--- a/Source/WebCore/rendering/AttachmentLayout.h
++++ b/Source/WebCore/rendering/AttachmentLayout.h
+@@ -33,7 +33,11 @@
+
+ OBJC_CLASS NSDictionary;
+
++#if defined(DARLING)
++#include <CoreText/CTFont.h>
++#else
+ typedef const struct __CTFont* CTFontRef;
++#endif
+ typedef const struct __CTLine * CTLineRef;
+
+ namespace WebCore {
+diff --git a/Source/WebCore/editing/mac/UniversalAccessZoom.mm b/Source/WebCore/editing/mac/UniversalAccessZoom.mm
+index b002b237e..4502525e1 100644
+--- a/Source/WebCore/editing/mac/UniversalAccessZoom.mm
++++ b/Source/WebCore/editing/mac/UniversalAccessZoom.mm
+@@ -33,7 +33,7 @@ namespace WebCore {
+
+ void changeUniversalAccessZoomFocus(const IntRect& viewRect, const IntRect& selectionRect)
+ {
+-#if PLATFORM(MAC)
++#if PLATFORM(MAC) && !defined(DARLING)
+     if (!UAZoomEnabled())
+         return;
+
+diff --git a/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h b/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h
+index 77d4a2934..cd1291333 100644
+--- a/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cocoa/AVFoundationSPI.h
+@@ -77,6 +77,13 @@ NS_ASSUME_NONNULL_END
+ #import <AVFoundation/AVPlayer.h>
+ #import <AVFoundation/AVPlayerItem.h>
+ #import <AVFoundation/AVPlayerItemOutput.h>
++#if defined(DARLING)
++#import <AVFoundation/AVAssetTrack.h>
++#import <AVFoundation/AVCaptureDevice.h>
++#import <AVFoundation/AVMediaSelectionOption.h>
++#import <AVFoundation/AVPlayerItemVideoOutput.h>
++#import <AVFoundation/AVURLAsset.h>
++#endif
+
+ #if HAVE(AVFOUNDATION_INTERSTITIAL_EVENTS)
+ #import <AVFoundation/AVPlayerInterstitialEventController.h>
+diff --git a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
+index d9211c549..b384e441d 100644
+--- a/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
++++ b/Source/WebCore/PAL/pal/spi/cf/CFNetworkSPI.h
+@@ -31,6 +31,10 @@
+ DECLARE_SYSTEM_HEADER
+ 
+ #include <CFNetwork/CFNetwork.h>
++#if defined(DARLING_WEBKIT_NETWORK)
++#include <CFNetwork/CFSocketStream.h>
++#include <nw/base.h>
++#endif
+ #include <dispatch/dispatch.h>
+ #include <os/object.h>
+ #include <pal/spi/cf/CFNetworkConnectionCacheSPI.h>
+@@ -100,6 +104,17 @@ OS_OBJECT_DECL(nw_path_evaluator);
+ OS_OBJECT_DECL(nw_proxy_config);
+ OS_OBJECT_DECL(nw_protocol_options);
+ OS_OBJECT_DECL(nw_establishment_report);
++#elif defined(DARLING_WEBKIT_NETWORK)
++_NW_OS_OBJECT(nw_array);
++_NW_OPAQUE(nw_context);
++_NW_OPAQUE(nw_endpoint);
++_NW_OPAQUE(nw_resolver);
++_NW_OPAQUE(nw_parameters);
++_NW_OPAQUE(nw_protocol_options);
++_NW_OPAQUE(nw_establishment_report);
++_NW_OPAQUE(nw_path_evaluator);
++typedef struct nw_object *nw_object_t;
++typedef struct nw_proxy_config *nw_proxy_config_t;
+ #else
+ struct nw_array;
+ typedef struct nw_array *nw_array_t;
+@@ -174,19 +189,35 @@ enum CFURLCacheStoragePolicy {
+ };
+ typedef enum CFURLCacheStoragePolicy CFURLCacheStoragePolicy;
+ 
++#if defined(DARLING)
++typedef struct _CFCachedURLResponse* CFCachedURLResponseRef;
++#else
+ typedef const struct _CFCachedURLResponse* CFCachedURLResponseRef;
++#endif
++#if defined(DARLING)
++typedef struct _CFURLCache* CFURLCacheRef;
++#else
+ typedef const struct _CFURLCache* CFURLCacheRef;
++#endif
+ typedef const struct _CFURLCredential* CFURLCredentialRef;
+ typedef const struct _CFURLRequest* CFURLRequestRef;
+ typedef const struct __CFURLStorageSession* CFURLStorageSessionRef;
+ typedef const struct __CFData* CFDataRef;
++#if defined(DARLING)
++typedef struct __CFHTTPCookie* CFHTTPCookieRef;
++#else
+ typedef const struct OpaqueCFHTTPCookie* CFHTTPCookieRef;
++#endif
+ typedef struct _CFURLConnection* CFURLConnectionRef;
+ typedef struct _CFURLCredentialStorage* CFURLCredentialStorageRef;
+ typedef struct _CFURLProtectionSpace* CFURLProtectionSpaceRef;
+ typedef struct _CFURLRequest* CFMutableURLRequestRef;
+ typedef struct _CFURLResponse* CFURLResponseRef;
++#if defined(DARLING)
++typedef struct __CFHTTPCookieStorage* CFHTTPCookieStorageRef;
++#else
+ typedef struct OpaqueCFHTTPCookieStorage* CFHTTPCookieStorageRef;
++#endif
+ typedef CFIndex CFURLRequestPriority;
+ typedef int CFHTTPCookieStorageAcceptPolicy;
+ 
+diff --git a/Source/WebCore/platform/mac/ScrollbarThemeMac.mm b/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
+index 894a43394..ad721d889 100644
+--- a/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
++++ b/Source/WebCore/platform/mac/ScrollbarThemeMac.mm
+@@ -41,6 +41,24 @@
+ #import "ScrollbarMac.h"
+ #import "ScrollbarTrackCornerSystemImageMac.h"
+ #import <Carbon/Carbon.h>
++#if defined(DARLING)
++// Carbon Appearance track-press masks used by the legacy scrollbar painter.
++enum {
++  kThemeLeftOutsideArrowPressed = 0x01,
++  kThemeLeftInsideArrowPressed  = 0x02,
++  kThemeLeftTrackPressed        = 0x04,
++  kThemeThumbPressed            = 0x08,
++  kThemeRightTrackPressed       = 0x10,
++  kThemeRightInsideArrowPressed = 0x20,
++  kThemeRightOutsideArrowPressed = 0x40,
++  kThemeTopOutsideArrowPressed  = kThemeLeftOutsideArrowPressed,
++  kThemeTopInsideArrowPressed   = kThemeLeftInsideArrowPressed,
++  kThemeTopTrackPressed         = kThemeLeftTrackPressed,
++  kThemeBottomTrackPressed      = kThemeRightTrackPressed,
++  kThemeBottomInsideArrowPressed = kThemeRightInsideArrowPressed,
++  kThemeBottomOutsideArrowPressed = kThemeRightOutsideArrowPressed
++};
++#endif
+ #import <pal/spi/cg/CoreGraphicsSPI.h>
+ #import <pal/spi/mac/CoreUISPI.h>
+ #import <pal/spi/mac/NSAppearanceSPI.h>
+diff --git a/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h b/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h
+index 3bb96a8c4..7b6b7abe7 100644
+--- a/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h
++++ b/Source/WebCore/platform/graphics/cg/PDFDocumentImage.h
+@@ -39,7 +39,11 @@
+ #define USE_PDFKIT_FOR_PDFDOCUMENTIMAGE 1
+ #endif
+ 
++#if defined(DARLING)
++#include <CoreGraphics/CGPDFDocument.h>
++#else
+ typedef struct CGPDFDocument *CGPDFDocumentRef;
++#endif
+ OBJC_CLASS PDFDocument;
+ 
+ namespace WebCore {
+diff --git a/Source/WebCore/platform/graphics/PlatformPath.h b/Source/WebCore/platform/graphics/PlatformPath.h
+index 72094e438..6bd976d47 100644
+--- a/Source/WebCore/platform/graphics/PlatformPath.h
++++ b/Source/WebCore/platform/graphics/PlatformPath.h
+@@ -27,12 +27,19 @@
+ 
+ #if USE(CG)
+ #include <CoreGraphics/CGPath.h>
++#if defined(DARLING)
++#include <type_traits>
++#endif
+ #elif USE(CAIRO)
+ #include "RefPtrCairo.h"
+ #endif
+ 
+ #if USE(CG)
++#if defined(DARLING)
++using PlatformPath = std::remove_pointer_t<CGPathRef>;
++#else
+ typedef struct CGPath PlatformPath;
++#endif
+ typedef PlatformPath* PlatformPathPtr;
+ #elif USE(CAIRO)
+ typedef cairo_t* PlatformPathPtr;
+diff --git a/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h b/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h
+index e8f5e1ab3..bc2c0243c 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/NSTextInputContextSPI.h
+@@ -62,7 +62,11 @@ DECLARE_SYSTEM_HEADER
+ 
+ #endif // USE(APPLE_INTERNAL_SDK)
+ 
++#if defined(DARLING)
++#import <AppKit/NSTextInput.h>
++#else
+ APPKIT_EXTERN NSString *NSTextInsertionUndoableAttributeName;
+ APPKIT_EXTERN NSString *NSTextInputReplacementRangeAttributeName;
++#endif
+ 
+ #endif // PLATFORM(MAC)
+diff --git a/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h b/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h
+index ace42d8f9..fd7676f53 100644
+--- a/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h
++++ b/Source/WebCore/PAL/pal/spi/mac/NSTextTableSPI.h
+@@ -39,8 +39,12 @@ DECLARE_SYSTEM_HEADER
+ - (void)_takeValuesFromTextBlock:(NSTextBlock *)other;
+ @end
+ 
++#if defined(DARLING)
++#import <AppKit/NSTextTab.h>
++#else
+ @interface NSTextTab ()
+ - (instancetype)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)loc options:(NSDictionary<NSTextTabOptionKey, id> *)options;
+ @end
++#endif
+ 
+ #endif // PLATFORM(MAC)

@@ -1,8 +1,16 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d6188870fcf0ed8 100644
+index 961a33b32..61285cf3a 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -125,6 +125,7 @@ set(foundation_sources
+@@ -39,6 +39,7 @@ set(foundation_sources
+ 	src/NSArchiver.m
+ 	src/NSArray.m
+ 	src/NSAttributedString.m
++	src/NSPresentationIntent.m
+ 	src/NSAutoreleasePool.m
+ 	src/NSBetweenPredicateOperator.m
+ 	src/NSBlockExpression.m
+@@ -125,6 +126,7 @@ set(foundation_sources
  	src/NSNotification.m
  	src/NSNotificationQueue.m
  	src/NSNumberFormatter.m
@@ -10,7 +18,19 @@ index 961a33b3231871ab31b4f729f53141eccd721fc9..a40f1ba024f978061c20269f9d618887
  	src/NSNumber.m
  	src/NSObjCRuntime.m
  	src/NSObjectInternal.m
-@@ -324,3 +325,18 @@ target_link_libraries(defaults Foundation)
+@@ -317,6 +319,11 @@ set_property(
+ 	TARGET Foundation_x86_64 APPEND_STRING PROPERTY
+ 	LINK_FLAGS " -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_x86_64.exp"
+ )
++	if (ENABLE_APPLE_WEBKIT)
++		set(webkit_network_exports "${CMAKE_CURRENT_SOURCE_DIR}/reexport_webkit_network.exp")
++		target_link_options(Foundation_x86_64 PRIVATE "-Wl,-reexported_symbols_list,${webkit_network_exports}")
++		set_property(TARGET Foundation_x86_64 APPEND PROPERTY LINK_DEPENDS "${webkit_network_exports}")
++	endif ()
+ endif (TARGET_x86_64)
+ 
+ add_darling_executable(defaults tools/defaults.m)
+@@ -324,3 +331,18 @@ target_link_libraries(defaults Foundation)
  install(TARGETS defaults DESTINATION libexec/darling/usr/bin)
  install(FILES tools/defaults.1 DESTINATION libexec/darling/usr/share/man/man1)
  
@@ -107,20 +127,90 @@ index b9cfa1f0f707c07abed67814c2511e936c76affe..a6f47dc3e2359cd52618070f7a02800d
  - (BOOL)createDirectoryAtURL:(NSURL *)url withIntermediateDirectories:(BOOL)createIntermediates attributes:(NSDictionary *)attributes error:(NSError **)error;
  - (BOOL)createSymbolicLinkAtURL:(NSURL *)url withDestinationURL:(NSURL *)destURL error:(NSError **)error;
 diff --git a/include/Foundation/NSHTTPCookie.h b/include/Foundation/NSHTTPCookie.h
-index 6dcea51ce0548ada160a10cb22f284e4036d42d3..628487070f006e1ded51fd6bc7fcf543d0b6029f 100644
+index 6dcea51ce..160f4f1b2 100644
 --- a/include/Foundation/NSHTTPCookie.h
 +++ b/include/Foundation/NSHTTPCookie.h
-@@ -15,6 +15,9 @@ FOUNDATION_EXPORT NSString * const NSHTTPCookieCommentURL;
- FOUNDATION_EXPORT NSString * const NSHTTPCookieDiscard;
+@@ -1,3 +1,4 @@
++#if defined(DARLING_WEBKIT_NETWORK)
+ #import <Foundation/NSObject.h>
+
+ @class NSArray, NSDate, NSDictionary, NSString, NSURL;
+@@ -16,6 +17,74 @@ FOUNDATION_EXPORT NSString * const NSHTTPCookieDiscard;
  FOUNDATION_EXPORT NSString * const NSHTTPCookieMaximumAge;
  FOUNDATION_EXPORT NSString * const NSHTTPCookiePort;
+
++typedef NSString * NSHTTPCookiePropertyKey NS_TYPED_EXTENSIBLE_ENUM;
++// the values of a cookie's SameSite policy (macOS 10.15)
++typedef NSString * NSHTTPCookieStringPolicy NS_TYPED_ENUM;
++
++// Value: NSHTTPCookieSameSiteLax or NSHTTPCookieSameSiteStrict; a cookie
++// without it has no SameSite policy.
++FOUNDATION_EXPORT NSHTTPCookiePropertyKey const NSHTTPCookieSameSitePolicy;
++FOUNDATION_EXPORT NSHTTPCookieStringPolicy const NSHTTPCookieSameSiteLax;
++FOUNDATION_EXPORT NSHTTPCookieStringPolicy const NSHTTPCookieSameSiteStrict;
++
++// DARLING: CFHTTPCookieRef is CFNetwork's private type; SDK consumers, which may
++// declare it themselves, see the ivar as a plain pointer
++#ifdef DARLING
++typedef struct __CFHTTPCookie *CFHTTPCookieRef;
++#endif
++
++@interface NSHTTPCookie : NSObject
++{
++#ifdef DARLING
++    CFHTTPCookieRef  _cookiePrivate;
++#else
++    void *_cookiePrivate; // a CFHTTPCookieRef
++#endif
++}
++
+++ (id)cookieWithProperties:(NSDictionary *)properties;
+++ (NSDictionary *)requestHeaderFieldsWithCookies:(NSArray *)cookies;
+++ (NSArray *)cookiesWithResponseHeaderFields:(NSDictionary *)headerFields forURL:(NSURL *)URL;
++- (id)initWithProperties:(NSDictionary *)properties;
++@property (readonly, copy) NSDictionary *properties;
++@property (readonly) NSUInteger version;
++@property (readonly, copy) NSString *name;
++@property (readonly, copy) NSString *value;
++@property (readonly, copy) NSDate *expiresDate;
++@property (readonly, getter=isSessionOnly) BOOL sessionOnly;
++@property (readonly, copy) NSString *domain;
++@property (readonly, copy) NSString *path;
++@property (readonly, getter=isSecure) BOOL secure;
++@property (readonly, getter=isHTTPOnly) BOOL HTTPOnly;
++@property (readonly, copy) NSString *comment;
++@property (readonly, copy) NSURL *commentURL;
++@property (readonly, copy) NSArray *portList;
++// NSHTTPCookieSameSiteLax, NSHTTPCookieSameSiteStrict or nil (macOS 10.15)
++@property (readonly, copy) NSHTTPCookieStringPolicy sameSitePolicy;
++
++@end
++#else
++#import <Foundation/NSObject.h>
++
++@class NSArray, NSDate, NSDictionary, NSString, NSURL;
++
++FOUNDATION_EXPORT NSString * const NSHTTPCookieName;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieValue;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieOriginURL;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieVersion;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieDomain;
++FOUNDATION_EXPORT NSString * const NSHTTPCookiePath;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieSecure;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieExpires;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieComment;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieCommentURL;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieDiscard;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieMaximumAge;
++FOUNDATION_EXPORT NSString * const NSHTTPCookiePort;
 +FOUNDATION_EXPORT NSString * const NSHTTPCookieSameSitePolicy;
 +FOUNDATION_EXPORT NSString * const NSHTTPCookieSameSiteLax;
 +FOUNDATION_EXPORT NSString * const NSHTTPCookieSameSiteStrict;
- 
++
  typedef struct __CFHTTPCookie *CFHTTPCookieRef;
- 
-@@ -37,6 +40,7 @@ typedef struct __CFHTTPCookie *CFHTTPCookieRef;
+
+ @interface NSHTTPCookie : NSObject
+@@ -37,8 +106,10 @@ typedef struct __CFHTTPCookie *CFHTTPCookieRef;
  - (NSString *)path;
  - (BOOL)isSecure;
  - (BOOL)isHTTPOnly;
@@ -128,6 +218,9 @@ index 6dcea51ce0548ada160a10cb22f284e4036d42d3..628487070f006e1ded51fd6bc7fcf543
  - (NSString *)comment;
  - (NSURL *)commentURL;
  - (NSArray *)portList;
+
+ @end
++#endif
 diff --git a/include/Foundation/NSLayoutAnchor.h b/include/Foundation/NSLayoutAnchor.h
 index 2d203633829015631bd89839c93d6290f1da413a..4dbdd490e972b1782873bcdc6a6d094df599fc29 100644
 --- a/include/Foundation/NSLayoutAnchor.h
@@ -306,13 +399,20 @@ index 57b07f83a6ee2117bf427960bd54cdff57405a17..1d13732d6854eca684b5725010cbd895
  - (NSString *)precomposedStringWithCanonicalMapping;
  - (NSString *)decomposedStringWithCompatibilityMapping;
 diff --git a/include/Foundation/NSURLSession.h b/include/Foundation/NSURLSession.h
-index e24c80c4ff37028ff95f0e163e5184f1e1e95a67..6dd7e6807204b1118e52c9209e26dc3ddb806f26 100644
+index e24c80c4f..f718e8b9d 100644
 --- a/include/Foundation/NSURLSession.h
 +++ b/include/Foundation/NSURLSession.h
-@@ -143,7 +143,24 @@ FOUNDATION_EXPORT NSString * const NSURLSessionDownloadTaskResumeData;
- 
+@@ -1,3 +1,6 @@
++#if defined(DARLING_WEBKIT_NETWORK)
++#import <Foundation/NSURLSessionWebKit.h>
++#else
+ #import <Foundation/NSObject.h>
+ #import <Foundation/NSURLRequest.h>
+ #import <Foundation/NSHTTPCookieStorage.h>
+@@ -143,7 +146,24 @@ FOUNDATION_EXPORT NSString * const NSURLSessionDownloadTaskResumeData;
+
  @end
- 
+
 -@interface NSURLSessionConfiguration : NSObject <NSCopying>
 +@interface NSURLSessionConfiguration : NSObject <NSCopying> {
 +@private
@@ -332,9 +432,15 @@ index e24c80c4ff37028ff95f0e163e5184f1e1e95a67..6dd7e6807204b1118e52c9209e26dc3d
 +    NSURLCache *_URLCache;
 +    NSArray *_protocolClasses;
 +}
- 
+
  + (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
  + (NSURLSessionConfiguration *)backgroundSessionConfiguration:(NSString *)identifier;
+@@ -183,3 +203,5 @@ FOUNDATION_EXPORT NSString * const NSURLSessionDownloadTaskResumeData;
+
+ @end
+
++
++#endif
 diff --git a/include/Foundation/NSUserActivity.h b/include/Foundation/NSUserActivity.h
 index 80c92bc0751a5ceeadb48f0083a69ca0bb99216d..d89a16b0dbc770b65142229e9482c74d49b9470e 100644
 --- a/include/Foundation/NSUserActivity.h
@@ -3051,3 +3157,1088 @@ index 824f8a1d3db19a08487dba105feea732600fbe35..ed10ee956e1e48819ba2b4697060d9d2
  }
  
  - (NSString *) XMLString {
+diff --git a/include/Foundation/NSURLSessionWebKit.h b/include/Foundation/NSURLSessionWebKit.h
+new file mode 100644
+index 000000000..4858c4410
+--- /dev/null
++++ b/include/Foundation/NSURLSessionWebKit.h
+@@ -0,0 +1,409 @@
++#import <Foundation/NSObject.h>
++#import <Foundation/NSURLRequest.h>
++#import <Foundation/NSHTTPCookieStorage.h>
++
++#include <Security/SecureTransport.h>
++
++typedef NS_ENUM(NSInteger, NSURLSessionTaskState) {
++    NSURLSessionTaskStateRunning = 0,
++    NSURLSessionTaskStateSuspended = 1,
++    NSURLSessionTaskStateCanceling = 2,
++    NSURLSessionTaskStateCompleted = 3,
++};
++
++typedef NS_ENUM(NSInteger, NSURLSessionAuthChallengeDisposition) {
++    NSURLSessionAuthChallengeUseCredential = 0,
++    NSURLSessionAuthChallengePerformDefaultHandling = 1,
++    NSURLSessionAuthChallengeCancelAuthenticationChallenge = 2,
++    NSURLSessionAuthChallengeRejectProtectionSpace = 3,
++};
++
++typedef NS_ENUM(NSInteger, NSURLSessionResponseDisposition) {
++    NSURLSessionResponseCancel = 0,
++    NSURLSessionResponseAllow = 1,
++    NSURLSessionResponseBecomeDownload = 2,
++};
++
++NS_ASSUME_NONNULL_BEGIN
++
++@class NSArray<ObjectType>;
++@class NSCachedURLResponse, NSData, NSDictionary, NSError;
++@class NSHTTPCookie, NSHTTPURLResponse, NSInputStream, NSOperationQueue;
++@class NSString, NSURL, NSURLAuthenticationChallenge, NSURLCache;
++@class NSURLCredential, NSURLCredentialStorage, NSURLProtectionSpace;
++@class NSURLResponse, NSURLSession, NSURLSessionConfiguration;
++@class NSURLSessionTask, NSURLSessionDataTask, NSURLSessionDownloadTask;
++@class NSURLSessionUploadTask, NSURLSessionTaskMetrics, NSDateInterval;
++@class NSURLSessionWebSocketTask, NSURLSessionWebSocketMessage;
++
++@protocol NSURLSessionDelegate <NSObject>
++@optional
++
++- (void)URLSession:(NSURLSession *)session didBecomeInvalidWithError:(nullable NSError *)error;
++#if __BLOCKS__
++- (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential * _Nullable credential))completionHandler;
++#endif /* __BLOCKS__ */
++- (void)URLSessionDidFinishEventsForBackgroundURLSession:(NSURLSession *)session;
++
++@end
++
++@protocol NSURLSessionTaskDelegate <NSURLSessionDelegate>
++@optional
++
++#if __BLOCKS__
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge  completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential * _Nullable credential))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task needNewBodyStream:(void (^)(NSInputStream * _Nullable bodyStream))completionHandler;
++#endif /* __BLOCKS__ */
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didSendBodyData:(int64_t)bytesSent totalBytesSent:(int64_t)totalBytesSent totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend;
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(nullable NSError *)error;
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics;
++
++@end
++
++@protocol NSURLSessionDataDelegate <NSURLSessionTaskDelegate>
++@optional
++
++#if __BLOCKS__
++- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition disposition))completionHandler;
++#endif /* __BLOCKS__ */
++- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didBecomeDownloadTask:(NSURLSessionDownloadTask *)downloadTask;
++- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data;
++#if __BLOCKS__
++- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask willCacheResponse:(NSCachedURLResponse *)proposedResponse  completionHandler:(void (^)(NSCachedURLResponse * _Nullable cachedResponse))completionHandler;
++#endif /* __BLOCKS__ */
++
++@end
++
++@protocol NSURLSessionDownloadDelegate <NSURLSessionTaskDelegate>
++
++- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didFinishDownloadingToURL:(NSURL *)location;
++- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)totalBytesWritten totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite;
++- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didResumeAtOffset:(int64_t)fileOffset expectedTotalBytes:(int64_t)expectedTotalBytes;
++
++@end
++
++FOUNDATION_EXPORT const int64_t NSURLSessionTransferSizeUnknown;
++FOUNDATION_EXPORT NSString * const NSURLSessionDownloadTaskResumeData;
++
++/* Task priorities, a value between 0.0 (lowest) and 1.0 (highest). */
++FOUNDATION_EXPORT const float NSURLSessionTaskPriorityDefault;
++FOUNDATION_EXPORT const float NSURLSessionTaskPriorityLow;
++FOUNDATION_EXPORT const float NSURLSessionTaskPriorityHigh;
++
++@interface NSURLSession : NSObject
++
++@property (readonly, retain) NSOperationQueue *delegateQueue;
++@property (nullable, readonly, retain) id <NSURLSessionDelegate> delegate;
++@property (readonly, copy) NSURLSessionConfiguration *configuration;
++@property (nullable, copy) NSString *sessionDescription;
++
++@property (class, readonly, strong) NSURLSession *sharedSession;
+++ (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration;
+++ (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration delegate:(nullable id <NSURLSessionDelegate>)delegate delegateQueue:(nullable NSOperationQueue *)queue;
++- (void)finishTasksAndInvalidate;
++- (void)invalidateAndCancel;
++#if __BLOCKS__
++- (void)resetWithCompletionHandler:(void (^)(void))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)flushWithCompletionHandler:(void (^)(void))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)getTasksWithCompletionHandler:(void (^)(NSArray *dataTasks, NSArray *uploadTasks, NSArray *downloadTasks))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)getAllTasksWithCompletionHandler:(void (^)(NSArray *tasks))completionHandler;
++#endif /* __BLOCKS__ */
++- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request;
++- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url;
++- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL;
++- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData;
++- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)request;
++- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request;
++- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url;
++- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData;
++
++@end
++
++@interface NSURLSession (NSURLSessionAsynchronousConvenience)
++
++#if __BLOCKS__
++- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData completionHandler:(void (^)(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++
++@end
++
++@interface NSURLSessionTask : NSObject <NSCopying>
++
++@property (readonly) NSUInteger taskIdentifier;
++@property (nullable, readonly, copy) NSURLRequest *originalRequest;
++@property (nullable, readonly, copy) NSURLRequest *currentRequest;
++@property (nullable, readonly, copy) NSURLResponse *response;
++@property (readonly) int64_t countOfBytesReceived;
++@property (readonly) int64_t countOfBytesSent;
++@property (readonly) int64_t countOfBytesExpectedToSend;
++@property (readonly) int64_t countOfBytesExpectedToReceive;
++@property (nullable, copy) NSString *taskDescription;
++@property (readonly) NSURLSessionTaskState state;
++@property float priority;
++@property (nullable, readonly, copy) NSError *error;
++/* A delegate for this task alone, retained until the task completes: it gets
++   the task's delegate messages that it implements, and the session's
++   delegate gets the others. */
++@property (nullable, retain) id <NSURLSessionTaskDelegate> delegate;
++
++- (void)cancel;
++- (void)suspend;
++- (void)resume;
++
++@end
++
++@interface NSURLSessionDataTask : NSURLSessionTask
++@end
++
++@interface NSURLSessionUploadTask : NSURLSessionDataTask
++@end
++
++@interface NSURLSessionDownloadTask : NSURLSessionTask
++
++#if __BLOCKS__
++- (void)cancelByProducingResumeData:(void (^)(NSData * _Nullable resumeData))completionHandler;
++#endif /* __BLOCKS__ */
++
++@end
++
++typedef NS_ENUM(NSInteger, NSURLSessionMultipathServiceType) {
++    NSURLSessionMultipathServiceTypeNone = 0,
++    NSURLSessionMultipathServiceTypeHandover = 1,
++    NSURLSessionMultipathServiceTypeInteractive = 2,
++    NSURLSessionMultipathServiceTypeAggregate = 3,
++};
++
++@interface NSURLSessionConfiguration : NSObject <NSCopying>
++
+++ (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
+++ (NSURLSessionConfiguration *)backgroundSessionConfiguration:(NSString *)identifier;
++
++@property(class, readonly, strong) NSURLSessionConfiguration *defaultSessionConfiguration;
++
++@property (nullable, readonly, copy) NSString *identifier;
++@property NSURLRequestCachePolicy requestCachePolicy;
++@property NSTimeInterval timeoutIntervalForRequest;
++@property NSTimeInterval timeoutIntervalForResource;
++@property NSURLRequestNetworkServiceType networkServiceType;
++@property BOOL allowsCellularAccess;
++@property (getter=isDiscretionary) BOOL discretionary;
++@property BOOL sessionSendsLaunchEvents;
++@property (nullable, copy) NSDictionary *connectionProxyDictionary;
++@property SSLProtocol TLSMinimumSupportedProtocol;
++@property SSLProtocol TLSMaximumSupportedProtocol;
++@property BOOL HTTPShouldUsePipelining;
++@property BOOL HTTPShouldSetCookies;
++@property NSHTTPCookieAcceptPolicy HTTPCookieAcceptPolicy;
++@property (nullable, copy) NSDictionary *HTTPAdditionalHeaders;
++@property NSInteger HTTPMaximumConnectionsPerHost;
++@property (nullable, retain) NSHTTPCookieStorage *HTTPCookieStorage;
++@property (nullable, retain) NSURLCredentialStorage *URLCredentialStorage;
++@property (nullable, retain) NSURLCache *URLCache;
++@property (nullable, copy) NSArray *protocolClasses;
++@property BOOL waitsForConnectivity;
++@property BOOL allowsExpensiveNetworkAccess;
++@property BOOL allowsConstrainedNetworkAccess;
++@property BOOL requiresDNSSECValidation;
++@property NSURLSessionMultipathServiceType multipathServiceType;
++@property BOOL shouldUseExtendedBackgroundIdleMode;
++@property (copy) NSString *sharedContainerIdentifier;
++/* tls_protocol_version_t values (TLS 1.2 is 0x0303). */
++@property uint16_t TLSMinimumSupportedProtocolVersion;
++@property uint16_t TLSMaximumSupportedProtocolVersion;
++
++@end
++
++@interface NSURLSession (NSURLSessionDeprecated)
++
++/* Use -dataTaskWithURL: instead */
++- (NSURLSessionDataTask *)dataTaskWithHTTPGetRequest:(NSURL *)url;
++
++/* Use -dataTaskWithURL:completionHandler: instead */
++#if __BLOCKS__
++- (NSURLSessionDataTask *)dataTaskWithHTTPGetRequest:(NSURL *)url completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++
++@end
++
++typedef NS_ENUM(NSInteger, NSURLSessionWebSocketMessageType) {
++    NSURLSessionWebSocketMessageTypeData = 0,
++    NSURLSessionWebSocketMessageTypeString = 1,
++};
++
++/* A message sent or received on a WebSocket connection: binary data or a string. */
++@interface NSURLSessionWebSocketMessage : NSObject {
++@private
++    NSURLSessionWebSocketMessageType _type;
++    NSData *_data;
++    NSString *_string;
++}
++
++- (instancetype)initWithData:(NSData *)data NS_DESIGNATED_INITIALIZER;
++- (instancetype)initWithString:(NSString *)string NS_DESIGNATED_INITIALIZER;
++- (instancetype)init NS_UNAVAILABLE;
+++ (instancetype)new NS_UNAVAILABLE;
++
++@property (readonly) NSURLSessionWebSocketMessageType type;
++@property (nullable, readonly, copy) NSData *data;
++@property (nullable, readonly, copy) NSString *string;
++
++@end
++
++typedef NS_ENUM(NSInteger, NSURLSessionTaskMetricsResourceFetchType) {
++    NSURLSessionTaskMetricsResourceFetchTypeUnknown,
++    NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad,
++    NSURLSessionTaskMetricsResourceFetchTypeServerPush,
++    NSURLSessionTaskMetricsResourceFetchTypeLocalCache,
++};
++
++typedef NS_ENUM(NSInteger, NSURLSessionTaskMetricsDomainResolutionProtocol) {
++    NSURLSessionTaskMetricsDomainResolutionProtocolUnknown,
++    NSURLSessionTaskMetricsDomainResolutionProtocolUDP,
++    NSURLSessionTaskMetricsDomainResolutionProtocolTCP,
++    NSURLSessionTaskMetricsDomainResolutionProtocolTLS,
++    NSURLSessionTaskMetricsDomainResolutionProtocolHTTPS,
++};
++
++/* Timings and details of one request-response transaction of a task. A value
++   that was not measured is nil, or 0 for the counts. */
++@interface NSURLSessionTaskTransactionMetrics : NSObject
++
++@property (copy, readonly) NSURLRequest *request;
++@property (nullable, copy, readonly) NSURLResponse *response;
++@property (nullable, copy, readonly) NSDate *fetchStartDate;
++@property (nullable, copy, readonly) NSDate *domainLookupStartDate;
++@property (nullable, copy, readonly) NSDate *domainLookupEndDate;
++@property (nullable, copy, readonly) NSDate *connectStartDate;
++@property (nullable, copy, readonly) NSDate *secureConnectionStartDate;
++@property (nullable, copy, readonly) NSDate *secureConnectionEndDate;
++@property (nullable, copy, readonly) NSDate *connectEndDate;
++@property (nullable, copy, readonly) NSDate *requestStartDate;
++@property (nullable, copy, readonly) NSDate *requestEndDate;
++@property (nullable, copy, readonly) NSDate *responseStartDate;
++@property (nullable, copy, readonly) NSDate *responseEndDate;
++@property (nullable, copy, readonly) NSString *networkProtocolName;
++@property (assign, readonly, getter=isProxyConnection) BOOL proxyConnection;
++@property (assign, readonly, getter=isReusedConnection) BOOL reusedConnection;
++@property (assign, readonly) NSURLSessionTaskMetricsResourceFetchType resourceFetchType;
++@property (readonly) int64_t countOfRequestHeaderBytesSent;
++@property (readonly) int64_t countOfRequestBodyBytesSent;
++@property (readonly) int64_t countOfRequestBodyBytesBeforeEncoding;
++@property (readonly) int64_t countOfResponseHeaderBytesReceived;
++@property (readonly) int64_t countOfResponseBodyBytesReceived;
++@property (readonly) int64_t countOfResponseBodyBytesAfterDecoding;
++@property (nullable, copy, readonly) NSString *localAddress;
++@property (nullable, copy, readonly) NSNumber *localPort;
++@property (nullable, copy, readonly) NSString *remoteAddress;
++@property (nullable, copy, readonly) NSNumber *remotePort;
++@property (nullable, copy, readonly) NSNumber *negotiatedTLSProtocolVersion;
++@property (nullable, copy, readonly) NSNumber *negotiatedTLSCipherSuite;
++@property (readonly, getter=isCellular) BOOL cellular;
++@property (readonly, getter=isExpensive) BOOL expensive;
++@property (readonly, getter=isConstrained) BOOL constrained;
++@property (readonly, getter=isMultipath) BOOL multipath;
++@property (readonly) NSURLSessionTaskMetricsDomainResolutionProtocol domainResolutionProtocol;
++
++@end
++
++/* What a task's delegate is given when the task finishes. */
++@interface NSURLSessionTaskMetrics : NSObject {
++    // i386 has no synthesized instance variables; CFNetwork implements this.
++    NSDateInterval *_taskInterval;
++    NSUInteger _redirectCount;
++}
++
++@property (copy, readonly) NSArray<NSURLSessionTaskTransactionMetrics *> *transactionMetrics;
++@property (copy, readonly) NSDateInterval *taskInterval;
++@property (assign, readonly) NSUInteger redirectCount;
++
++@end
++
++/* Close codes of RFC 6455, section 7.4.1. */
++typedef NS_ENUM(NSInteger, NSURLSessionWebSocketCloseCode) {
++    NSURLSessionWebSocketCloseCodeInvalid = 0,
++    NSURLSessionWebSocketCloseCodeNormalClosure = 1000,
++    NSURLSessionWebSocketCloseCodeGoingAway = 1001,
++    NSURLSessionWebSocketCloseCodeProtocolError = 1002,
++    NSURLSessionWebSocketCloseCodeUnsupportedData = 1003,
++    NSURLSessionWebSocketCloseCodeNoStatusReceived = 1005,
++    NSURLSessionWebSocketCloseCodeAbnormalClosure = 1006,
++    NSURLSessionWebSocketCloseCodeInvalidFramePayloadData = 1007,
++    NSURLSessionWebSocketCloseCodePolicyViolation = 1008,
++    NSURLSessionWebSocketCloseCodeMessageTooBig = 1009,
++    NSURLSessionWebSocketCloseCodeMandatoryExtensionMissing = 1010,
++    NSURLSessionWebSocketCloseCodeInternalServerError = 1011,
++    NSURLSessionWebSocketCloseCodeTLSHandshakeFailure = 1015,
++};
++
++/* A task that talks WebSocket (RFC 6455) with a server. Messages sent before
++   the connection opens wait for it; the handlers of the methods below are
++   called on the session's delegate queue. */
++@interface NSURLSessionWebSocketTask : NSURLSessionTask
++
++#if __BLOCKS__
++- (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage * _Nullable message, NSError * _Nullable error))completionHandler;
++#endif /* __BLOCKS__ */
++#if __BLOCKS__
++- (void)sendPingWithPongReceiveHandler:(void (^)(NSError * _Nullable error))pongReceiveHandler;
++#endif /* __BLOCKS__ */
++- (void)cancelWithCloseCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(nullable NSData *)reason;
++
++/* The largest message the task receives, in bytes; a larger one ends the task. */
++@property NSInteger maximumMessageSize;
++/* The code and reason of the close: the server's, or those of cancelWithCloseCode:reason:. */
++@property (readonly) NSURLSessionWebSocketCloseCode closeCode;
++@property (nullable, readonly, copy) NSData *closeReason;
++
++@end
++
++@protocol NSURLSessionWebSocketDelegate <NSURLSessionTaskDelegate>
++@optional
++
++- (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask didOpenWithProtocol:(nullable NSString *)protocol;
++- (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask didCloseWithCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(nullable NSData *)reason;
++
++@end
++
++@interface NSURLSession (NSURLSessionWebSocket)
++
++/* The URL's scheme is ws or wss. */
++- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url;
++/* Offers the subprotocols to the server, in order of preference. */
++- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url protocols:(NSArray<NSString *> *)protocols;
++- (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:(NSURLRequest *)request;
++
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/include/Foundation/NSURLRequest.h b/include/Foundation/NSURLRequest.h
+index 054adc369..104a969a9 100644
+--- a/include/Foundation/NSURLRequest.h
++++ b/include/Foundation/NSURLRequest.h
+@@ -37,7 +37,13 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
+ - (NSTimeInterval)timeoutInterval;
+ - (NSURL *)mainDocumentURL;
+ - (NSURLRequestNetworkServiceType)networkServiceType;
++#if defined(DARLING_WEBKIT_NETWORK)
++@property (readonly) BOOL allowsCellularAccess;
++@property (readonly) BOOL allowsExpensiveNetworkAccess;
++@property (readonly) BOOL allowsConstrainedNetworkAccess;
++#else
+ - (BOOL)allowsCellularAccess;
++#endif
+
+ @end
+
+@@ -48,7 +54,13 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
+ - (void)setTimeoutInterval:(NSTimeInterval)seconds;
+ - (void)setMainDocumentURL:(NSURL *)URL;
+ - (void)setNetworkServiceType:(NSURLRequestNetworkServiceType)networkServiceType;
++#if defined(DARLING_WEBKIT_NETWORK)
++@property BOOL allowsCellularAccess;
++@property BOOL allowsExpensiveNetworkAccess;
++@property BOOL allowsConstrainedNetworkAccess;
++#else
+ - (void)setAllowsCellularAccess:(BOOL)allow;
++#endif
+
+ @end
+
+diff --git a/include/Foundation/NSHTTPCookieStorage.h b/include/Foundation/NSHTTPCookieStorage.h
+index 89fe33d6b..e75cab59d 100644
+--- a/include/Foundation/NSHTTPCookieStorage.h
++++ b/include/Foundation/NSHTTPCookieStorage.h
+@@ -1,3 +1,50 @@
++#if defined(DARLING_WEBKIT_NETWORK)
++#import <Foundation/NSObject.h>
++
++@class NSArray, NSDate, NSHTTPCookie, NSURL, NSURLSessionTask;
++
++typedef NS_ENUM(NSUInteger, NSHTTPCookieAcceptPolicy) {
++    NSHTTPCookieAcceptPolicyAlways,
++    NSHTTPCookieAcceptPolicyNever,
++    NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain
++};
++
++FOUNDATION_EXPORT NSString * const NSHTTPCookieManagerAcceptPolicyChangedNotification;
++FOUNDATION_EXPORT NSString * const NSHTTPCookieManagerCookiesChangedNotification;
++
++@class NSHTTPCookieStorageInternal;
++
++// The one ivar of Apple's public header: the storage's state lives in an
++// object of CFNetwork's private class.
++@interface NSHTTPCookieStorage : NSObject
++{
++@private
++    NSHTTPCookieStorageInternal *_internal;
++}
++
+++ (NSHTTPCookieStorage *)sharedHTTPCookieStorage;
++
++- (NSArray *)cookies;
++- (void)setCookie:(NSHTTPCookie *)cookie;
++- (void)deleteCookie:(NSHTTPCookie *)cookie;
++- (NSArray *)cookiesForURL:(NSURL *)URL;
++- (void)setCookies:(NSArray *)cookies forURL:(NSURL *)URL mainDocumentURL:(NSURL *)mainDocumentURL;
++- (NSHTTPCookieAcceptPolicy)cookieAcceptPolicy;
++- (void)setCookieAcceptPolicy:(NSHTTPCookieAcceptPolicy)cookieAcceptPolicy;
++- (void)removeCookiesSinceDate:(NSDate *)date;
++- (NSArray*)sortedCookiesUsingDescriptors:(NSArray*) sortOrder;
++
++@end
++
++// The cookies of a task's requests and responses; NSURLSession goes through
++// these, so a subclass can see and change them.
++@interface NSHTTPCookieStorage (NSURLSessionTaskAdditions)
++- (void)storeCookies:(NSArray *)cookies forTask:(NSURLSessionTask *)task;
++#if __BLOCKS__
++- (void)getCookiesForTask:(NSURLSessionTask *)task completionHandler:(void (^)(NSArray *cookies))completionHandler;
++#endif /* __BLOCKS__ */
++@end
++#else
+ #import <Foundation/NSObject.h>
+
+ @class NSArray, NSHTTPCookie, NSURL;
+@@ -31,3 +78,4 @@ typedef struct __CFHTTPCookieStorage *CFHTTPCookieStorageRef;
+ - (NSArray*)sortedCookiesUsingDescriptors:(NSArray*) sortOrder;
+
+ @end
++#endif
+diff --git a/include/Foundation/NSDateInterval.h b/include/Foundation/NSDateInterval.h
+index 1a43115f0..3560f7ded 100644
+--- a/include/Foundation/NSDateInterval.h
++++ b/include/Foundation/NSDateInterval.h
+@@ -2,6 +2,7 @@
+  This file is part of Darling.
+
+  Copyright (C) 2019 Lubos Dolezel
++ Copyright (C) 2026 Darling Team
+
+  Darling is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+@@ -20,8 +21,29 @@
+ #import <Foundation/NSObject.h>
+ #import <Foundation/NSDate.h>
+
++NS_ASSUME_NONNULL_BEGIN
++
+ @interface NSDateInterval : NSObject <NSCopying, NSSecureCoding>
++{
++    NSDate *_startDate;
++    NSTimeInterval _duration;
++}
+
++@property (readonly, copy) NSDate *startDate;
++@property (readonly, copy) NSDate *endDate;
+ @property (readonly) NSTimeInterval duration;
+
++- (instancetype)init;
++- (instancetype)initWithStartDate:(NSDate *)startDate duration:(NSTimeInterval)duration;
++- (instancetype)initWithStartDate:(NSDate *)startDate endDate:(NSDate *)endDate;
++- (nullable instancetype)initWithCoder:(NSCoder *)coder;
++
++- (NSComparisonResult)compare:(NSDateInterval *)dateInterval;
++- (BOOL)isEqualToDateInterval:(NSDateInterval *)dateInterval;
++- (BOOL)intersectsDateInterval:(NSDateInterval *)dateInterval;
++- (nullable NSDateInterval *)intersectionWithDateInterval:(NSDateInterval *)dateInterval;
++- (BOOL)containsDate:(NSDate *)date;
++
+ @end
++
++NS_ASSUME_NONNULL_END
+diff --git a/src/NSDateInterval.m b/src/NSDateInterval.m
+index c9e6d342d..e06acebd4 100644
+--- a/src/NSDateInterval.m
++++ b/src/NSDateInterval.m
+@@ -2,6 +2,7 @@
+  This file is part of Darling.
+
+  Copyright (C) 2019 Lubos Dolezel
++ Copyright (C) 2026 Darling Team
+
+  Darling is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+@@ -18,34 +19,165 @@
+ */
+
+ #import <Foundation/NSDateInterval.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSString.h>
+
+ @implementation NSDateInterval
+
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (instancetype)init
++{
++    return [self initWithStartDate:[NSDate date] duration:0];
++}
++
++- (instancetype)initWithStartDate:(NSDate *)startDate duration:(NSTimeInterval)duration
++{
++    if (startDate == nil)
++    {
++        [self release];
++        [NSException raise:NSInvalidArgumentException format:@"-[NSDateInterval initWithStartDate:duration:]: nil start date"];
++        return nil;
++    }
++    if (!(duration >= 0))
++    {
++        [self release];
++        [NSException raise:NSInvalidArgumentException format:@"-[NSDateInterval initWithStartDate:duration:]: negative duration %f", duration];
++        return nil;
++    }
++
++    self = [super init];
++    if (self != nil)
++    {
++        _startDate = [startDate copy];
++        // + 0.0 turns -0.0 into 0.0, so equal intervals hash equally.
++        _duration = duration + 0.0;
++    }
++    return self;
++}
++
++- (instancetype)initWithStartDate:(NSDate *)startDate endDate:(NSDate *)endDate
++{
++    if (startDate == nil || endDate == nil)
++    {
++        [self release];
++        [NSException raise:NSInvalidArgumentException format:@"-[NSDateInterval initWithStartDate:endDate:]: nil date"];
++        return nil;
++    }
++    return [self initWithStartDate:startDate duration:[endDate timeIntervalSinceDate:startDate]];
++}
++
+ - (instancetype)initWithCoder:(NSCoder *)coder
+ {
+-	NSLog(@"-[NSDateInterval initWithCoder:]");
+-	return [super init];
++    NSDate *startDate = [coder decodeObjectOfClass:[NSDate class] forKey:@"NS.startDate"];
++    NSDate *endDate = [coder decodeObjectOfClass:[NSDate class] forKey:@"NS.endDate"];
++    if (startDate == nil || endDate == nil || [endDate compare:startDate] == NSOrderedAscending)
++    {
++        [self release];
++        return nil;
++    }
++    return [self initWithStartDate:startDate endDate:endDate];
+ }
+
+ - (void)encodeWithCoder:(NSCoder *)coder
+ {
+-	NSLog(@"-[NSDateInterval encodeWithCoder:]");
++    [coder encodeObject:_startDate forKey:@"NS.startDate"];
++    [coder encodeObject:[self endDate] forKey:@"NS.endDate"];
+ }
+
+-+ (BOOL)supportsSecureCoding {
+-	NSLog(@"+[NSDateInterval supportsSecureCoding]");
+-	return NO;
++- (void)dealloc
++{
++    [_startDate release];
++    [super dealloc];
+ }
+
+ - (id)copyWithZone:(NSZone *)zone
+ {
+-	NSLog(@"-[NSDateInterval copyWithZone:]");
+-	return nil;
++    return [self retain];
++}
++
++- (NSDate *)startDate
++{
++    return _startDate;
++}
++
++- (NSDate *)endDate
++{
++    return [_startDate dateByAddingTimeInterval:_duration];
++}
++
++- (NSTimeInterval)duration
++{
++    return _duration;
+ }
+
+-- (NSTimeInterval)duration {
+-	NSLog(@"Foundation Stub: -[NSDateInterval duration]");
+-	return 0;
+-};
++- (NSComparisonResult)compare:(NSDateInterval *)dateInterval
++{
++    NSComparisonResult result = [_startDate compare:[dateInterval startDate]];
++    if (result != NSOrderedSame)
++    {
++        return result;
++    }
++    if (_duration < [dateInterval duration])
++    {
++        return NSOrderedAscending;
++    }
++    if (_duration > [dateInterval duration])
++    {
++        return NSOrderedDescending;
++    }
++    return NSOrderedSame;
++}
++
++- (BOOL)isEqualToDateInterval:(NSDateInterval *)dateInterval
++{
++    return dateInterval != nil && [_startDate isEqualToDate:[dateInterval startDate]] && _duration == [dateInterval duration];
++}
++
++- (BOOL)isEqual:(id)object
++{
++    if (object == self)
++    {
++        return YES;
++    }
++    return [object isKindOfClass:[NSDateInterval class]] && [self isEqualToDateInterval:object];
++}
++
++- (NSUInteger)hash
++{
++    // Hash the bits: casting an infinite duration to an integer is undefined.
++    union { double d; uint64_t u; } bits = { _duration };
++    return [_startDate hash] ^ (NSUInteger)(bits.u ^ (bits.u >> 32));
++}
++
++- (BOOL)intersectsDateInterval:(NSDateInterval *)dateInterval
++{
++    return [self intersectionWithDateInterval:dateInterval] != nil;
++}
++
++- (NSDateInterval *)intersectionWithDateInterval:(NSDateInterval *)dateInterval
++{
++    NSDate *start = [_startDate laterDate:[dateInterval startDate]];
++    NSDate *end = [[self endDate] earlierDate:[dateInterval endDate]];
++    if ([start compare:end] == NSOrderedDescending)
++    {
++        return nil;
++    }
++    return [[[NSDateInterval alloc] initWithStartDate:start endDate:end] autorelease];
++}
++
++- (BOOL)containsDate:(NSDate *)date
++{
++    return [_startDate compare:date] != NSOrderedDescending && [[self endDate] compare:date] != NSOrderedAscending;
++}
++
++- (NSString *)description
++{
++    return [NSString stringWithFormat:@"%@ to %@", _startDate, [self endDate]];
++}
+
+ @end
+diff --git a/reexport_webkit_network.exp b/reexport_webkit_network.exp
+new file mode 100644
+index 000000000..4a3878ff2
+--- /dev/null
++++ b/reexport_webkit_network.exp
+@@ -0,0 +1,17 @@
++_NSHTTPCookieManagerAcceptPolicyChangedNotification
++_NSHTTPCookieManagerCookiesChangedNotification
++_NSHTTPCookieSameSiteLax
++_NSHTTPCookieSameSitePolicy
++_NSHTTPCookieSameSiteStrict
++_NSURLAuthenticationMethodOAuth
++_NSURLSessionTaskPriorityDefault
++_NSURLSessionTaskPriorityHigh
++_NSURLSessionTaskPriorityLow
++_OBJC_CLASS_$_NSURLSessionDownloadTask
++_OBJC_CLASS_$_NSURLSessionTaskTransactionMetrics
++_OBJC_CLASS_$_NSURLSessionWebSocketMessage
++_OBJC_CLASS_$_NSURLSessionWebSocketTask
++_OBJC_METACLASS_$_NSURLSessionDownloadTask
++_OBJC_METACLASS_$_NSURLSessionTaskTransactionMetrics
++_OBJC_METACLASS_$_NSURLSessionWebSocketMessage
++_OBJC_METACLASS_$_NSURLSessionWebSocketTask
+diff --git a/include/Foundation/NSAttributedString.h b/include/Foundation/NSAttributedString.h
+index db7160086..d20071d54 100644
+--- a/include/Foundation/NSAttributedString.h
++++ b/include/Foundation/NSAttributedString.h
+@@ -53,3 +53,64 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
+ - (void)endEditing;
+ 
+ @end
++
++FOUNDATION_EXPORT NSString *const NSPresentationIntentAttributeName;
++
++typedef NS_ENUM(NSInteger, NSPresentationIntentKind) {
++    NSPresentationIntentKindParagraph,
++    NSPresentationIntentKindHeader,
++    NSPresentationIntentKindOrderedList,
++    NSPresentationIntentKindUnorderedList,
++    NSPresentationIntentKindListItem,
++    NSPresentationIntentKindCodeBlock,
++    NSPresentationIntentKindBlockQuote,
++    NSPresentationIntentKindThematicBreak,
++    NSPresentationIntentKindTable,
++    NSPresentationIntentKindTableHeaderRow,
++    NSPresentationIntentKindTableRow,
++    NSPresentationIntentKindTableCell,
++};
++
++typedef NS_ENUM(NSInteger, NSPresentationIntentTableColumnAlignment) {
++    NSPresentationIntentTableColumnAlignmentLeft,
++    NSPresentationIntentTableColumnAlignmentCenter,
++    NSPresentationIntentTableColumnAlignmentRight,
++};
++
++@interface NSPresentationIntent : NSObject <NSCopying, NSSecureCoding> {
++@private
++    NSPresentationIntentKind _intentKind;
++    NSInteger _identity;
++    NSInteger _number;
++    id _detail;
++    NSPresentationIntent *_parentIntent;
++}
++
++@property(readonly) NSPresentationIntentKind intentKind;
++@property(readonly) NSInteger identity;
++@property(readonly) NSPresentationIntent *parentIntent;
++@property(readonly) NSInteger ordinal;
++@property(readonly) NSInteger columnCount;
++@property(readonly) NSArray<NSNumber *> *columnAlignments;
++@property(readonly) NSInteger headerLevel;
++@property(readonly) NSString *languageHint;
++@property(readonly) NSInteger row;
++@property(readonly) NSInteger column;
++@property(readonly) NSInteger indentationLevel;
++
++- (instancetype)init NS_UNAVAILABLE;
+++ (instancetype)paragraphIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)headerIntentWithIdentity:(NSInteger)identity level:(NSInteger)level nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)orderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)unorderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)listItemIntentWithIdentity:(NSInteger)identity ordinal:(NSInteger)ordinal nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)codeBlockIntentWithIdentity:(NSInteger)identity languageHint:(NSString *)languageHint nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)blockQuoteIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)thematicBreakIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableIntentWithIdentity:(NSInteger)identity columnCount:(NSInteger)columnCount alignments:(NSArray<NSNumber *> *)alignments nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableHeaderRowIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableRowIntentWithIdentity:(NSInteger)identity row:(NSInteger)row nestedInsideIntent:(NSPresentationIntent *)parent;
+++ (instancetype)tableCellIntentWithIdentity:(NSInteger)identity column:(NSInteger)column nestedInsideIntent:(NSPresentationIntent *)parent;
++
++- (BOOL)isEquivalentToPresentationIntent:(NSPresentationIntent *)other;
++@end
+diff --git a/src/NSPresentationIntent.m b/src/NSPresentationIntent.m
+new file mode 100644
+index 000000000..ad8ed0e20
+--- /dev/null
++++ b/src/NSPresentationIntent.m
+@@ -0,0 +1,248 @@
++#import <Foundation/NSAttributedString.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSNumber.h>
++#import <Foundation/NSSet.h>
++
++NSString *const NSPresentationIntentAttributeName = @"NSPresentationIntent";
++
++@implementation NSPresentationIntent
++
++@synthesize intentKind = _intentKind;
++@synthesize identity = _identity;
++@synthesize parentIntent = _parentIntent;
++
++- (instancetype)_initWithKind:(NSPresentationIntentKind)kind identity:(NSInteger)identity
++                        parent:(NSPresentationIntent *)parent number:(NSInteger)number detail:(id)detail
++{
++    self = [super init];
++    if (self) {
++        _intentKind = kind;
++        _identity = identity;
++        _parentIntent = [parent retain];
++        _number = number;
++        _detail = [detail copy];
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    [_parentIntent release];
++    [_detail release];
++    [super dealloc];
++}
++
+++ (instancetype)paragraphIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindParagraph identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)headerIntentWithIdentity:(NSInteger)identity level:(NSInteger)level nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindHeader identity:identity
++                              parent:parent number:level detail:nil] autorelease];
++}
++
+++ (instancetype)orderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindOrderedList identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)unorderedListIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindUnorderedList identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)listItemIntentWithIdentity:(NSInteger)identity ordinal:(NSInteger)ordinal nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindListItem identity:identity
++                              parent:parent number:ordinal detail:nil] autorelease];
++}
++
+++ (instancetype)codeBlockIntentWithIdentity:(NSInteger)identity languageHint:(NSString *)languageHint nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindCodeBlock identity:identity
++                              parent:parent number:0 detail:languageHint] autorelease];
++}
++
+++ (instancetype)blockQuoteIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindBlockQuote identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)thematicBreakIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindThematicBreak identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)tableIntentWithIdentity:(NSInteger)identity columnCount:(NSInteger)columnCount alignments:(NSArray<NSNumber *> *)alignments nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTable identity:identity
++                              parent:parent number:columnCount detail:alignments] autorelease];
++}
++
+++ (instancetype)tableHeaderRowIntentWithIdentity:(NSInteger)identity nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTableHeaderRow identity:identity
++                              parent:parent number:0 detail:nil] autorelease];
++}
++
+++ (instancetype)tableRowIntentWithIdentity:(NSInteger)identity row:(NSInteger)row nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTableRow identity:identity
++                              parent:parent number:row detail:nil] autorelease];
++}
++
+++ (instancetype)tableCellIntentWithIdentity:(NSInteger)identity column:(NSInteger)column nestedInsideIntent:(NSPresentationIntent *)parent
++{
++    return [[[self alloc] _initWithKind:NSPresentationIntentKindTableCell identity:identity
++                              parent:parent number:column detail:nil] autorelease];
++}
++
++- (NSInteger)ordinal
++{
++    return _intentKind == NSPresentationIntentKindListItem ? _number : 0;
++}
++
++- (NSInteger)columnCount
++{
++    return _intentKind == NSPresentationIntentKindTable ? _number : 0;
++}
++
++- (NSArray<NSNumber *> *)columnAlignments
++{
++    return _intentKind == NSPresentationIntentKindTable ? _detail : nil;
++}
++
++- (NSInteger)headerLevel
++{
++    return _intentKind == NSPresentationIntentKindHeader ? _number : 0;
++}
++
++- (NSString *)languageHint
++{
++    return _intentKind == NSPresentationIntentKindCodeBlock ? _detail : nil;
++}
++
++- (NSInteger)row
++{
++    return _intentKind == NSPresentationIntentKindTableRow ? _number : 0;
++}
++
++- (NSInteger)column
++{
++    return _intentKind == NSPresentationIntentKindTableCell ? _number : 0;
++}
++
++- (NSInteger)indentationLevel
++{
++    NSInteger level = 0;
++    for (NSPresentationIntent *intent = self; intent; intent = intent.parentIntent) {
++        if (intent.intentKind == NSPresentationIntentKindOrderedList ||
++            intent.intentKind == NSPresentationIntentKindUnorderedList)
++            ++level;
++    }
++    return level;
++}
++
++static BOOL equalColumnAlignments(NSArray<NSNumber *> *left, NSArray<NSNumber *> *right)
++{
++    if (!left || !right || left.count != right.count)
++        return NO;
++    for (NSUInteger i = 0; i < left.count; ++i) {
++        if ([[left objectAtIndex:i] integerValue] != [[right objectAtIndex:i] integerValue])
++            return NO;
++    }
++    return YES;
++}
++
++- (BOOL)_matches:(NSPresentationIntent *)other compareIdentity:(BOOL)compareIdentity
++{
++    if (self == other)
++        return YES;
++    if (![other isKindOfClass:[NSPresentationIntent class]] ||
++        _intentKind != other->_intentKind || _number != other->_number ||
++        (compareIdentity && _identity != other->_identity))
++        return NO;
++    if (_detail != other->_detail) {
++        BOOL equalDetail = _intentKind == NSPresentationIntentKindTable
++            ? equalColumnAlignments(_detail, other->_detail) : [_detail isEqual:other->_detail];
++        if (!equalDetail)
++            return NO;
++    }
++    return _parentIntent == other->_parentIntent ||
++        [_parentIntent _matches:other->_parentIntent compareIdentity:compareIdentity];
++}
++
++- (BOOL)isEquivalentToPresentationIntent:(NSPresentationIntent *)other
++{
++    return [self _matches:other compareIdentity:NO];
++}
++
++- (BOOL)isEqual:(id)other
++{
++    return [self _matches:other compareIdentity:YES];
++}
++
++- (NSUInteger)hash
++{
++    return (NSUInteger)_identity ^ ((NSUInteger)_intentKind << 8) ^ (NSUInteger)_number ^
++        [_parentIntent hash];
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return [self retain];
++}
++
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeInt64:_intentKind forKey:@"kind"];
++    [coder encodeInt64:_identity forKey:@"identity"];
++    [coder encodeObject:_parentIntent forKey:@"parent"];
++    [coder encodeInt64:_number forKey:@"number"];
++    [coder encodeObject:_detail forKey:@"detail"];
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    NSInteger kind = [coder decodeInt64ForKey:@"kind"];
++    if (kind < NSPresentationIntentKindParagraph || kind > NSPresentationIntentKindTableCell) {
++        [self release];
++        return nil;
++    }
++
++    id detail = nil;
++    if (kind == NSPresentationIntentKindCodeBlock)
++        detail = [coder decodeObjectOfClass:[NSString class] forKey:@"detail"];
++    else if (kind == NSPresentationIntentKindTable) {
++        detail = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSNumber class], nil]
++                                       forKey:@"detail"];
++        if (detail && ![detail isKindOfClass:[NSArray class]]) {
++            [self release];
++            return nil;
++        }
++        for (id alignment in detail) {
++            if (![alignment isKindOfClass:[NSNumber class]]) {
++                [self release];
++                return nil;
++            }
++        }
++    }
++    return [self _initWithKind:kind identity:[coder decodeInt64ForKey:@"identity"]
++                         parent:[coder decodeObjectOfClass:[NSPresentationIntent class] forKey:@"parent"]
++                         number:[coder decodeInt64ForKey:@"number"] detail:detail];
++}
++
++@end

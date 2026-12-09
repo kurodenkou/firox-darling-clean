@@ -23,6 +23,8 @@
 #import <Foundation/Foundation.h>
 
 FOUNDATION_EXPORT NSString *const MPNowPlayingInfoPropertyElapsedPlaybackTime;
+FOUNDATION_EXPORT NSString *const MPNowPlayingInfoPropertyIsLiveStream;
+FOUNDATION_EXPORT NSString *const MPNowPlayingInfoPropertyPlaybackProgress;
 FOUNDATION_EXPORT NSString *const MPNowPlayingInfoPropertyPlaybackRate;
 
 typedef NS_ENUM(NSUInteger, MPNowPlayingPlaybackState) {

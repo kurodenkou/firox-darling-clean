@@ -3,10 +3,21 @@ Upstream: https://github.com/darlinghq/darling-dyld.git @ 63f667cf06d7ed59553ade
 Apply inside src/external/dyld (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..a0ccb353ba2b88904be730e8fce702f80ee2959d 100644
+index e4c6115..1e1cb42 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -27,8 +27,7 @@ include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include
+@@ -10,6 +10,10 @@ include (darling_exe)
+ 
+ add_definitions(-nostdinc)
+ add_definitions(-D_LIBCPP_NO_EXCEPTIONS=1)
++if (ENABLE_APPLE_WEBKIT)
++	# dyld runs before libSystem and cannot use its aligned allocator.
++	add_definitions(-D_LIBCPP_HAS_NO_LIBRARY_ALIGNED_ALLOCATION=1)
++endif ()
+ 
+ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -Wno-availability -include ${CMAKE_SOURCE_DIR}/src/duct/include/CrashReporterClient.h")
+ set(CMAKE_SHARED_LINKER_FLAGS_SAVED "${CMAKE_SHARED_LINKER_FLAGS}")
+@@ -27,8 +31,7 @@ include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include
  )
  
  set(DYLIB_INSTALL_NAME "/usr/lib/system/libdyld.dylib")
@@ -16,7 +27,7 @@ index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..a0ccb353ba2b88904be730e8fce702f8
  	src/dyldAPIsInLibSystem.cpp
  	src/dyld_stub_binder.S
  	src/dyldLibSystemGlue.c
-@@ -59,6 +58,20 @@ add_circular(system_dyld FAT
+@@ -59,6 +62,20 @@ add_circular(system_dyld FAT
  	dyld3/PathOverrides.cpp
  	dyld3/RootsChecker.cpp
  	dyld3/Tracing.cpp
@@ -37,7 +48,7 @@ index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..a0ccb353ba2b88904be730e8fce702f8
  
  	UPWARD
  		system_c
-@@ -82,7 +95,7 @@ set_property(TARGET system_dyld APPEND_STRING PROPERTY
+@@ -82,7 +99,7 @@ set_property(TARGET system_dyld APPEND_STRING PROPERTY
  
  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS_SAVED} -nostdlib")
  
@@ -46,7 +57,7 @@ index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..a0ccb353ba2b88904be730e8fce702f8
  	src/dyldStartup.S
  	src/dyld2.cpp
  	src/dyldAPIs.cpp
-@@ -124,12 +137,17 @@ add_executable(system_loader
+@@ -124,12 +141,17 @@ add_executable(system_loader
  	version.c # Too make the .exp file work
  )
  
@@ -69,7 +80,7 @@ index e4c6115746f67ce86bdc7c5c81bb67ba9b32b505..a0ccb353ba2b88904be730e8fce702f8
  target_link_libraries(system_loader libc_static system_blocks_static
  	cxx_static
  	unwind_static system_m_static cxxabi_static
-@@ -149,6 +167,21 @@ endif (BUILD_TARGET_64BIT)
+@@ -149,6 +171,21 @@ endif (BUILD_TARGET_64BIT)
  
  make_fat(system_loader)
  
@@ -151,10 +162,31 @@ index 0000000000000000000000000000000000000000..828b837a9ced3171a93e037d541e3cd3
 +    return result;
 +}
 diff --git a/src/ImageLoader.h b/src/ImageLoader.h
-index 60dd9a887a79567f7f35d15bbf4a4f1b8690436f..0f099cb84960ad50a2ad0b275958f4c3553f60bd 100644
+index 60dd9a8..1c025aa 100644
 --- a/src/ImageLoader.h
 +++ b/src/ImageLoader.h
-@@ -193,6 +193,10 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
+@@ -103,6 +103,12 @@
+ 
+ 
+ // <rdar://problem/13590567> optimize away dyld's initializers
++#if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 15000
++// libc++ 15 removed the internal vector base class.
++#define VECTOR_NEVER_DESTRUCTED(type)
++#define VECTOR_NEVER_DESTRUCTED_EXTERN(type)
++#define VECTOR_NEVER_DESTRUCTED_IMPL(type)
++#else
+ #define VECTOR_NEVER_DESTRUCTED(type) \
+ 	namespace std { \
+ 		template <> \
+@@ -118,6 +124,7 @@
+                template <> \
+                __vector_base<type, std::allocator<type> >::~__vector_base() { } \
+        }
++#endif
+ 
+ // utilities
+ namespace dyld {
+@@ -193,6 +200,10 @@ typedef const char* (*dyld_image_state_change_handler)(enum dyld_image_states st
  //
  //
  class ImageLoader {

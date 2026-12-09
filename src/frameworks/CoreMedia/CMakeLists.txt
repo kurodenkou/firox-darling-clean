@@ -15,6 +15,8 @@ generate_sdk_framework(CoreMedia
 set(CoreMedia_sources
         src/CoreMedia.c
         src/CMTime.c
+        src/CMClock.c
+        src/CMTimebase.c
         src/CMSampleBuffer.c
 )
 

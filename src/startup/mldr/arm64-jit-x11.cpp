@@ -957,6 +957,13 @@ void Arm64JitCallbacks::handle_egl_call() {
             result = interval(display, static_cast<EGLint>(jit_ptr->reg(1)));
         break;
     }
+    case 11: {
+        static auto get_error = library ? reinterpret_cast<decltype(&eglGetError)>(
+            dlsym(library, "eglGetError")) : nullptr;
+        if (get_error)
+            result = get_error();
+        break;
+    }
     }
     jit_ptr->set_reg(0, result);
 }
@@ -1917,6 +1924,55 @@ void Arm64JitCallbacks::handle_gl_call() {
     case 96: {
         GL_SYMBOL(glDeleteVertexArrays);
         object_names(function);
+        break;
+    }
+    GL_VOID(97, glFramebufferTexture2D, (reg(0), reg(1), reg(2), reg(3), reg(4)))
+    case 98: {
+        GL_SYMBOL(glCheckFramebufferStatus);
+        jit_ptr->set_reg(0, function ? function(reg(0)) : 0);
+        break;
+    }
+    GL_VOID(99, glDisableClientState, (reg(0)))
+    case 100: {
+        GL_SYMBOL(glIsEnabled);
+        jit_ptr->set_reg(0, function ? function(reg(0)) : GL_FALSE);
+        break;
+    }
+    case 101: {
+        GL_SYMBOL(glGetFloatv);
+        const auto parameter = static_cast<GLenum>(reg(0));
+        if (parameter == GL_MODELVIEW_MATRIX) {
+            auto* matrix = guest_buffer(reg(1), 16 * sizeof(GLfloat));
+            if (function && matrix)
+                function(parameter, reinterpret_cast<GLfloat*>(matrix));
+        }
+        break;
+    }
+    case 102: {
+        GL_SYMBOL(glReadPixels);
+        const auto width = static_cast<GLsizei>(reg(2));
+        const auto height = static_cast<GLsizei>(reg(3));
+        const auto format = static_cast<GLenum>(reg(4));
+        const auto type = static_cast<GLenum>(reg(5));
+        if (!function)
+            break;
+        if (buffer_binding(GL_PIXEL_PACK_BUFFER_BINDING)) {
+            function(reg(0), reg(1), width, height, format, type,
+                     reinterpret_cast<void*>(reg(6)));
+            break;
+        }
+        const unsigned alignment = buffer_binding(GL_PACK_ALIGNMENT);
+        if (width <= 0 || height <= 0 || type != GL_UNSIGNED_BYTE ||
+            (format != GL_RGBA && format != GL_BGRA) ||
+            (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) ||
+            buffer_binding(GL_PACK_ROW_LENGTH) || buffer_binding(GL_PACK_SKIP_ROWS) ||
+            buffer_binding(GL_PACK_SKIP_PIXELS))
+            break;
+        const uint64_t row_bytes = static_cast<uint64_t>(width) * 4;
+        const uint64_t stride = (row_bytes + alignment - 1) & ~uint64_t(alignment - 1);
+        auto* pixels = guest_buffer(reg(6), stride * (height - 1) + row_bytes);
+        if (pixels)
+            function(reg(0), reg(1), width, height, format, type, pixels);
         break;
     }
     }

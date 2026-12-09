@@ -13,7 +13,8 @@ filesystem with space for a recursive checkout, container image and build tree.
 OUTPUT_DIR defaults to ./firox-rpm-output. Each run gets its own directory
 with build.log and, on success, RPMS/. Set JOBS to limit compile parallelism
 (default: all processors reported by nproc). Set DARLING_SOURCE_BRANCH to
-select a remote branch (default: main).
+select a remote branch (default: main). Set DARLING_APPLE_WEBKIT=1 to
+build the Apple WebKit package and its JavaScriptCore.
 The terminal shows build phases and CMake percentages. See build.log for
 compiler output and diagnostics.
 EOF
@@ -31,6 +32,9 @@ for cmd in git podman; do
   command -v "$cmd" >/dev/null || die "Missing $cmd. Run: sudo dnf install git git-lfs podman"
 done
 git lfs version >/dev/null 2>&1 || die 'Missing Git LFS. Run: sudo dnf install git-lfs'
+
+apple_webkit=${DARLING_APPLE_WEBKIT:-0}
+[[ $apple_webkit == 0 || $apple_webkit == 1 ]] || die 'DARLING_APPLE_WEBKIT must be 0 or 1.'
 
 if [[ -n ${JOBS:-} ]]; then
   [[ $JOBS =~ ^[1-9][0-9]*$ ]] || die 'JOBS must be a positive integer.'
@@ -63,6 +67,9 @@ build() {
     git lfs install --local
     git lfs pull
     git submodule update --init --recursive
+    if [[ $apple_webkit == 1 ]]; then
+      git -C src/external/webkit-runtime/icu lfs pull --include=darling/data/icudt78l.dat.xz
+    fi
     printf 'Source commit: '
     git rev-parse HEAD
     bash tools/firox-patches apply
@@ -71,11 +78,13 @@ build() {
   phase 'Build the Fedora 45 container image'
   podman build --pull=newer --iidfile "$work/image-id" \
     --build-arg OS=docker.io/library/fedora:45 \
+    --build-arg "DARLING_APPLE_WEBKIT=$apple_webkit" \
     -f "$src/rpm/Dockerfile" "$src/rpm"
 
   phase "Build and inspect the RPMs ($jobs compiler jobs)"
   podman run --rm --userns=host --user 0:0 \
     --env "DARLING_BUILD_JOBS=$jobs" \
+    --env "DARLING_APPLE_WEBKIT=$apple_webkit" \
     --volume "$src:/src:ro,Z" \
     --volume "$topdir:/root/rpmbuild:rw,Z" \
     "$(<"$work/image-id")" bash -ec '

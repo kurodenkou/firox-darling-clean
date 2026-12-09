@@ -62,3 +62,19 @@ index 70984082788ab223918bddfd87a9f895c213255c..83f5dba54afae1ac4ebe3eac46f51493
  DARLING_NW_STUB(nw_content_context_get_relative_priority);
  DARLING_NW_STUB(nw_content_context_set_antecedent);
  DARLING_NW_STUB(nw_content_context_set_expiration_milliseconds);
+diff --git a/include/nw/path_evaluator.h b/include/nw/path_evaluator.h
+index 1723c8c..230d395 100644
+--- a/include/nw/path_evaluator.h
++++ b/include/nw/path_evaluator.h
+@@ -54,9 +54,11 @@ void* nw_path_evaluator_request_nexus(void);
+ void* nw_path_evaluator_set_queue(void);
+ void* nw_path_evaluator_trigger_agents(void);
+
++__BEGIN_DECLS
+ nw_path_evaluator_t nw_path_create_evaluator_for_endpoint(nw_endpoint_t endpoint, nw_parameters_t parameters);
+
+ nw_path_t nw_path_evaluator_copy_path(nw_path_evaluator_t evaluator);
++__END_DECLS
+
+ void nw_path_evaluator_start(nw_path_evaluator_t evaluator);
+ void nw_path_evaluator_cancel(nw_path_evaluator_t evaluator);

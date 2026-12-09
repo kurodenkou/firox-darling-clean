@@ -29,3 +29,16 @@ add_framework(MediaPlayer
         objc
         Foundation
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/MediaPlayer.framework/Versions/${FRAMEWORK_VERSION}/MediaPlayer")
+    add_darling_arm64_library(MediaPlayer_arm64_firstpass src/MPNowPlayingInfoCenter.m)
+    target_link_libraries(MediaPlayer_arm64_firstpass PRIVATE
+        system_arm64
+        objc_arm64_firstpass
+        CoreFoundation_arm64_firstpass
+        Foundation_arm64_firstpass
+        CFNetwork_arm64_firstpass)
+    target_link_options(MediaPlayer_arm64_firstpass PRIVATE
+        -Wl,-no_implicit_dylibs)
+endif ()

@@ -22,8 +22,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-const CLLocationAccuracy kCLLocationAccuracyBest = -1.0;
-const CLLocationAccuracy kCLLocationAccuracyHundredMeters = 100.0;
 
 static int verbose = 0;
 
@@ -296,16 +294,17 @@ void* CLLocationCoordinate2DGetDistanceFrom(void)
     return NULL;
 }
 
-void* CLLocationCoordinate2DIsValid(void)
-{
-    if (verbose) puts("STUB: CLLocationCoordinate2DIsValid called");
-    return NULL;
-}
-
 CLLocationCoordinate2D CLLocationCoordinate2DMake(CLLocationDegrees latitude,
                                                     CLLocationDegrees longitude)
 {
     return (CLLocationCoordinate2D){latitude, longitude};
+}
+
+BOOL CLLocationCoordinate2DIsValid(CLLocationCoordinate2D coord)
+{
+    // Comparisons with NaN are false, so a NaN component is invalid, as is an infinite one.
+    return coord.latitude >= -90.0 && coord.latitude <= 90.0 &&
+           coord.longitude >= -180.0 && coord.longitude <= 180.0;
 }
 
 void* CLPingDaemon(void)

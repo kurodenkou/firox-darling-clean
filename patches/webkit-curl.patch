@@ -1,0 +1,28 @@
+Firox changes to src/external/webkit-runtime/curl
+Upstream: https://github.com/darlinghq/darling-curl.git @ 098513685a84ac6a7c1500ef448017b265694e20
+Apply inside src/external/webkit-runtime/curl (tools/firox-patches apply does it for every patch).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 271f15f..46554be 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -11,11 +11,14 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -nostdinc -D__DARWIN_UNIX03 -fPIC -w")
+
+ # config_darling/curl_config.h is Apple's config_mac/curl_config.h with
+ # SecureTransport disabled: LibreSSL is the only TLS backend.
+-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/config_darling)
+-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/curl/include)
+-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/curl/lib)
+-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/curl/src)
+-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
++include_directories(BEFORE
++	${CMAKE_CURRENT_SOURCE_DIR}/config_darling
++	${CMAKE_CURRENT_SOURCE_DIR}/curl/include
++	${CMAKE_CURRENT_SOURCE_DIR}/curl/lib
++	${CMAKE_CURRENT_SOURCE_DIR}/curl/src
++	${CMAKE_CURRENT_SOURCE_DIR}
++	${CMAKE_CURRENT_SOURCE_DIR}/../libressl/include
++)
+
+ add_definitions(-DHAVE_CONFIG_H=1)
+ add_definitions(-DOS="x86_64-apple-darwin")

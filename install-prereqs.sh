@@ -23,6 +23,7 @@ DARLING_PKGS=(
     mesa-libEGL-devel.{x86_64,i686} mesa-libGLU-devel.{x86_64,i686}
     libtiff-devel.{x86_64,i686} libxml2-devel libbsd-devel git git-lfs
     libXcursor-devel libXrandr-devel giflib-devel pulseaudio-libs-devel
+    wayland-devel wayland-protocols-devel libxkbcommon-devel
     libxkbfile-devel openssl-devel llvm llvm-devel libcap-devel
     libavcodec-free-devel libavformat-free-devel
     vulkan-loader-devel.{x86_64,i686} gawk xz libXi-devel

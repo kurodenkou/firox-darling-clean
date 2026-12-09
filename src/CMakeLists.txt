@@ -178,11 +178,17 @@ add_subdirectory(vchroot)
 
 add_subdirectory(lib)
 
+# Apple WebKit uses C++23 and needs the matching libc++ runtime.
+set(darling_cxx_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/external")
+if (ENABLE_APPLE_WEBKIT)
+	set(darling_cxx_source_dir "${darling_cxx_source_dir}/webkit-runtime")
+endif ()
+
 # libstdc++ doesn't use the libc++ headers included below
 add_subdirectory(external/libstdcxx)
 
 include_directories(BEFORE
-	${CMAKE_SOURCE_DIR}/src/external/libcxx/include
+	${darling_cxx_source_dir}/libcxx/include
 )
 
 add_definitions(-D_LIBC_NO_FEATURE_VERIFICATION)
@@ -215,7 +221,12 @@ add_subdirectory(external/configd)
 add_subdirectory(external/libsystem)
 add_subdirectory(external/objc4/runtime)
 add_subdirectory(external/corefoundation)
-add_subdirectory(external/icu/icuSources)
+if (ENABLE_APPLE_WEBKIT)
+	# Keep the build output path used by Darling's ld64 configuration.
+	add_subdirectory(external/webkit-runtime/icu/darling external/icu/icuSources)
+else ()
+	add_subdirectory(external/icu/icuSources)
+endif ()
 add_subdirectory(external/csu)
 add_subdirectory(external/libresolv)
 add_subdirectory(external/usertemplate)
@@ -264,7 +275,12 @@ if (COMPONENT_cli)
 	add_subdirectory(external/openssl/src)
 	add_subdirectory(external/nghttp2)
 	add_subdirectory(external/passwordserver_sasl)
-	add_subdirectory(external/curl)
+	if (ENABLE_APPLE_WEBKIT)
+		add_subdirectory(external/webkit-runtime/libressl)
+		add_subdirectory(external/webkit-runtime/curl external/curl)
+	else ()
+		add_subdirectory(external/curl)
+	endif ()
 	add_subdirectory(external/OpenLDAP)
 	add_subdirectory(external/pcre)
 	add_subdirectory(external/libtelnet)
@@ -333,7 +349,11 @@ if (COMPONENT_cli OR COMPONENT_dev_gui_common)
 
 	add_subdirectory(external/libxml2)
 	add_subdirectory(external/foundation)
-	add_subdirectory(external/cfnetwork/src)
+	if (ENABLE_APPLE_WEBKIT)
+		add_subdirectory(external/webkit-runtime/cfnetwork/src external/cfnetwork/src)
+	else ()
+		add_subdirectory(external/cfnetwork/src)
+	endif ()
 	add_subdirectory(external/sqlite)
 	add_subdirectory(external/openpam)
 	add_subdirectory(external/energytrace)
@@ -446,7 +466,7 @@ add_subdirectory(private-frameworks)
 # Subprojects after this line need C++ headers
 
 include_directories(BEFORE
-	${CMAKE_CURRENT_SOURCE_DIR}/external/libcxxabi/include
+	${darling_cxx_source_dir}/libcxxabi/include
 )
 
 #
@@ -455,8 +475,8 @@ include_directories(BEFORE
 
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "core")
 
-add_subdirectory(external/libcxxabi)
-add_subdirectory(external/libcxx)
+add_subdirectory("${darling_cxx_source_dir}/libcxxabi" external/libcxxabi)
+add_subdirectory("${darling_cxx_source_dir}/libcxx" external/libcxx)
 
 add_subdirectory(external/libdispatch)
 add_subdirectory(external/cctools)
@@ -486,14 +506,20 @@ if (COMPONENT_dev_gui_common)
 	add_subdirectory(external/metal)
 endif()
 
-if (COMPONENT_jsc OR COMPONENT_webkit)
+if (ENABLE_APPLE_WEBKIT)
+	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "jsc")
+	if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/WebKit/darling/CMakeLists.txt")
+		message(FATAL_ERROR "Initialize src/external/WebKit before building Apple WebKit")
+	endif ()
+	add_subdirectory(external/WebKit/darling)
+elseif (COMPONENT_jsc OR COMPONENT_webkit)
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "jsc_webkit_common")
 
 	add_subdirectory(external/WTF)
 	add_subdirectory(external/bmalloc)
 endif()
 
-if (COMPONENT_jsc)
+if (COMPONENT_jsc AND NOT ENABLE_APPLE_WEBKIT)
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "jsc")
 
 	add_subdirectory(external/JavaScriptCore)

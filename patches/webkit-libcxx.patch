@@ -1,0 +1,61 @@
+Firox changes to src/external/webkit-runtime/libcxx
+Upstream: https://github.com/darlinghq/darling-libcxx.git @ 43a964e4aaac6a050d20cb07f6a6b537674c867f
+Apply inside src/external/webkit-runtime/libcxx (tools/firox-patches apply does it for every patch).
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9b435bc15..86bcba554 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -85,6 +85,13 @@ set(cxx_sources
+ 	src/darling/legacy_format_error.cpp
+ )
+ 
++if (BUILD_TARGET_ARM64)
++	add_library(cxx_arm64_obj OBJECT ${cxx_sources})
++	target_compile_options(cxx_arm64_obj PRIVATE -arch ${APPLE_ARCH_ARM64})
++	# The ARM64 libSystem slice has no copyfile API.
++	target_compile_definitions(cxx_arm64_obj PRIVATE DARLING_LIBCXX_NO_COPYFILE=1)
++endif ()
++
+ add_darling_object_library(cxx_obj ${cxx_sources})
+ make_fat(cxx_obj)
+ 
+@@ -92,6 +99,26 @@ set(DYLIB_INSTALL_NAME "/usr/lib/libc++.1.dylib")
+ set(DYLIB_COMPAT_VERSION "1.0.0")
+ set(DYLIB_CURRENT_VERSION "1.0.0")
+ 
++if (BUILD_TARGET_ARM64)
++	add_darling_arm64_library(cxx_arm64_firstpass $<TARGET_OBJECTS:cxx_arm64_obj>)
++	target_link_options(cxx_arm64_firstpass PRIVATE
++		-Wl,-flat_namespace -Wl,-undefined,suppress
++		"-Wl,-reexport_library,$<TARGET_FILE:cxxabi_arm64_firstpass>"
++		"-Wl,-unexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/libc++unexp.exp"
++		"-Wl,-force_symbols_not_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/notweak.exp"
++		"-Wl,-force_symbols_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/weak.exp")
++	add_dependencies(cxx_arm64_firstpass cxxabi_arm64_firstpass)
++
++	add_darling_arm64_library(cxx_arm64 $<TARGET_OBJECTS:cxx_arm64_obj>)
++	target_link_libraries(cxx_arm64 PRIVATE system_arm64_firstpass)
++	target_link_options(cxx_arm64 PRIVATE
++		"-Wl,-reexport_library,$<TARGET_FILE:cxxabi_arm64_firstpass>"
++		"-Wl,-unexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/libc++unexp.exp"
++		"-Wl,-force_symbols_not_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/notweak.exp"
++		"-Wl,-force_symbols_weak_list,${CMAKE_CURRENT_SOURCE_DIR}/lib/weak.exp")
++	add_dependencies(cxx_arm64 cxxabi_arm64_firstpass)
++endif ()
++
+ add_darling_library(cxx SHARED $<TARGET_OBJECTS:cxx_obj>)
+ make_fat(cxx)
+ target_link_libraries(cxx PRIVATE system cxxabi)
+diff --git a/src/filesystem/operations.cpp b/src/filesystem/operations.cpp
+index a83c1ae15..3637c553f 100644
+--- a/src/filesystem/operations.cpp
++++ b/src/filesystem/operations.cpp
+@@ -40,7 +40,7 @@
+ #if __has_include(<sys/sendfile.h>)
+ #  include <sys/sendfile.h>
+ #  define _LIBCPP_FILESYSTEM_USE_SENDFILE
+-#elif defined(__APPLE__) || __has_include(<copyfile.h>)
++#elif (defined(__APPLE__) || __has_include(<copyfile.h>)) && !defined(DARLING_LIBCXX_NO_COPYFILE)
+ #  include <copyfile.h>
+ #  define _LIBCPP_FILESYSTEM_USE_COPYFILE
+ #else

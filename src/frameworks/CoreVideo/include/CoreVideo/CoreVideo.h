@@ -29,5 +29,6 @@
 
 #include <CoreVideo/CVDisplayLink.h>
 #include <CoreVideo/CVPixelBuffer.h>
+#include <CoreVideo/CVPixelBufferPool.h>
 
 #endif

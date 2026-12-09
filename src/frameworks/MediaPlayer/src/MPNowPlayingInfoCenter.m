@@ -31,6 +31,8 @@ NSString *const MPMediaItemPropertyGenre = @"genre";
 NSString *const MPMediaItemPropertyPlaybackDuration = @"playbackDuration";
 NSString *const MPMediaItemPropertyTitle = @"title";
 NSString *const MPNowPlayingInfoPropertyElapsedPlaybackTime = @"elapsedPlaybackTime";
+NSString *const MPNowPlayingInfoPropertyIsLiveStream = @"isLiveStream";
+NSString *const MPNowPlayingInfoPropertyPlaybackProgress = @"playbackProgress";
 NSString *const MPNowPlayingInfoPropertyPlaybackRate = @"playbackRate";
 
 static MPNowPlayingInfoCenter *defaultCenter = nil;
