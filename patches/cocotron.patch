@@ -35254,3 +35254,114 @@ index 8708b1e2c..8817bae78 100644
  } NSTextTableLayoutAlgorithm;
  
  @interface NSTextTable : NSTextBlock {
+diff --git a/AppKit/include/AppKit/NSTextAttachment.h b/AppKit/include/AppKit/NSTextAttachment.h
+index 318c962fb..731fdb0f9 100644
+--- a/AppKit/include/AppKit/NSTextAttachment.h
++++ b/AppKit/include/AppKit/NSTextAttachment.h
+@@ -27,9 +27,15 @@ enum { NSAttachmentCharacter = 0xFFFC };
+ @interface NSTextAttachment : NSObject {
+     NSFileWrapper *_fileWrapper;
+     id<NSTextAttachmentCell> _cell;
++    NSImage *_image;
++    NSString *_fileType;
+ }
+ 
+ - initWithFileWrapper: (NSFileWrapper *) fileWrapper;
++- (instancetype) initWithData: (NSData *) data ofType: (NSString *) fileType;
++
++@property(retain) NSImage *image;
++@property(copy) NSString *fileType;
+ 
+ - (NSFileWrapper *) fileWrapper;
+ - (id<NSTextAttachmentCell>) attachmentCell;
+diff --git a/AppKit/NSTextAttachment.m b/AppKit/NSTextAttachment.m
+index 646b7ac20..9936f2753 100644
+--- a/AppKit/NSTextAttachment.m
++++ b/AppKit/NSTextAttachment.m
+@@ -21,16 +21,51 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSFileWrapper.h>
+ #import <AppKit/NSImage.h>
+ #import <AppKit/NSTextAttachment.h>
++#import <AppKit/NSImage.h>
+ 
+ @implementation NSTextAttachment
+ 
++@synthesize fileType = _fileType;
++
+ - initWithFileWrapper: (NSFileWrapper *) fileWrapper {
+     _fileWrapper = [fileWrapper retain];
+     _cell = [[NSTextAttachmentCell alloc] init];
+     return self;
+ }
+ 
++- (instancetype) initWithData: (NSData *) data ofType: (NSString *) fileType {
++    NSFileWrapper *wrapper = data ? [[NSFileWrapper alloc] initRegularFileWithContents: data] : nil;
++    self = [self initWithFileWrapper: wrapper];
++    [wrapper release];
++    if (self)
++        _fileType = [fileType copy];
++    return self;
++}
++
++- (NSImage *) image {
++    if (_image)
++        return _image;
++    if ([(id)_cell respondsToSelector: @selector(image)]) {
++        NSImage *cellImage = [(id)_cell image];
++        if (cellImage)
++            return cellImage;
++    }
++    if ([_fileWrapper isRegularFile])
++        return [[[NSImage alloc] initWithData: [_fileWrapper regularFileContents]] autorelease];
++    return nil;
++}
++
++- (void) setImage: (NSImage *) image {
++    image = [image retain];
++    [_image release];
++    _image = image;
++    if ([(id)_cell respondsToSelector: @selector(setImage:)])
++        [(id)_cell setImage: image];
++}
++
+ - (void) dealloc {
++    [_image release];
++    [_fileType release];
+     [_fileWrapper release];
+     [_cell release];
+     [super dealloc];
+diff --git a/AppKit/include/AppKit/NSTextList.h b/AppKit/include/AppKit/NSTextList.h
+index 815a12371..87974feff 100644
+--- a/AppKit/include/AppKit/NSTextList.h
++++ b/AppKit/include/AppKit/NSTextList.h
+@@ -27,10 +27,13 @@ enum { NSTextListPrependEnclosingMarker = 0x01 };
+ @interface NSTextList : NSObject {
+     NSString *_markerFormat;
+     unsigned _options;
++    NSInteger _startingItemNumber;
+ }
+ 
+ - initWithMarkerFormat: (NSString *) format options: (unsigned) options;
+ 
++@property NSInteger startingItemNumber;
++
+ - (NSString *) markerFormat;
+ - (unsigned) listOptions;
+ 
+diff --git a/AppKit/NSTextList.m b/AppKit/NSTextList.m
+index e99dc7387..82e7c6aec 100644
+--- a/AppKit/NSTextList.m
++++ b/AppKit/NSTextList.m
+@@ -24,9 +24,12 @@ NSString *const NSTextListMarkerDisc = @"{disc}";
+ 
+ @implementation NSTextList
+ 
++@synthesize startingItemNumber = _startingItemNumber;
++
+ - initWithMarkerFormat: (NSString *) format options: (unsigned) options {
+     _markerFormat = [format copy];
+     _options = options;
++    _startingItemNumber = 1;
+     return self;
+ }
+ 
