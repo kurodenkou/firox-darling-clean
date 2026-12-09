@@ -1,3 +1,6 @@
+Firox changes to src/external/foundation
+Based on upstream commit 55a4341b470c2a56fea667c1d2167fb074226f04
+
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 961a33b32..61285cf3a 100644
 --- a/CMakeLists.txt

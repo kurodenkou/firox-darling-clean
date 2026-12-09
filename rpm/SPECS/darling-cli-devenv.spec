@@ -21,6 +21,7 @@ URL:            https://www.darlinghq.org/
 # Use this line for Source0 if there are ever official versions.
 # Source0:        https://github.com/darlinghq/darling/archive/%%{version}/%%{name}-%%{version}.tar.gz
 Source0:        %{name}.tar.gz
+Source1:        darling-elfdep
 BuildRoot:      %{_tmppath}/%{name}-%{version}-%{release}-root-%(%{__id_u} -n)
 
 BuildRequires:  bash
@@ -35,7 +36,8 @@ A Darling environment for CLI-only programs for building and developing using th
 %setup -q -n %{name}
 
 %build
-true
+# Put the scanner where the Mach-O RPM file attribute expects it.
+install -Dm 0755 %{SOURCE1} %{_builddir}/darling/build/src/buildtools/elfdep
 
 %install
 [ "$RPM_BUILD_ROOT" != "/" ] && rm -rf $RPM_BUILD_ROOT

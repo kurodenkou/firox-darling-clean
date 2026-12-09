@@ -1,3 +1,6 @@
+Firox changes to src/external/cocotron
+Based on upstream commit c8d38d16a9f613d300157bebbab2b9501bc0c274
+
 diff --git a/AppKit/CMakeLists.txt b/AppKit/CMakeLists.txt
 index 393a1eb36..de6356c89 100644
 --- a/AppKit/CMakeLists.txt
@@ -34828,10 +34831,10 @@ index 3332ab539..eebda8483 100644
  #define COREGRAPHICS_CGPDFDICTIONARY_H
 
  #include <CoreGraphics/CGPDFObject.h>
-+#include <CoreGraphics/CGPDFString.h>
 +#include <CoreGraphics/CoreGraphicsExport.h>
 +#include <stdbool.h>
 
++typedef struct CGPDFString *CGPDFStringRef;
  typedef struct CGPDFDictionary *CGPDFDictionaryRef;
  typedef void (*CGPDFDictionaryApplierFunction)(const char *key, CGPDFObjectRef value, void *info);
 

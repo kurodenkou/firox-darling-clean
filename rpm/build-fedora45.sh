@@ -67,6 +67,7 @@ build() {
     git lfs install --local
     git lfs pull
     git submodule update --init --recursive
+    git -C src/external/swift lfs pull
     if [[ $apple_webkit == 1 ]]; then
       git -C src/external/webkit-runtime/icu lfs pull --include=darling/data/icudt78l.dat.xz
     fi
