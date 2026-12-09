@@ -541,6 +541,8 @@ add_framework(AVFoundation
         ${AVFoundation_gui_dependencies}
 )
 
+reexport(AVFoundation AVFAudio ${CMAKE_BINARY_DIR}/src/frameworks/AVFAudio/AVFAudio)
+
 if (BUILD_TARGET_ARM64)
     set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AVFoundation.framework/Versions/${FRAMEWORK_VERSION}/AVFoundation")
     add_darling_arm64_library(AVFoundation_arm64_firstpass ${AVFoundation_sources})
