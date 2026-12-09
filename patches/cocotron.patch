@@ -198,7 +198,7 @@ index 393a1eb36..de6356c89 100644
 +		"wayland-cursor, xkbcommon and wayland-protocols headers and wayland-scanner)")
 +endif ()
 diff --git a/AppKit/NSAccessibility.m b/AppKit/NSAccessibility.m
-index 39d1b1045..7188340fa 100644
+index 39d1b1045..439f55b58 100644
 --- a/AppKit/NSAccessibility.m
 +++ b/AppKit/NSAccessibility.m
 @@ -1,8 +1,50 @@
@@ -209,7 +209,7 @@ index 39d1b1045..7188340fa 100644
  #import <Foundation/NSString.h>
  #import <AppKit/NSAccessibilityConstants.h>
  #import <AppKit/NSView.h>
-
+ 
 +@implementation NSAccessibilityCustomAction
 +
 +@synthesize name = _name, handler = _handler, selector = _selector;
@@ -261,7 +261,7 @@ index 39d1b1045..7188340fa 100644
          @"NSAccessibilityRoleDescriptionAttribute";
  NSString *const NSAccessibilitySelectedChildrenAttribute =
 @@ -116,6 +159,7 @@ NSString *const NSAccessibilityVisibleNameKey =
-
+ 
  NSString *const NSAccessibilityCancelButtonAttribute =
          @"NSAccessibilityCancelButtonAttribute";
 +NSString *const NSAccessibilityFullScreenButtonAttribute = @"AXFullScreenButton";
@@ -269,14 +269,22 @@ index 39d1b1045..7188340fa 100644
          @"NSAccessibilityCloseButtonAttribute";
  NSString *const NSAccessibilityDefaultButtonAttribute =
 @@ -420,6 +464,7 @@ NSString *const NSAccessibilityWindowRole = @"NSAccessibilityWindowRole";
-
+ 
  NSString *const NSAccessibilityCloseButtonSubrole =
          @"NSAccessibilityCloseButtonSubrole";
 +NSString *const NSAccessibilityTabButtonSubrole = @"AXTabButton";
  NSString *const NSAccessibilityDecrementArrowSubrole =
          @"NSAccessibilityDecrementArrowSubrole";
  NSString *const NSAccessibilityDecrementPageSubrole =
-@@ -618,3 +663,73 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
+@@ -576,6 +621,7 @@ NSString *const NSAccessibilityUIElementsKey = @"AXUIElementsKey";
+ NSString *const NSAccessibilityToggleSubrole = @"NSAccessibilityToggleSubrole";
+ 
+ NSString *const NSAccessibilityFullScreenButtonSubrole = @"AXFullScreenButton";
++NSString *const NSAccessibilitySwitchSubrole = @"AXSwitch";
+ 
+ NSString *const NSAccessibilityAnnouncementKey = @"AXAnnouncementKey";
+ NSString *const NSAccessibilityAnnouncementRequestedNotification = @"AXAnnouncementRequested";
+@@ -618,3 +664,73 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
  {
      printf("STUB %s\n", __PRETTY_FUNCTION__);
  }
@@ -16920,7 +16928,7 @@ index e441489de..39d768c51 100644
 +
 +APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSString *action);
 diff --git a/AppKit/include/AppKit/NSAccessibilityConstants.h b/AppKit/include/AppKit/NSAccessibilityConstants.h
-index 282312de5..fe4366b3f 100644
+index 282312de5..abff993f2 100644
 --- a/AppKit/include/AppKit/NSAccessibilityConstants.h
 +++ b/AppKit/include/AppKit/NSAccessibilityConstants.h
 @@ -15,6 +15,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityMinValueAttribute;
@@ -16932,7 +16940,7 @@ index 282312de5..fe4366b3f 100644
  APPKIT_EXPORT NSString *const NSAccessibilitySelectedChildrenAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityShownMenuAttribute;
 @@ -72,6 +73,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityVisibleNameKey;
-
+ 
  APPKIT_EXPORT NSString *const NSAccessibilityCancelButtonAttribute;
  APPKIT_EXPORT NSString *const NSAccessibilityCloseButtonAttribute;
 +APPKIT_EXPORT NSString *const NSAccessibilityFullScreenButtonAttribute;
@@ -16941,12 +16949,26 @@ index 282312de5..fe4366b3f 100644
  APPKIT_EXPORT NSString *const NSAccessibilityMainAttribute;
 @@ -262,6 +264,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityValueIndicatorRole;
  APPKIT_EXPORT NSString *const NSAccessibilityWindowRole;
-
+ 
  APPKIT_EXPORT NSString *const NSAccessibilityCloseButtonSubrole;
 +APPKIT_EXPORT NSString *const NSAccessibilityTabButtonSubrole;
  APPKIT_EXPORT NSString *const NSAccessibilityDecrementArrowSubrole;
  APPKIT_EXPORT NSString *const NSAccessibilityDecrementPageSubrole;
  APPKIT_EXPORT NSString *const NSAccessibilityDialogSubrole;
+@@ -356,6 +359,13 @@ APPKIT_EXPORT NSString *const NSAccessibilityUIElementsKey;
+ APPKIT_EXPORT NSString *const NSAccessibilityToggleSubrole;
+ 
+ APPKIT_EXPORT NSString *const NSAccessibilityFullScreenButtonSubrole;
++APPKIT_EXPORT NSString *const NSAccessibilitySwitchSubrole;
++
++typedef NS_ENUM(NSInteger, NSAccessibilityPriorityLevel) {
++    NSAccessibilityPriorityLow = 10,
++    NSAccessibilityPriorityMedium = 50,
++    NSAccessibilityPriorityHigh = 90,
++};
+ 
+ typedef NSString * NSAccessibilityNotificationName;
+ typedef NSString * NSAccessibilityNotificationUserInfoKey;
 diff --git a/AppKit/include/AppKit/NSAppearance.h b/AppKit/include/AppKit/NSAppearance.h
 index f88e56ca84c977ac421ceb256319c85df275503d..f1e9cab28d1a68fc260ac9b26db2bc3fc115fdc6 100644
 --- a/AppKit/include/AppKit/NSAppearance.h
