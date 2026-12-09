@@ -7,6 +7,7 @@
 	%define commit_date 0
 %endif
 %global _buildshell /bin/bash
+%bcond_with apple_webkit
 
 # explicitly ignore all the bogus dependencies that the auto-scanner finds in `/usr/libexec/darling`
 #
@@ -39,6 +40,10 @@ BuildRequires:  libbsd-devel
 BuildRequires:  libavcodec-free-devel libavformat-free-devel pulseaudio-libs-devel openssl-devel giflib-devel
 BuildRequires:  libXrandr-devel libXcursor-devel libxkbfile-devel dbus-devel mesa-libGLU-devel(x86-64) mesa-libGLU(x86-64)
 BuildRequires:  vulkan-headers llvm-devel libcap-devel bash vulkan-loader-devel
+BuildRequires:  wayland-devel wayland-protocols-devel libxkbcommon-devel
+%if %{with apple_webkit}
+BuildRequires:  ruby ruby-default-gems gperf unifdef llvm
+%endif
 
 BuildRequires: lld libX11-devel gcc gcc-c++ boost-devel fmt-devel libXi-devel gawk xz
 BuildRequires: llvm-devel(x86-64) llvm-devel(x86-32) glibc-devel(x86-32)
@@ -126,6 +131,10 @@ Summary:    Darling GUI components
 Group:      Utility
 Requires:   darling-system darling-cli-devenv-gui-common darling-iokitd darling-cli-gui-common darling-iosurface
 
+%if %{with apple_webkit}
+Requires:   darling-webkit%{?_isa} = %{version}-%{release}
+%endif
+
 %description gui
 GUI components of Darling
 
@@ -169,6 +178,14 @@ Requires:   darling-core
 %description perl
 Perl built for use within Darling
 
+%if %{with apple_webkit}
+%package webkit
+Summary:    Darling Apple WebKit frameworks and XPC services
+Requires:   darling-jsc%{?_isa} = %{version}-%{release}
+
+%description webkit
+WebKit, WebCore, WebKitLegacy and their XPC services built from Apple's WebKit.
+%else
 %package jsc-webkit-common
 Summary:    Darling JavaScriptCore and WebKit common components
 Group:      Utility
@@ -177,10 +194,15 @@ Requires:   darling-system
 %description jsc-webkit-common
 Components of Darling that are shared between JavaScriptCore and WebKit
 
+%endif
+
 %package jsc
 Summary:    JavaScriptCore for Darling
 Group:      Utility
-Requires:   darling-system darling-jsc-webkit-common
+Requires:   darling-system
+%if %{without apple_webkit}
+Requires:   darling-jsc-webkit-common
+%endif
 
 %description jsc
 JavaScriptCore built for use within Darling
@@ -225,6 +247,7 @@ pushd build
 	           -DOpenGL_GL_PREFERENCE=GLVND \
 	           -DDEBIAN_PACKAGING=ON \
 	           -DJSC_UNIFIED_BUILD=ON \
+	           -DENABLE_APPLE_WEBKIT=%{with apple_webkit} \
 	           ..
 	if [ -n "${DARLING_BUILD_JOBS:-}" ]; then
 		make --output-sync=line -j "$DARLING_BUILD_JOBS"
@@ -250,7 +273,11 @@ DARLING_COMPONENTS=(
 	pyobjc
 	ruby
 	perl
+%if %{with apple_webkit}
+	webkit
+%else
 	jsc_webkit_common
+%endif
 	jsc
 	iosurface
 	cli_dev_gui_stubs_common
@@ -271,14 +298,18 @@ PACKAGE_SUFFIXES=(
 	pyobjc
 	ruby
 	perl
+%if %{with apple_webkit}
+	webkit
+%else
 	jsc-webkit-common
+%endif
 	jsc
 	iosurface
 	cli-devenv-gui-stubs-common
 	gui-stubs
 )
 pushd build
-	for index in {0..18}; do
+	for index in "${!DARLING_COMPONENTS[@]}"; do
 		rm -rf tmp/${PACKAGE_SUFFIXES[index]}
 		DESTDIR=tmp/${PACKAGE_SUFFIXES[index]} %{__cmake} -DCOMPONENT=${DARLING_COMPONENTS[index]} -P cmake_install.cmake
 		find tmp/${PACKAGE_SUFFIXES[index]} \( ! -type d -o -type d -empty \) -printf '"/%%P"\n' > files.${PACKAGE_SUFFIXES[index]}.txt
@@ -321,7 +352,11 @@ popd
 %files pyobjc -f build/files.pyobjc.txt
 %files ruby -f build/files.ruby.txt
 %files perl -f build/files.perl.txt
+%if %{with apple_webkit}
+%files webkit -f build/files.webkit.txt
+%else
 %files jsc-webkit-common -f build/files.jsc-webkit-common.txt
+%endif
 %files jsc -f build/files.jsc.txt
 %files iosurface -f build/files.iosurface.txt
 %files cli-devenv-gui-stubs-common -f build/files.cli-devenv-gui-stubs-common.txt

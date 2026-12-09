@@ -1,0 +1,202 @@
+Firox changes to src/external/WebKit
+Upstream: https://github.com/darlinghq/darling-webkit.git @ 7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da
+Apply inside src/external/WebKit (tools/firox-patches apply does it for every patch).
+diff --git a/darling/CMakeLists.txt b/darling/CMakeLists.txt
+index 891e11e97..12ae88819 100644
+--- a/darling/CMakeLists.txt
++++ b/darling/CMakeLists.txt
+@@ -14,6 +14,8 @@
+ 
+ include(ExternalProject)
+ include(InstallSymlink)
++find_package(Python3 REQUIRED COMPONENTS Interpreter)
++find_program(DARLING_INSTALL_NAME_TOOL llvm-install-name-tool REQUIRED)
+ 
+ set(WEBKIT_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
+ 
+@@ -66,6 +68,8 @@ find_program(UNIFDEF_EXECUTABLE unifdef REQUIRED)
+ 
+ set(_link_root_list "${CMAKE_CURRENT_BINARY_DIR}/link-root.list")
+ set(_link_root_stamp "${CMAKE_CURRENT_BINARY_DIR}/link-root.stamp")
++set(_arm64_link_root "${DARLING_LINK_ROOT}-arm64")
++set(_arm64_overlay "${CMAKE_CURRENT_BINARY_DIR}/link-root-arm64.list")
+ set(_link_root_excluded "")
+ if (COMPONENT_gui)
+ 	# the real frameworks are built; leave out their stubs
+@@ -76,8 +80,11 @@ add_custom_command(OUTPUT "${_link_root_stamp}"
+ 	COMMAND "${CMAKE_COMMAND}" -E rm -rf "${DARLING_LINK_ROOT}"
+ 	COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
+ 		"${DARLING_LINK_ROOT}" "${_link_root_list}" ${_link_root_excluded}
++	COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_arm64_link_root}"
++	COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
++		"${_arm64_link_root}" "${_link_root_list}" --overlay "${_arm64_overlay}" ${_link_root_excluded}
+ 	COMMAND "${CMAKE_COMMAND}" -E touch "${_link_root_stamp}"
+-	DEPENDS "${_link_root_list}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
++	DEPENDS "${_link_root_list}" "${_arm64_overlay}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/link-root.py"
+ 	COMMENT "Creating the link root of the WebKit build"
+ 	VERBATIM)
+ add_custom_target(webkit_link_root DEPENDS "${_link_root_stamp}")
+@@ -155,29 +162,62 @@ function(_darling_webkit_collect_libraries dir out)
+ 	set(${out} ${result} PARENT_SCOPE)
+ endfunction()
+ 
+-function(_darling_webkit_write_link_root_list list target)
++function(_darling_webkit_write_link_root_list list overlay target)
+ 	_darling_webkit_collect_libraries("${CMAKE_SOURCE_DIR}" libraries)
+ 	set(content "")
+ 	foreach (target IN LISTS libraries)
+ 		string(APPEND content "$<TARGET_FILE:${target}>\n")
+ 	endforeach ()
+ 	file(GENERATE OUTPUT "${list}" CONTENT "${content}")
++	get_property(slices GLOBAL PROPERTY DARLING_ARM64_SLICES)
++	set(install_names)
++	foreach (entry IN LISTS slices)
++		string(REPLACE "|" ";" entry "${entry}")
++		list(GET entry 0 name)
++		list(GET entry 1 slice)
++		string(MAKE_C_IDENTIFIER "${name}" key)
++		if (NOT DEFINED chosen_${key} OR (chosen_${key} MATCHES "_firstpass$" AND NOT slice MATCHES "_firstpass$"))
++			set(chosen_${key} "${slice}")
++		endif ()
++		list(APPEND install_names "${name}")
++	endforeach ()
++	list(REMOVE_DUPLICATES install_names)
++	set(overlay_content "")
++	foreach (name IN LISTS install_names)
++		string(MAKE_C_IDENTIFIER "${name}" key)
++		set(slice "${chosen_${key}}")
++		string(APPEND overlay_content "${name}\t$<TARGET_FILE:${slice}>\n")
++		list(APPEND libraries "${slice}")
++	endforeach ()
++	file(GENERATE OUTPUT "${overlay}" CONTENT "${overlay_content}")
+ 	add_dependencies(${target} ${libraries})
+ endfunction()
+ # The call runs in the scope of the top-level directory, so the arguments are
+ # expanded now (the EVAL makes them literal in the deferred call).
+ cmake_language(EVAL CODE "
+ 	cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]]
+-		CALL _darling_webkit_write_link_root_list [[${_link_root_list}]] webkit_link_root)")
++		CALL _darling_webkit_write_link_root_list [[${_link_root_list}]] [[${_arm64_overlay}]] webkit_link_root)")
+ 
+ # --- The slices --------------------------------------------------------------
+ 
+-darling_archs(DARLING_WEBKIT_JSC_ARCHS)
+-darling_archs(DARLING_WEBKIT_WEBKIT_ARCHS 64BIT_ONLY)
++set(DARLING_WEBKIT_JSC_ARCHS)
++set(DARLING_WEBKIT_WEBKIT_ARCHS)
++if (TARGET_i386)
++	list(APPEND DARLING_WEBKIT_JSC_ARCHS i386)
++endif ()
++foreach (arch IN ITEMS x86_64 arm64)
++	if (TARGET_${arch})
++		list(APPEND DARLING_WEBKIT_JSC_ARCHS ${arch})
++		list(APPEND DARLING_WEBKIT_WEBKIT_ARCHS ${arch})
++	endif ()
++endforeach ()
++if (NOT DARLING_WEBKIT_WEBKIT_ARCHS)
++	message(FATAL_ERROR "Apple WebKit requires a 64-bit slice")
++endif ()
+ 
+ set(_tools
+ 	"${APPLE_TARGET_TRIPLET_PRIMARY}-ld" "${APPLE_TARGET_TRIPLET_PRIMARY}-ar" ranlib
+-	install_name_tool_host lipo migexe migcom)
++	lipo migexe migcom)
+ 
+ set(DARLING_WEBKIT_VERSION_FLAGS
+ 	"-Wl,-current_version,${DARLING_WEBKIT_CURRENT_VERSION} -Wl,-compatibility_version,1")
+@@ -196,6 +236,10 @@ foreach (arch IN LISTS DARLING_WEBKIT_JSC_ARCHS)
+ 			-DENABLE_WEBASSEMBLY=OFF -DENABLE_SAMPLING_PROFILER=OFF)
+ 	endif ()
+ 
++	set(slice_link_root "${DARLING_LINK_ROOT}")
++	if (arch STREQUAL "arm64")
++		set(slice_link_root "${_arm64_link_root}")
++	endif ()
+ 	set(toolchain "${CMAKE_CURRENT_BINARY_DIR}/toolchain-${arch}.cmake")
+ 	configure_file(toolchain.cmake.in "${toolchain}" @ONLY)
+ 
+@@ -255,10 +299,10 @@ foreach (arch IN LISTS DARLING_WEBKIT_JSC_ARCHS)
+ 			"-DUNIFDEF_EXECUTABLE=${UNIFDEF_EXECUTABLE}"
+ 			"-DPython_EXECUTABLE=${Python3_EXECUTABLE}"
+ 			"-DICU_INCLUDE_DIR=${WEBKIT_SOURCE_DIR}/Source/WTF/icu"
+-			"-DICU_UC_LIBRARY_RELEASE=${DARLING_LINK_ROOT}/usr/lib/libicucore.dylib"
+-			"-DICU_I18N_LIBRARY_RELEASE=${DARLING_LINK_ROOT}/usr/lib/libicucore.dylib"
+-			"-DICU_DATA_LIBRARY_RELEASE=${DARLING_LINK_ROOT}/usr/lib/libicucore.dylib"
+-			"-DREADLINE_LIBRARY=${DARLING_LINK_ROOT}/usr/lib/libedit.dylib"
++			"-DICU_UC_LIBRARY_RELEASE=${slice_link_root}/usr/lib/libicucore.dylib"
++			"-DICU_I18N_LIBRARY_RELEASE=${slice_link_root}/usr/lib/libicucore.dylib"
++			"-DICU_DATA_LIBRARY_RELEASE=${slice_link_root}/usr/lib/libicucore.dylib"
++			"-DREADLINE_LIBRARY=${slice_link_root}/usr/lib/libedit.dylib"
+ 			"-DMIG_EXECUTABLE=${CMAKE_BINARY_DIR}/build-mig"
+ 			"-DMIG_FLAGS=-arch ${arch} -target ${arch}-apple-macos${DARLING_WEBKIT_DEPLOYMENT_TARGET} -isysroot ${DARLING_SDK}"
+ 			${arch_args}
+@@ -437,6 +481,7 @@ endfunction()
+ # (their install names are set in WebKit's Source/*/PlatformMac.cmake), and
+ # only exist for the 64-bit slices.
+ if (COMPONENT_webkit)
++	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "webkit")
+ 	darling_webkit_framework(WebKit "${DARLING_WEBKIT_WEBKIT_ARCHS}")
+ 	darling_webkit_framework(WebCore "${DARLING_WEBKIT_WEBKIT_ARCHS}" IN WebKit)
+ 	darling_webkit_framework(WebKitLegacy "${DARLING_WEBKIT_WEBKIT_ARCHS}" IN WebKit)
+diff --git a/darling/scripts/link-root.py b/darling/scripts/link-root.py
+index 5d753ffe6..7980fd788 100644
+--- a/darling/scripts/link-root.py
++++ b/darling/scripts/link-root.py
+@@ -74,7 +74,12 @@ def install_name(path):
+ 
+ def main():
+     root, listing = sys.argv[1], sys.argv[2]
+-    excluded = [os.path.join(os.path.abspath(d), "") for d in sys.argv[3:]]
++    options = sys.argv[3:]
++    overlay = None
++    if options[:1] == ["--overlay"]:
++        overlay = options[1]
++        options = options[2:]
++    excluded = [os.path.join(os.path.abspath(d), "") for d in options]
+     with open(listing) as f:
+         files = [line.strip() for line in f if line.strip()]
+     files = [p for p in files if not any(os.path.abspath(p).startswith(d) for d in excluded)]
+@@ -99,6 +104,12 @@ def main():
+                          % (name, ", ".join(sorted(candidates[name]))))
+         chosen[name] = paths.pop()
+ 
++    if overlay is not None:
++        with open(overlay) as f:
++            for line in f:
++                name, path = line.rstrip("\n").split("\t")
++                chosen[name] = path
++
+     for name, path in sorted(chosen.items()):
+         link = os.path.join(root, name.lstrip("/"))
+         os.makedirs(os.path.dirname(link), exist_ok=True)
+diff --git a/darling/toolchain.cmake.in b/darling/toolchain.cmake.in
+index c8b6b5860..92f8beccf 100644
+--- a/darling/toolchain.cmake.in
++++ b/darling/toolchain.cmake.in
+@@ -21,7 +21,7 @@ set(CMAKE_ASM_COMPILER "@CMAKE_C_COMPILER@")
+ 
+ set(CMAKE_AR "@DARLING_CCTOOLS@/ar/@APPLE_TARGET_TRIPLET_PRIMARY@-ar")
+ set(CMAKE_RANLIB "@DARLING_CCTOOLS@/ar/@APPLE_TARGET_TRIPLET_PRIMARY@-ranlib")
+-set(CMAKE_INSTALL_NAME_TOOL "@DARLING_CCTOOLS@/misc/@APPLE_TARGET_TRIPLET_PRIMARY@-install_name_tool")
++set(CMAKE_INSTALL_NAME_TOOL "@DARLING_INSTALL_NAME_TOOL@")
+ set(CMAKE_LIPO "@DARLING_CCTOOLS@/misc/lipo")
+ 
+ # The SDK's umbrella frameworks keep their subframeworks in Frameworks/;
+@@ -46,7 +46,7 @@ set(CMAKE_OBJCXX_FLAGS_INIT "${_darling_slice} ${_darling_cxx} ${_darling_framew
+ # ld64 looks in the root's /System/Library/Frameworks by itself; private
+ # frameworks (CoreUI, ...) need their directory named, which it also looks up
+ # under the root.
+-set(_darling_link "-fuse-ld=@DARLING_LD64@ -isysroot @DARLING_LINK_ROOT@ -nostdlib++ -lc++ -F/System/Library/PrivateFrameworks")
++set(_darling_link "-fuse-ld=@DARLING_LD64@ -isysroot @slice_link_root@ -nostdlib++ -lc++ -F/System/Library/PrivateFrameworks")
+ set(CMAKE_EXE_LINKER_FLAGS_INIT "${_darling_link}")
+ # the frameworks' current and compatibility versions
+ set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_darling_link} @DARLING_WEBKIT_VERSION_FLAGS@")
+@@ -57,7 +57,7 @@ set(CMAKE_MACOSX_FRAMEWORK_LINKER_FLAGS "${_darling_link} @DARLING_WEBKIT_VERSIO
+ 
+ # Headers come from the SDK, libraries and frameworks from the link root;
+ # programs (ruby, perl, gperf, ...) from the host.
+-set(CMAKE_FIND_ROOT_PATH "${CMAKE_OSX_SYSROOT}" "@DARLING_LINK_ROOT@")
++set(CMAKE_FIND_ROOT_PATH "${CMAKE_OSX_SYSROOT}" "@slice_link_root@")
+ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

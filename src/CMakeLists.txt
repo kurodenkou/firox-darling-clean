@@ -486,14 +486,20 @@ if (COMPONENT_dev_gui_common)
 	add_subdirectory(external/metal)
 endif()
 
-if (COMPONENT_jsc OR COMPONENT_webkit)
+if (ENABLE_APPLE_WEBKIT)
+	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "jsc")
+	if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/WebKit/darling/CMakeLists.txt")
+		message(FATAL_ERROR "Initialize src/external/WebKit before building Apple WebKit")
+	endif ()
+	add_subdirectory(external/WebKit/darling)
+elseif (COMPONENT_jsc OR COMPONENT_webkit)
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "jsc_webkit_common")
 
 	add_subdirectory(external/WTF)
 	add_subdirectory(external/bmalloc)
 endif()
 
-if (COMPONENT_jsc)
+if (COMPONENT_jsc AND NOT ENABLE_APPLE_WEBKIT)
 	set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME "jsc")
 
 	add_subdirectory(external/JavaScriptCore)

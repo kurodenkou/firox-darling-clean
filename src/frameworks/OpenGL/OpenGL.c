@@ -26,6 +26,7 @@ static EGLDisplay display;
 
 static EGLConfig config;
 static int num_config;
+static unsigned int display_platform;
 
 static EGLint const attribute_list[] = {
     EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
@@ -95,25 +96,47 @@ static int attributes_count(const CGLPixelFormatAttribute *attrs) {
     return result;
 }
 
-CGLError CGLRegisterNativeDisplay(void *native_display) {
+static CGLError registerNativeDisplay(void *native_display, unsigned int platform) {
     // NSDisplay opens an X11 connection per thread. The CGL contexts and
     // drawables created here must all stay on the same EGL display.
     pthread_mutex_lock(&g_displaysMutex);
     CGLError result = kCGLNoError;
     if (display == EGL_NO_DISPLAY) {
-        const EGLDisplay candidate = eglGetDisplay(native_display);
+        const EGLDisplay candidate = platform
+            ? eglGetPlatformDisplay(platform, native_display, NULL)
+            : eglGetDisplay(native_display);
+        const EGLint wayland_attributes[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8, EGL_NONE,
+        };
+        const EGLint *attributes = platform ? wayland_attributes : attribute_list;
         if (candidate == EGL_NO_DISPLAY || !eglInitialize(candidate, NULL, NULL)) {
             result = kCGLBadConnection;
-        } else if (!eglChooseConfig(candidate, attribute_list, &config, 1, &num_config) || !num_config) {
+        } else if (!eglChooseConfig(candidate, attributes, &config, 1, &num_config) || !num_config) {
             result = kCGLBadPixelFormat;
         } else {
             display = candidate;
+            display_platform = platform;
         }
+    } else if (display_platform != platform) {
+        result = kCGLBadConnection;
     }
     pthread_mutex_unlock(&g_displaysMutex);
     if (result == kCGLNoError && !eglBindAPI(EGL_OPENGL_API))
         return kCGLBadState;
     return result;
+}
+
+CGLError CGLRegisterNativeDisplay(void *native_display) {
+    return registerNativeDisplay(native_display, 0);
+}
+
+CGLError CGLRegisterNativeDisplayForPlatform(void *native_display, unsigned int platform) {
+    if (!native_display || !platform)
+        return kCGLBadConnection;
+    return registerNativeDisplay(native_display, platform);
 }
 
 static struct _CGLDisplay* getCGLDisplay(CGSConnectionID cid)
@@ -225,6 +248,8 @@ CGLError CGLSetCurrentContext(CGLContextObj context) {
     }
     if (!bound)
         return kCGLBadState;
+    if (display_platform && context && context->egl_surface != EGL_NO_SURFACE)
+        eglSwapInterval(display, context->swap_interval);
     pthread_setspecific(get_current_context_key(), context);
     return kCGLNoError;
 }
@@ -383,7 +408,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CG
     context->retain_count = 1;
     context->egl_context = egl_context;
     context->egl_surface = NULL;
-    context->swap_interval = 1;
+    context->swap_interval = display_platform ? 0 : 1;
 
     *resultp = context;
 

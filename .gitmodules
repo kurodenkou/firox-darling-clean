@@ -460,3 +460,6 @@
 [submodule "src/external/tcl"]
 	path = src/external/tcl
 	url = https://github.com/tcltk/tcl.git
+[submodule "src/external/WebKit"]
+	path = src/external/WebKit
+	url = https://github.com/darlinghq/darling-webkit.git

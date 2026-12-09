@@ -42,7 +42,11 @@ printf '\n==> Install the locally built generator in the container\n'
 rpm -U --force --nosignature "${bootstrap[0]}"
 
 printf '\n==> Build the Darling binary RPMs\n'
-rpmbuild -bb /src/rpm/SPECS/darling.spec
+webkit_args=()
+if [[ ${DARLING_APPLE_WEBKIT:-0} == 1 ]]; then
+  webkit_args=(--with apple_webkit)
+fi
+rpmbuild -bb "${webkit_args[@]}" /src/rpm/SPECS/darling.spec
 
 printf '\n==> Build the Darling CLI developer RPM\n'
 rpmbuild -bb /src/rpm/SPECS/darling-cli-devenv.spec

@@ -10,7 +10,10 @@ RUN dnf install -y rpm-build dnf-utils rpmdevtools git; \
 COPY SPECS/darling.spec /darling.spec
 
 # Bootstrap
-RUN dnf builddep -y /darling.spec; \
+ARG DARLING_APPLE_WEBKIT=0
+RUN webkit_args=(); \
+    if [[ "$DARLING_APPLE_WEBKIT" == 1 ]]; then webkit_args=(--with apple_webkit); fi; \
+    dnf builddep -y "${webkit_args[@]}" /darling.spec; \
     dnf clean all
 
 RUN rm /darling.spec

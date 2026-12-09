@@ -25,10 +25,17 @@ struct __CVBuffer {
 	size_t bytesPerRow;
 	OSType pixelFormat;
 	uint8_t* base;
+	CVPixelBufferReleaseBytesCallback releaseBytes;
+	void *releaseRefCon;
+	Boolean ownsBytes;
 };
 static void pixelBufferFinalize(CFTypeRef object)
 {
-	free(((CVPixelBufferRef)object)->base);
+	CVPixelBufferRef buffer = (CVPixelBufferRef)object;
+	if (buffer->ownsBytes)
+		free(buffer->base);
+	else if (buffer->releaseBytes)
+		buffer->releaseBytes(buffer->releaseRefCon, buffer->base);
 }
 
 CFTypeID CVPixelBufferGetTypeID(void)
@@ -90,6 +97,7 @@ CVReturn CVPixelBufferCreate(CFAllocatorRef allocator, size_t width, size_t heig
 		CVPixelBufferGetTypeID(), sizeof(*buffer) - sizeof(CFRuntimeBase), NULL);
 	if (buffer == NULL)
 		return kCVReturnAllocationFailed;
+	buffer->ownsBytes = true;
 	buffer->base = calloc(height, bytesPerRow);
 	if (buffer->base == NULL) {
 		CFRelease(buffer);
@@ -100,6 +108,37 @@ CVReturn CVPixelBufferCreate(CFAllocatorRef allocator, size_t width, size_t heig
 	buffer->height = height;
 	buffer->bytesPerRow = bytesPerRow;
 	buffer->pixelFormat = pixelFormatType;
+	*pixelBufferOut = buffer;
+	return kCVReturnSuccess;
+}
+
+CVReturn CVPixelBufferCreateWithBytes(CFAllocatorRef allocator, size_t width, size_t height,
+	OSType pixelFormatType, void *baseAddress, size_t bytesPerRow,
+	CVPixelBufferReleaseBytesCallback releaseCallback, void *releaseRefCon,
+	CFDictionaryRef pixelBufferAttributes, CVPixelBufferRef *pixelBufferOut)
+{
+	if (pixelBufferOut == NULL)
+		return kCVReturnInvalidArgument;
+	*pixelBufferOut = NULL;
+
+	size_t bpp = bytesPerPixelForFormat(pixelFormatType);
+	if (bpp == 0)
+		return kCVReturnInvalidPixelFormat;
+	if (baseAddress == NULL || width == 0 || height == 0 ||
+	    width > bytesPerRow / bpp || height > SIZE_MAX / bytesPerRow)
+		return kCVReturnInvalidArgument;
+
+	CVPixelBufferRef buffer = (CVPixelBufferRef)_CFRuntimeCreateInstance(allocator,
+		CVPixelBufferGetTypeID(), sizeof(*buffer) - sizeof(CFRuntimeBase), NULL);
+	if (buffer == NULL)
+		return kCVReturnAllocationFailed;
+	buffer->width = width;
+	buffer->height = height;
+	buffer->bytesPerRow = bytesPerRow;
+	buffer->pixelFormat = pixelFormatType;
+	buffer->base = baseAddress;
+	buffer->releaseBytes = releaseCallback;
+	buffer->releaseRefCon = releaseRefCon;
 	*pixelBufferOut = buffer;
 	return kCVReturnSuccess;
 }
