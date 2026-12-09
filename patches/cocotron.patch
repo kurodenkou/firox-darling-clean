@@ -3125,7 +3125,7 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..29b400db2bd831b362757c4f9205bd85
  
  - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace
 diff --git a/AppKit/NSColor.subproj/NSColor_catalog.m b/AppKit/NSColor.subproj/NSColor_catalog.m
-index 7361d09a58881e3ebb96767cf6980b200e2837ee..1135f4c943477376d1fceccd8c56daaf91c4a4a8 100644
+index 7361d09a5..bf5c001e3 100644
 --- a/AppKit/NSColor.subproj/NSColor_catalog.m
 +++ b/AppKit/NSColor.subproj/NSColor_catalog.m
 @@ -137,6 +137,10 @@ NSColor *NSColorGetCatalogColor(NSColorListName catalogName,
@@ -3139,6 +3139,15 @@ index 7361d09a58881e3ebb96767cf6980b200e2837ee..1135f4c943477376d1fceccd8c56daaf
  - (void) setFill {
      [_color setFill];
  }
+@@ -157,4 +161,8 @@ NSColor *NSColorGetCatalogColor(NSColorListName catalogName,
+     return self;
+ }
+ 
++- (CGFloat) alphaComponent {
++    return [_color alphaComponent];
++}
++
+ @end
 diff --git a/AppKit/NSColorList.m b/AppKit/NSColorList.m
 index 1b7406ffaee732719ce17dfeee27b9c05850fb51..b75a4be3adfbbe01664694289e0d46442409685d 100644
 --- a/AppKit/NSColorList.m
@@ -7012,7 +7021,7 @@ index 5ca5877229c4b58537a334bba571a17f17f34274..c21e73215510d405116e7d6357e5064f
      _frame = frame;
      _visibleFrame = visibleFrame;
 diff --git a/AppKit/NSScrollView.m b/AppKit/NSScrollView.m
-index bab4a40e13866cc49e9cddb524091f93f62bf7b5..af0cf4ddcde8c62862ea218cd4ca126e0ec16072 100644
+index bab4a40e1..5123fe8d2 100644
 --- a/AppKit/NSScrollView.m
 +++ b/AppKit/NSScrollView.m
 @@ -44,6 +44,12 @@ NSString *const NSPreferredScrollerStyleDidChangeNotification =
@@ -7177,6 +7186,19 @@ index bab4a40e13866cc49e9cddb524091f93f62bf7b5..af0cf4ddcde8c62862ea218cd4ca126e
 +
  - (void) tile {
      NSRect frame;
+ 
+@@ -956,8 +1028,10 @@ static Class _rulerViewClass = nil;
+         // scrollToPoint calls constrainScrollPoint *and* this method.
+         headerClipRect.origin.x = [_clipView frame].origin.x;
+         headerClipRect.size.width = [_clipView frame].size.width;
+-        [_headerClipView setFrame: headerClipRect];
+-        [_headerClipView setNeedsDisplay: YES];
++        if (!NSEqualRects([_headerClipView frame], headerClipRect)) {
++            [_headerClipView setFrame: headerClipRect];
++            [_headerClipView setNeedsDisplay: YES];
++        }
+     }
+ }
  
 diff --git a/AppKit/NSScroller.m b/AppKit/NSScroller.m
 index 6c361fa313379b467ff04e46246c08c7aa1617e6..0097b7ff5921eba7c8288bfaff69a9a13dc218d6 100644
@@ -7396,10 +7418,40 @@ index 828ed99c63c5d76fa982b468f329ac2171e4f8a4..05c397ab329ebbf68393b8a60d4b0fda
  
  - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
 diff --git a/AppKit/NSSound.m b/AppKit/NSSound.m
-index cbabe76f633a02b7ba617b646871707090b0d7a6..07081fefc3f2acd32f4977317bf9887242beb22a 100644
+index cbabe76f6..f79234065 100644
 --- a/AppKit/NSSound.m
 +++ b/AppKit/NSSound.m
-@@ -88,6 +88,11 @@ static NSMutableDictionary *sSounds = nil;
+@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <AppKit/NSRaise.h>
+ #import <AppKit/NSSound.h>
++#import <objc/runtime.h>
+ #import <Foundation/NSArray.h>
+ #import <Foundation/NSEnumerator.h>
+ #import <Foundation/NSMutableDictionary.h>
+@@ -28,8 +29,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ static NSMutableDictionary *sSounds = nil;
+ 
++static char NSSoundDelegateAssociationKey;
++
+ @implementation NSSound
+ 
++// The delegate is stored out of line: NSSound's ivar layout is part of the
++// legacy AppKit ABI and must not change.
++- (id<NSSoundDelegate>) delegate {
++    return objc_getAssociatedObject(self, &NSSoundDelegateAssociationKey);
++}
++
++- (void) setDelegate: (id<NSSoundDelegate>) delegate {
++    objc_setAssociatedObject(self, &NSSoundDelegateAssociationKey, delegate,
++                             OBJC_ASSOCIATION_ASSIGN);
++}
++
+ + (NSArray *) soundUnfilteredFileTypes {
+     // _soundUnfilteredFileTypes is implemented in a category in the platform
+     if ([self respondsToSelector: @selector(_soundUnfilteredFileTypes)])
+@@ -88,6 +102,11 @@ static NSMutableDictionary *sSounds = nil;
      return NO;
  }
  
@@ -8851,7 +8903,7 @@ index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca3130
  
  @end
 diff --git a/AppKit/NSTableView.m b/AppKit/NSTableView.m
-index 48f16b3d087734dba20eaa38749de639a74d1e62..efd887b8cfa46f185b9eeb3c9810e2a927c99b35 100644
+index 48f16b3d0..d1b8575bd 100644
 --- a/AppKit/NSTableView.m
 +++ b/AppKit/NSTableView.m
 @@ -55,8 +55,30 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
@@ -9102,7 +9154,119 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..efd887b8cfa46f185b9eeb3c9810e2a9
              NSCell *dataCell = [self preparedCellAtColumn: drawThisColumn
                                                        row: row];
              NSRect cellRect = [self
-@@ -1601,6 +1782,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1326,6 +1507,23 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+     }
+ }
+ 
++static BOOL tableColorIsOpaque(NSColor *color) {
++    if (color == nil)
++        return NO;
++    return ![[color colorSpaceName] isEqualToString: NSPatternColorSpace] &&
++           [color alphaComponent] >= 1.0;
++}
++
++static void fillBackgroundRect(NSColor *color, NSRect rect) {
++    if (NSIsEmptyRect(rect))
++        return;
++    [color setFill];
++    if (tableColorIsOpaque(color))
++        NSRectFill(rect);
++    else
++        NSRectFillUsingOperation(rect, NSCompositeSourceOver);
++}
++
+ - (void) drawBackgroundInClipRect: (NSRect) clipRect {
+     NSArray *rowColors = [NSColor controlAlternatingRowBackgroundColors];
+     NSInteger colorCount = [rowColors count];
+@@ -1334,33 +1532,41 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+         [_backgroundColor setFill];
+         NSRectFill(clipRect);
+     } else if (colorCount == 1) {
+-        [(NSColor *) [rowColors objectAtIndex: 0] setFill];
+-        NSRectFill(clipRect);
++        fillBackgroundRect([rowColors objectAtIndex: 0], clipRect);
+     } else {
+         NSRange rangeOfRows = [self rowsInRect: clipRect];
+         NSInteger i;
+         NSRect rectToFill = clipRect;
+-        CGFloat heightFilled = 0.;
++        NSInteger numberOfRows = [self numberOfRows];
+ 
+         for (i = rangeOfRows.location;
+              i < rangeOfRows.location + rangeOfRows.length; i++) {
+             rectToFill = [self rectOfRow: i];
+ 
+-            [(NSColor *) [rowColors objectAtIndex: i % colorCount] setFill];
+-            NSRectFill(rectToFill);
+-            rectToFill.origin.y +=
+-                    rectToFill.size.height; // This is for beyond the loop.
+-            heightFilled = rectToFill.origin.y;
++            rectToFill.origin.x = clipRect.origin.x;
++            rectToFill.size.width = clipRect.size.width;
++            fillBackgroundRect([rowColors objectAtIndex: i % colorCount],
++                               NSIntersectionRect(rectToFill, clipRect));
+         }
+-        if (_standardRowHeight > 0.) {
+-            rectToFill.size.height =
+-                    _standardRowHeight + _intercellSpacing.height;
+-            while (heightFilled < clipRect.size.height) {
+-                [(NSColor *) [rowColors objectAtIndex: i % colorCount] setFill];
+-                NSRectFill(rectToFill);
+-                heightFilled += rectToFill.size.height;
+-                rectToFill.origin.y += rectToFill.size.height;
+-                i++;
++
++        // The stripes carry on below the last row at the height of a row, the colors
++        // continuing in sequence with the rows
++        CGFloat pitch = numberOfRows > 0 ? [self rectOfRow: 0].size.height
++                                         : _standardRowHeight + _intercellSpacing.height;
++        if (pitch > 0.) {
++            CGFloat y = numberOfRows > 0 ? NSMaxY([self rectOfRow: numberOfRows - 1]) : 0.;
++            NSInteger index = numberOfRows;
++
++            if (NSMinY(clipRect) > y) {
++                NSInteger skipped = (NSInteger) floor((NSMinY(clipRect) - y) / pitch);
++                y += skipped * pitch;
++                index += skipped;
++            }
++            for (; y < NSMaxY(clipRect); y += pitch, index++) {
++                NSRect rectToFill = NSMakeRect(clipRect.origin.x, y, clipRect.size.width, pitch);
++
++                fillBackgroundRect([rowColors objectAtIndex: index % colorCount],
++                                   NSIntersectionRect(rectToFill, clipRect));
+             }
+         }
+     }
+@@ -1457,6 +1663,28 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+     return YES;
+ }
+ 
++- (BOOL) isOpaque {
++    if (_alternatingRowBackground) {
++        NSArray *rowColors = [NSColor controlAlternatingRowBackgroundColors];
++        NSUInteger count = [rowColors count];
++        if (count > 0) {
++            if (count > 1) {
++                NSInteger numberOfRows = [self numberOfRows];
++                CGFloat pitch = numberOfRows > 0 ? [self rectOfRow: 0].size.height
++                                                 : _standardRowHeight + _intercellSpacing.height;
++                if (pitch <= 0.)
++                    return NO;
++            }
++            for (NSColor *color in rowColors) {
++                if (!tableColorIsOpaque(color))
++                    return NO;
++            }
++            return YES;
++        }
++    }
++    return tableColorIsOpaque(_backgroundColor);
++}
++
+ - (BOOL) delegateShouldSelectTableColumn: (NSTableColumn *) tableColumn {
+     if ([_delegate respondsToSelector: @selector(tableView:
+                                                shouldSelectTableColumn:)])
+@@ -1601,6 +1829,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      NSRange visibleRows;
      NSInteger drawThisRow, numberOfRows = [self numberOfRows];
  
@@ -9120,7 +9284,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..efd887b8cfa46f185b9eeb3c9810e2a9
      [self drawBackgroundInClipRect: clipRect];
  
      if (numberOfRows > 0) {
-@@ -1974,8 +2166,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1974,8 +2213,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      return draggedRow;
  }
  
@@ -9973,7 +10137,7 @@ index d983aefbc392238a236911fa80e59522ca29428a..1f90d652fe2cda1796587fac05eca0e2
  - (void) setWindowBorderType: (NSWindowBorderType) borderType;
  
 diff --git a/AppKit/NSThemeFrame.m b/AppKit/NSThemeFrame.m
-index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b181f5af3e266e7a340dede7f663df5f474025a7 100644
+index 0ec827c0b..aa583b796 100644
 --- a/AppKit/NSThemeFrame.m
 +++ b/AppKit/NSThemeFrame.m
 @@ -22,6 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -10109,7 +10273,32 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b181f5af3e266e7a340dede7f663df5f
  - (BOOL) isOpaque {
      return YES;
  }
-@@ -84,17 +201,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -55,11 +172,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     CGFloat cheatSheet = 0;
+ 
+     [[[self window] backgroundColor] setFill];
+-    NSRectFill(bounds);
++    NSRectFill(rect);
+ 
+     switch (_borderType) {
+     case NSNoBorder:
+-        break;
++        return;
+ 
+     case NSWindowToolTipBorderType:
+         [[NSColor blackColor] setStroke];
+@@ -78,23 +195,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     if ([[self window] isSheet])
+         bounds.size.height += cheatSheet;
+ 
+-    [[[self window] backgroundColor] setFill];
+-    NSRectFill([[[self window] contentView] frame]);
++    NSRect contentRect = NSIntersectionRect(rect, bounds);
++    if (!NSIsEmptyRect(contentRect)) {
++        [[[self window] backgroundColor] setFill];
++        NSRectFill(contentRect);
++    }
+ }
  
  - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
      NSView *menuView = nil;
@@ -10128,7 +10317,7 @@ index 0ec827c0b44c300a36343a900c65b8cf79811ba2..b181f5af3e266e7a340dede7f663df5f
      }
  
      // subtracts menu height but not toolbar height
-@@ -113,23 +224,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -113,23 +227,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      }
  
      NSRect menuFrame = (menuView != nil) ? [menuView frame] : NSZeroRect;
@@ -13784,7 +13973,7 @@ index 181894046a006decf25ba75c39365637f6dade47..620a9723e01f26295e898ab80aefc70d
  - (CGFloat) doubleClickInterval;
  - (int) handleError: (XErrorEvent *) errorEvent;
 diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
-index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..56fc20be38bc7291e33d41ab41d5c7c22ed908e2 100644
+index 5ae29bf41..fe7fe81cd 100644
 --- a/AppKit/X11.backend/X11Display.m
 +++ b/AppKit/X11.backend/X11Display.m
 @@ -46,22 +46,40 @@
@@ -14281,66 +14470,889 @@ index 5ae29bf4119053f13c2865640bfb7bc4b3d26a9d..56fc20be38bc7291e33d41ab41d5c7c2
                  type = NSRightMouseDragged;
              }
  
+@@ -1344,6 +1565,9 @@ static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+         break;
+ 
+     case PropertyNotify:
++        if ([X11Pasteboard dispatchPropertyNotify: &ev->xproperty]) {
++            break;
++        }
+         if ([window respondsToSelector: @selector(propertyNotify:)]) {
+             [window propertyNotify: &ev->xproperty];
+         }
 diff --git a/AppKit/X11.backend/X11Pasteboard.h b/AppKit/X11.backend/X11Pasteboard.h
-index 411903cc8935f8c1f807baeba7bb807127974124..4f75c078e25023b7d5000e8885d95bf38b35ccf2 100644
+index 411903cc8..918b26d55 100644
 --- a/AppKit/X11.backend/X11Pasteboard.h
 +++ b/AppKit/X11.backend/X11Pasteboard.h
-@@ -33,7 +33,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+@@ -20,6 +20,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ #import "X11Display.h"
+ #import <AppKit/NSPasteboard.h>
+ #import <X11/Xlib.h>
++#import <X11/Xatom.h>
+ 
+ @interface X11Pasteboard : NSPasteboard {
+     NSPasteboardName _name;
+@@ -30,14 +31,49 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+     NSMutableDictionary<NSPasteboardType, NSData *> *_typeToData;
+     NSMutableDictionary<NSPasteboardType, id<NSPasteboardTypeOwner>>
+             *_typeToOwner;
++    Time _ownershipTime;
      NSInteger _changeCount;
  
      Atom _receivingProperty;
 -    enum { WAITING, SUCCESS, NONE } _selectionNotifyResult;
-+    enum { NONE, WAITING, SUCCESS } _selectionNotifyResult;
++    Atom _incrAtom;
++    Atom _targetsAtom;
++    Atom _awaitingTarget;
++    NSArray<NSPasteboardType> *_remoteTypes;
++    Window _remoteOwner;
++    NSMutableDictionary<NSNumber *, id> *_incrTransfers;
++    volatile enum { WAITING, SUCCESS, NONE } _selectionNotifyResult;
++
++    // Set while a read is in flight. -propertyNotify: records that the owner
++    // wrote the receiving property, which is the only thing an INCR transfer
++    // waits for between chunks.
++    BOOL _readingProperty;
++    BOOL _propertyWritten;
  }
  
  - (instancetype) initWithName: (NSPasteboardName) name;
+ 
++// The unmapped window that owns this pasteboard's selection and answers the
++// SelectionRequests for it. A drag publishes it as its XDND source window, so
++// the properties the target reads and the data it converts come from one window.
++- (Window) windowHandle;
++
++// The X selection this pasteboard owns, which for a drag is the XdndSelection
++// the target is told to convert.
++- (Atom) selectionAtom;
++
++// The X selection target names one NSPasteboardType converts to. XDND's type
++// list is this mapping applied to the source's types, and a target asking for
++// one of those names has to land on the type it came from, so the two uses
++// cannot drift apart.
+++ (NSArray<NSString *> *) targetsForType: (NSPasteboardType) type;
+++ (NSPasteboardType) typeForTarget: (NSString *) target;
++
++// An INCR transfer is paced by the receiver deleting the property, and that property
++// lives on the receiver's window, which belongs to another client and so never reaches
++// the window map. Whichever pasteboard is serving a transfer to that window is the one
++// waiting for the deletion, so the display routes such an event here and this claims it.
++// Returns YES if some pasteboard took the event.
+++ (BOOL) dispatchPropertyNotify: (XPropertyEvent *) event;
+ // Sent by -[X11Display postXEvent:]
+ - (void) selectionNotify: (XSelectionEvent *) event;
+ - (void) selectionRequest: (XSelectionRequestEvent *) event;
 diff --git a/AppKit/X11.backend/X11Pasteboard.m b/AppKit/X11.backend/X11Pasteboard.m
-index 0e91a5d13ee9e606c1c423a36af9059e6d2ef4a1..3b769c3a52fa095a117654fe16a20d9712d8579b 100644
+index 0e91a5d13..3466c924a 100644
 --- a/AppKit/X11.backend/X11Pasteboard.m
 +++ b/AppKit/X11.backend/X11Pasteboard.m
-@@ -185,21 +185,29 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -19,17 +19,71 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ 
+ #import "X11Pasteboard.h"
+ 
++static const NSUInteger X11IncrChunkSize = 64 * 1024;
++static const NSTimeInterval kSelectionPollInterval = 0.02;
++
++@interface X11IncrTransfer : NSObject {
++@public
++    Atom _property;
++    Atom _type;
++    NSData *_data;
++    NSUInteger _offset;
++}
++
++- (id) initWithProperty: (Atom) property
++                  type: (Atom) type
++                  data: (NSData *) data;
++
++@end
++
++@implementation X11IncrTransfer
++
++- (id) initWithProperty: (Atom) property
++                  type: (Atom) type
++                  data: (NSData *) data
++{
++    if ((self = [super init])) {
++        _property = property;
++        _type = type;
++        _data = [data retain];
++    }
++    return self;
++}
++
++- (void) dealloc {
++    [_data release];
++    [super dealloc];
++}
++
++@end
++
+ @implementation X11Pasteboard
+ 
+ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+ 
++static const NSTimeInterval SelectionTimeout = 5;
++
++// The Wayland backend bounds its clipboard transfers the same way, so the two
++// backends accept the same payloads.
++static const NSUInteger TransferLimit = 16 * 1024 * 1024;
++
++// The largest property write this server will accept. BIG-REQUESTS raises it
++// above the protocol minimum, and the answer differs per server, so ask rather
++// than assume; 65535 is what the protocol guarantees without it.
++static size_t MaximumPropertyBytes(Display *display) {
++    long units = XExtendedMaxRequestSize(display);
++    if (units <= 0)
++        units = 65535;
++    return (size_t) units * 4 / 2;
++}
++
+ + (X11Pasteboard *) pasteboardWithName: (NSPasteboardName) name {
+     static dispatch_once_t once;
+     dispatch_once(&once, ^{
+       nameToPboard = [NSMutableDictionary new];
+     });
+ 
+-    if ([name isEqual: NSGeneralPboard]) {
++    if ([name isEqual: NSGeneralPboard] || [name isEqual: NSPasteboardNameGeneral] || [name isEqual: @"Apple CFPasteboard general"]) {
+         name = @"CLIPBOARD";
+     }
+ 
+@@ -49,6 +103,9 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     _display = [x11Display display];
+     _selectionName = XInternAtom(_display, [name UTF8String], False);
+     _receivingProperty = XInternAtom(_display, "RECEIVING_PROPERTY", False);
++    _incrAtom = XInternAtom(_display, "INCR", False);
++    _targetsAtom = XInternAtom(_display, "TARGETS", False);
++    _incrTransfers = [[NSMutableDictionary alloc] init];
+ 
+     int screen = DefaultScreen(_display);
+     _window = XCreateSimpleWindow(_display, RootWindow(_display, screen), -10,
+@@ -62,8 +119,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     return self;
+ }
+ 
++- (void) discardRemoteTypes {
++    [_remoteTypes release];
++    _remoteTypes = nil;
++    _remoteOwner = None;
++}
++
+ - (void) ensureSelectionOwner {
+-    if (_typeToData != nil) {
++    if (_typeToData != nil && XGetSelectionOwner(_display, _selectionName) == _window) {
+         // Already an owner.
+         return;
+     }
+@@ -72,34 +135,51 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+                        CurrentTime); // FIXME: don't use CurrentTime
+     XFlush(_display);
+ 
+-    _typeToData = [NSMutableDictionary new];
+-    _typeToOwner = [NSMutableDictionary new];
++    if (_typeToData == nil)
++        _typeToData = [NSMutableDictionary new];
++    if (_typeToOwner == nil)
++        _typeToOwner = [NSMutableDictionary new];
++    [self discardRemoteTypes];
+ 
+     _changeCount++;
+ }
+ 
+-- (NSInteger) clearContents {
++ - (NSInteger) clearContents {
+     [self ensureSelectionOwner];
+ 
+-    for (id owner in [_typeToOwner allValues]) {
+-        [owner pasteboardChangedOwner: self];
+-    }
++    // Notify from a snapshot, after the table is already empty. A pasteboard owner is
++    // client code and may write to the pasteboard from its own callback, which would
++    // otherwise mutate _typeToOwner while -allValues is still iterating it.
++    NSArray *owners = [_typeToOwner allValues];
+     [_typeToOwner removeAllObjects];
+     [_typeToData removeAllObjects];
++    // Bump here rather than only in ensureSelectionOwner, which fires once per ownership
++    // transition: clearing twice in a row used to leave -changeCount unchanged, so a
++    // poller saw no change even though the contents were replaced.
++    _changeCount++;
++
++    for (id owner in owners) {
++        [owner pasteboardChangedOwner: self];
++    }
+ 
+     return _changeCount;
+ }
+ 
+ - (void) giveUpSelectionOwner {
+-    _changeCount++;
+-
+-    [self clearContents];
+-
++    NSArray *owners = [_typeToOwner allValues];
+     [_typeToOwner release];
+     _typeToOwner = nil;
+ 
+     [_typeToData release];
+     _typeToData = nil;
++
++    [self discardRemoteTypes];
++    _changeCount++;
++
++    for (id owner in owners) {
++        if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
++            [owner pasteboardChangedOwner: self];
++    }
+ }
+ 
+ - (NSString *) name {
+@@ -107,15 +187,21 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+ }
+ 
+ - (void) dealloc {
++    // Give up the selection before destroying the window so other clients and
++    // clipboard managers are notified before _window becomes invalid.
++    [self giveUpSelectionOwner];
++
+     [(X11Display *) [NSDisplay currentDisplay] setWindow: nil forID: _window];
+     XDestroyWindow(_display, _window);
+ 
+-    [self giveUpSelectionOwner];
++    [_remoteTypes release];
++    [_incrTransfers release];
+     [_name release];
+     [super dealloc];
+ }
+ 
+ - (NSInteger) changeCount {
++    [self observeSelectionOwner];
+     return _changeCount;
+ }
+ 
+@@ -123,6 +209,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     [self giveUpSelectionOwner];
+ }
+ 
++// An INCR transfer is paced by the receiver deleting the property, and that property
++// lives on the receiver's window, which belongs to another client and so never reaches
++// the window map. Try the drag's own pasteboard first, then every registered one, and
++// return whether anybody took the event.
+++ (BOOL) dispatchPropertyNotify: (XPropertyEvent *) event {
++    for (X11Pasteboard *board in [nameToPboard allValues]) {
++        if ([board respondsToSelector: @selector(propertyNotify:)]
++                && board->_incrTransfers[[NSNumber numberWithUnsignedLong: event->window]] != nil
++                && event->state == PropertyDelete) {
++            [board propertyNotify: event];
++            return YES;
++        }
++    }
++    return NO;
++}
++
+ + (NSArray<NSString *> *) targetsForType: (NSPasteboardType) type {
+     if ([type isEqual: NSStringPboardType]) {
+         return @[
+@@ -145,37 +247,248 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     return target;
+ }
+ 
+-- (NSData *) readDataFromReceivingProperty {
++- (NSData *) readReceivingPropertyForTarget: (Atom) target format: (int) format {
+     Atom type;
+-    unsigned char *propValue = NULL;
+-    int format;
++    int actualFormat;
+     unsigned long num_items, remaining;
++    unsigned char *propValue = NULL;
+ 
+     XGetWindowProperty(_display, _window, _receivingProperty, 0, ~0L, True,
+-                       AnyPropertyType, &type, &format, &num_items, &remaining,
+-                       &propValue);
++                       AnyPropertyType, &type, &actualFormat, &num_items,
++                       &remaining, &propValue);
+ 
+     if (type == None) {
+         return nil;
+     }
+ 
+-    if (type == XInternAtom(_display, "INCR", False)) {
+-        NSLog(@"Unimplemented: INCR support");
++    if (actualFormat != format) {
++        NSLog(@"X11 pasteboard: the selection owner answered with format %d, "
++              "expected %d", actualFormat, format);
++        XFree(propValue);
+         return nil;
+     }
+ 
+-    if (format != 8) {
+-        // ???
+-        XFree(propValue);
+-        return nil;
++    if (type != target) {
++        // The bytes would be read as a flavour nobody asked for.
++        NSLog(@"X11 pasteboard: the selection owner answered one target with the "
++              "type of another");
+     }
+ 
+-    NSData *data = [NSData dataWithBytes: propValue length: num_items];
++    // Xlib stores a format-32 reply as an array of long, so copying num_items * 4
++    // bytes keeps only the first half of the items, each at an 8-byte stride.
++    NSData *data;
++    if (format == 32) {
++        NSMutableData *packed = [NSMutableData dataWithLength:
++                                        num_items * sizeof(uint32_t)];
++        const long *items = (const long *) propValue;
++        uint32_t *atoms = (uint32_t *) packed.mutableBytes;
++        for (unsigned long n = 0; n < num_items; n++)
++            atoms[n] = (uint32_t) items[n];
++        data = packed;
++    } else {
++        data = [NSData dataWithBytes: propValue
++                              length: num_items * (format / 8)];
++    }
+     XFree(propValue);
+ 
+     return data;
+ }
+ 
++// The type of the receiving property, read without taking or deleting it: the
++// reply to a conversion may be an INCR marker instead of the data, and that has
++// to be known before the data is read.
++- (Atom) typeOfReceivingProperty {
++    Atom type = None;
++    int actualFormat;
++    unsigned long numItems, remaining;
++    unsigned char *value = NULL;
++
++    XGetWindowProperty(_display, _window, _receivingProperty, 0, 0, False,
++                       AnyPropertyType, &type, &actualFormat, &numItems,
++                       &remaining, &value);
++    if (value != NULL)
++        XFree(value);
++
++    return type;
++}
++
++// Pumps the run loop until the owner writes the receiving property, or the
++// deadline passes. The deadline is the caller's and covers the whole read, so a
++// stalled owner costs one timeout and not one per chunk, and an event that is
++// none of the transfer's business (our own delete, another window) only costs
++// one pass of the loop.
++- (BOOL) waitForPropertyWriteUntil: (NSTimeInterval) deadline {
++    while (!_propertyWritten) {
++        NSTimeInterval remaining = deadline
++                - [NSDate timeIntervalSinceReferenceDate];
++        if (remaining <= 0)
++            return NO;
++
++        [[NSDisplay currentDisplay]
++                nextEventMatchingMask: NSAnyEventMask
++                            untilDate: [NSDate dateWithTimeIntervalSinceNow: remaining]
++                               inMode: NSDefaultRunLoopMode
++                              dequeue: NO];
++    }
++
++    return YES;
++}
++
++// ICCCM 2.7.2: an owner whose data does not fit in a single property write
++// answers with a zero-length property of type INCR and then appends the data in
++// chunks. The requestor pulls one chunk at a time, and every read also deletes
++// the property - that delete is the acknowledgement the owner waits for, and
++// the only thing that keeps the server from holding the whole transfer at once.
++- (NSData *) receiveIncrementalDataForTarget: (Atom) target
++                                    format: (int) format
++                                  deadline: (NSTimeInterval) deadline
++{
++    NSMutableData *data = [NSMutableData data];
++    NSString *failure = nil;
++
++    // The INCR property is a marker, not data, and it has to be deleted before
++    // anything else: that is what tells the owner to start sending. Its format
++    // says nothing about the chunks that follow, so it is not validated.
++    XDeleteProperty(_display, _window, _receivingProperty);
++    XFlush(_display);
++
++    BOOL complete = NO;
++    while (failure == nil && [self waitForPropertyWriteUntil: deadline]) {
++        // The property has now been looked at, so a notification from before this
++        // read must not be taken for the chunk after it. Not the other way round:
++        // a write that arrived while we were still reading the reply out of the
++        // queue is the chunk this iteration is waiting for.
++        _propertyWritten = NO;
++
++        NSData *chunk = [self readReceivingPropertyForTarget: target format: format];
++        if (chunk == nil) {
++            // The property was already gone, so the notification was one of our
++            // own deletes. That is not a chunk, and it is not the end either.
++            continue;
++        }
++
++        if ([chunk length] == 0) {
++            // A zero-length property of the target's type is the terminator: a
++            // real chunk is never empty, because an empty one is what ends the
++            // transfer.
++            complete = YES;
++            break;
++        }
++
++        if ([data length] + [chunk length] > TransferLimit) {
++            failure = @"it would exceed 16 MiB";
++            break;
++        }
++
++        [data appendData: chunk];
++    }
++
++    if (failure == nil && !complete)
++        failure = @"the owner stopped sending";
++    if (failure != nil) {
++        // A partial buffer is worse than none: the caller cannot tell it apart
++        // from a complete transfer.
++        NSLog(@"X11 pasteboard: discarding an incremental transfer of %@ after %lu "
++              "bytes, %@", _name, (unsigned long) [data length], failure);
++        return nil;
++    }
++
++    return data;
++}
++
++// An owner that is gone, or that ignores the request, never answers at all, so
++// the wait is bounded by a deadline the caller shares across its attempts
++// instead of hanging the caller forever.
++ - (NSData *) receiveDataForTarget: (Atom) target
++                          format: (int) format
++                        deadline: (NSTimeInterval) deadline
++{
++    // This method pumps the whole run loop, so any other pasteboard read reached from a
++    // run-loop callback would nest inside it. There is one receiving property and one
++    // outstanding-reply slot per object, so a nested read would delete the property the
++    // outer call is waiting on and leave the outer loop reading a reply state it did not
++    // set - it could return the nested call's bytes as its own. Refuse instead, loudly,
++    // rather than corrupt either call. Serving concurrent requests properly needs a
++    // property per in-flight transfer, which is a design change to request correlation.
++    if (_awaitingTarget != None) {
++        char *rawTarget = XGetAtomName(_display, target);
++        NSLog(@"X11 pasteboard: refusing a re-entrant request for target %s on %@, "
++              "another transfer is already in flight",
++              rawTarget ? rawTarget : "?", _name);
++        if (rawTarget != NULL)
++            XFree(rawTarget);
++        return nil;
++    }
++
++    if ([NSDate timeIntervalSinceReferenceDate] >= deadline)
++        return nil;
++
++    XDeleteProperty(_display, _window, _receivingProperty);
++    _awaitingTarget = target;
++    _selectionNotifyResult = WAITING;
++    // Start watching before the conversion is even sent: the owner can answer an
++    // INCR request by writing the first chunk before the reply to it has been
++    // read out of the queue, and that write is the chunk we are waiting for.
++    _readingProperty = YES;
++    _propertyWritten = NO;
++
++    XConvertSelection(_display, _selectionName, target, _receivingProperty,
++                      _window, CurrentTime); // FIXME: don't use CurrentTime
++    XFlush(_display);
++
++    while (_selectionNotifyResult == WAITING) {
++        NSTimeInterval remaining = deadline
++                - [NSDate timeIntervalSinceReferenceDate];
++        if (remaining <= 0)
++            break;
++
++        NSDisplay *currentDisplay = [NSDisplay currentDisplay];
++        if ([currentDisplay isKindOfClass: [X11Display class]]) {
++            [(X11Display *)currentDisplay processPendingEvents];
++        }
++
++        if (_selectionNotifyResult != WAITING)
++            break;
++
++        NSTimeInterval slice = MIN(kSelectionPollInterval, remaining);
++        [currentDisplay
++                nextEventMatchingMask: NSAnyEventMask
++                            untilDate: [NSDate dateWithTimeIntervalSinceNow: slice]
++                               inMode: NSDefaultRunLoopMode
++                              dequeue: NO];
++    }
++
++    // _awaitingTarget stays claimed until the data is in hand: an INCR transfer
++    // keeps reading the same receiving property, and a nested read would delete
++    // it out from under this one.
++    if (_selectionNotifyResult != SUCCESS) {
++        _readingProperty = NO;
++        _awaitingTarget = None;
++
++        if (_selectionNotifyResult == WAITING) {
++            char *rawTarget = XGetAtomName(_display, target);
++            NSLog(@"X11 pasteboard: the owner of %@ did not answer a request for "
++                  "target %s", _name, rawTarget ? rawTarget : "?");
++            if (rawTarget != NULL)
++                XFree(rawTarget);
++        }
++        return nil;
++    }
++
++    NSData *result;
++    if ([self typeOfReceivingProperty] == _incrAtom) {
++        result = [self receiveIncrementalDataForTarget: target
++                                               format: format
++                                             deadline: deadline];
++    } else {
++        result = [self readReceivingPropertyForTarget: target format: format];
++    }
++
++    _readingProperty = NO;
++    _awaitingTarget = None;
++    return result;
++}
++
+ - (NSData *) dataForType: (NSPasteboardType) type {
+ 
+     if (_typeToOwner != nil) {
+@@ -185,21 +498,22 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
          return _typeToData[type];
      }
  
-+    if (!type || _selectionNotifyResult == WAITING ||
-+        XGetSelectionOwner(_display, _selectionName) == None)
+-    NSString *target = [X11Pasteboard targetsForType: type][0];
+-    Atom targetAtom = XInternAtom(_display, [target UTF8String], False);
+-    XConvertSelection(_display, _selectionName, targetAtom, _receivingProperty,
+-                      _window, CurrentTime); // FIXME: don't use CurrentTime
++    [self observeSelectionOwner];
++    if (_remoteOwner == None)
++        // No owner, no reply, and waiting for one would block the caller.
 +        return nil;
-+
-     NSString *target = [X11Pasteboard targetsForType: type][0];
-     Atom targetAtom = XInternAtom(_display, [target UTF8String], False);
-+    XDeleteProperty(_display, _window, _receivingProperty);
-+    _selectionNotifyResult = WAITING;
-     XConvertSelection(_display, _selectionName, targetAtom, _receivingProperty,
-                       _window, CurrentTime); // FIXME: don't use CurrentTime
  
 -    _selectionNotifyResult = WAITING;
 -    while (_selectionNotifyResult == WAITING) {
-+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 0.25];
-+    while (_selectionNotifyResult == WAITING && [deadline timeIntervalSinceNow] > 0) {
-         [[NSDisplay currentDisplay]
-                 nextEventMatchingMask: NSAnyEventMask
+-        [[NSDisplay currentDisplay]
+-                nextEventMatchingMask: NSAnyEventMask
 -                            untilDate: [NSDate distantFuture]
-+                            untilDate: deadline
-                                inMode: NSDefaultRunLoopMode
-                               dequeue: NO];
+-                               inMode: NSDefaultRunLoopMode
+-                              dequeue: NO];
++    NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate]
++            + SelectionTimeout;
++    for (NSString *target in [X11Pasteboard targetsForType: type]) {
++        Atom targetAtom = XInternAtom(_display, [target UTF8String], False);
++        NSData *data = [self receiveDataForTarget: targetAtom format: 8
++                                         deadline: deadline];
++        if (data != nil)
++            return data;
      }
  
 -    return [self readDataFromReceivingProperty];
-+    BOOL received = _selectionNotifyResult == SUCCESS;
-+    _selectionNotifyResult = NONE;
-+    return received ? [self readDataFromReceivingProperty] : nil;
++    return nil;
  }
  
  - (NSString *) stringForType: (NSPasteboardType) type {
-@@ -257,6 +265,8 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+@@ -219,7 +533,14 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     [self ensureSelectionOwner];
+     for (NSPasteboardType type in types) {
+         [_typeToData removeObjectForKey: type];
+-        _typeToOwner[type] = owner;
++        // A nil owner is valid: an object that does not want pasteboardChangedOwner: callbacks
++        // declares its types with none, which is what -[NSTextView copy:] does. Storing nil in
++        // _typeToOwner would raise "Cannot set nil objects nor nil keys", so drop any stale
++        // entry instead. The Wayland backend guards this the same way.
++        if (owner != nil)
++            _typeToOwner[type] = owner;
++        else
++            [_typeToOwner removeObjectForKey: type];
+     }
+     return _changeCount;
+ }
+@@ -237,7 +558,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     // because it might be the owner that is providing us
+     // with this data.
+     _typeToData[type] = data;
+-    // NOT SENT: [_typeToOwner[type] pasteboardChangedOwner: self];
++    [_typeToOwner[type] pasteboardChangedOwner: self];
+     [_typeToOwner removeObjectForKey: type];
+     return YES;
+ }
+@@ -251,17 +572,94 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     return [self setData: data forType: type];
+ }
+ 
++- (NSArray<NSPasteboardType> *) localTypes {
++    NSMutableArray *types = [NSMutableArray array];
++    [types addObjectsFromArray: [_typeToData allKeys]];
++    [types addObjectsFromArray: [_typeToOwner allKeys]];
++    return types;
++}
++
++// X11 sends no notification when the contents of a selection change, so the
++// identity of the owner is the only signal a requestor can get.
++- (void) observeSelectionOwner {
++    if (_typeToOwner != nil)
++        // We own the selection, so what we hold is the answer.
++        return;
++
++    Window owner = XGetSelectionOwner(_display, _selectionName);
++    if (owner == _remoteOwner)
++        return;
++
++    _remoteOwner = owner;
++    [_remoteTypes release];
++    _remoteTypes = nil;
++    // Whatever the previous owner held is gone, which is a change as far as a
++    // caller watching -changeCount is concerned.
++    _changeCount++;
++}
++
++- (NSArray<NSPasteboardType> *) remoteTypes {
++    [self observeSelectionOwner];
++    if (_remoteTypes != nil)
++        return [[_remoteTypes copy] autorelease];
++
++    NSMutableArray *types = [NSMutableArray array];
++
++    // Nothing owns the selection, so no TARGETS reply is ever coming and asking
++    // for one would block the caller for the whole timeout.
++    NSData *targets = nil;
++    if (_remoteOwner != None) {
++        NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate]
++                + SelectionTimeout;
++        targets = [self receiveDataForTarget: _targetsAtom format: 32
++                                     deadline: deadline];
++    }
++    if (targets != nil) {
++        NSArray *metaTargets = @[
++            @"TARGETS", @"TIMESTAMP", @"MULTIPLE", @"SAVE_TARGETS", @"DELETE"
++        ];
++        // A 32-format property holds 32-bit items, one per atom.
++        const uint32_t *atoms = (const uint32_t *) [targets bytes];
++        for (size_t i = 0; i * sizeof(uint32_t) < [targets length]; i++) {
++            if (atoms[i] == None)
++                continue;
++            char *rawTarget = XGetAtomName(_display, atoms[i]);
++            if (rawTarget == NULL)
++                continue;
++            NSString *target = [NSString stringWithUTF8String: rawTarget];
++            XFree(rawTarget);
++            // The meta targets name a conversion mode, not a flavour.
++            if (target == nil || [metaTargets containsObject: target])
++                continue;
++
++            NSPasteboardType type = [X11Pasteboard typeForTarget: target];
++            if (![types containsObject: type])
++                [types addObject: type];
++        }
++    }
++
++    // Only a real answer is worth remembering: an owner that stayed silent this
++    // time may answer the next.
++    if (targets != nil || _remoteOwner == None)
++        _remoteTypes = [types copy];
++
++    return types;
++}
++
+ - (NSArray<NSPasteboardType> *) types {
+-    return [[_typeToData allKeys]
+-            arrayByAddingObjectsFromArray: [_typeToOwner allKeys]];
++    if (_typeToOwner != nil)
++        return [self localTypes];
++
++    return [self remoteTypes];
  }
  
  - (void) selectionNotify: (XSelectionEvent *) event {
-+    if (_selectionNotifyResult != WAITING)
+-    if (event->property == None) {
+-        _selectionNotifyResult = NONE;
+-    } else {
+-        _selectionNotifyResult = SUCCESS;
+-    }
++    // The reply to a request we are waiting for is the only one that says so.
++    if (event->selection != _selectionName || event->target != _awaitingTarget)
 +        return;
-     if (event->property == None) {
-         _selectionNotifyResult = NONE;
-     } else {
++
++    _selectionNotifyResult = event->property == _receivingProperty
++            ? SUCCESS : NONE;
+ }
+ 
+ - (void) selectionRequest: (XSelectionRequestEvent *) event {
+@@ -272,7 +670,7 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+       re->requestor = event->requestor;
+       re->selection = event->selection;
+       re->target = event->target;
+-      re->property = success ? event->property : None;
++      re->property = success ? ((event->property == None) ? event->target : event->property) : None;
+       re->time = event->time;
+       XSendEvent(_display, event->requestor, True, NoEventMask, &replyEvent);
+       XFlush(_display);
+@@ -284,17 +682,27 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+     }
+ 
+     char *rawTarget = XGetAtomName(_display, event->target);
++    if (rawTarget == NULL) {
++        // A client can name an atom that does not exist. +stringWithUTF8String: raises on
++        // NULL, so a bogus target in a SelectionRequest would abort the process.
++        reply(NO);
++        return;
++    }
+     NSString *target = [NSString stringWithUTF8String: rawTarget];
+     XFree(rawTarget);
+ 
+     if ([target isEqual: @"TARGETS"]) {
+-        NSArray<NSPasteboardType> *types = [self types];
+-        size_t count = 1;
++        // Only what we hold can be served; asking the current owner instead
++        // would nest one selection request inside another client's.
++        NSArray<NSPasteboardType> *types = [self localTypes];
++        size_t count = 2; // TARGETS + TIMESTAMP
+         for (NSPasteboardType type in types) {
+             NSArray<NSString *> *ts = [X11Pasteboard targetsForType: type];
+             count += [ts count];
+         }
+-        Atom targets[count];
++        // Xlib takes format-32 data as one long per element, so a uint32_t buffer is
++        // read at twice its size: every other atom, then half the reply off the stack.
++        unsigned long targets[count];
+         size_t i = 0;
+         for (NSPasteboardType type in types) {
+             NSArray<NSString *> *ts = [X11Pasteboard targetsForType: type];
+@@ -303,14 +711,33 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+             }
+         }
+         targets[i++] = event->target; // TARGETS itself
++        targets[i++] = XInternAtom(_display, "TIMESTAMP", False);
+ 
+-        XChangeProperty(_display, event->requestor, event->property,
+-                        event->target, 32, PropModeReplace,
++        Atom targetProperty = (event->property == None) ? event->target : event->property;
++        XChangeProperty(_display, event->requestor, targetProperty,
++                        XA_ATOM, 32, PropModeReplace,
+                         (unsigned char *) targets, count);
+         reply(YES);
+         return;
+     }
+ 
++    if ([target isEqual: @"TIMESTAMP"]) {
++        // ICCCM 2.6.2: TIMESTAMP returns the timestamp used to acquire the selection.
++        Time timestamp = _ownershipTime ? _ownershipTime : (event->time ? event->time : CurrentTime);
++        Atom targetProperty = (event->property == None) ? event->target : event->property;
++        XChangeProperty(_display, event->requestor, targetProperty,
++                        XA_INTEGER, 32, PropModeReplace,
++                        (unsigned char *) &timestamp, 1);
++        reply(YES);
++        return;
++    }
++
++    if ([target isEqual: @"SAVE_TARGETS"]) {
++        // TODO: implement clipboard persistence via SAVE_TARGETS for clipboard managers
++        reply(YES);
++        return;
++    }
++
+     NSPasteboardType type = [X11Pasteboard typeForTarget: target];
+ 
+     id<NSPasteboardTypeOwner> owner = _typeToOwner[type];
+@@ -322,16 +749,96 @@ static NSMutableDictionary<NSPasteboardName, X11Pasteboard *> *nameToPboard;
+         return;
+     }
+ 
+-    // TODO: INCR
++    if ([data length] > MaximumPropertyBytes(_display)) {
++        // ICCCM 2.7.2: more than fits in one property write, so hand it over as
++        // INCR. The marker and the reply go out now; -propertyNotify: paces the
++        // chunks from the requestor's acknowledgements, so nothing here waits on
++        // the peer.
++        [self startIncrementalTransferForRequest: event data: data];
++        reply(YES);
++        return;
++    }
+ 
+-    XChangeProperty(_display, event->requestor, event->property, event->target,
++    Atom targetProperty = (event->property == None) ? event->target : event->property;
++    if (targetProperty == None) {
++        reply(NO);
++        return;
++    }
++    XChangeProperty(_display, event->requestor, targetProperty, event->target,
+                     8, PropModeReplace, [data bytes], [data length]);
+ 
+     reply(YES);
+ }
+ 
+ - (void) propertyNotify: (XPropertyEvent *) event {
+-    // TODO
++    // Only a write by the owner counts. Our own deletes generate notifications
++    // too, and they are the requestor's half of the handshake, not a chunk.
++    if (_readingProperty && event->window == _window
++            && event->atom == _receivingProperty
++            && event->state == PropertyNewValue)
++        _propertyWritten = YES;
++
++    // ICCCM paces an incremental transfer with property deletions: the receiver
++    // reads a chunk and deletes the property to ask for the next one. The owner
++    // learns the receiver is ready from that deletion alone.
++    NSNumber *requestor = [NSNumber numberWithUnsignedLong: event->window];
++    X11IncrTransfer *transfer = _incrTransfers[requestor];
++    if (transfer == nil || event->state != PropertyDelete ||
++        transfer->_property != event->atom)
++        return;
++
++    [_incrTransfers removeObjectForKey: requestor];
++    NSUInteger left = [transfer->_data length] - transfer->_offset;
++    NSUInteger chunk = left > X11IncrChunkSize ? X11IncrChunkSize : left;
++    if (chunk == 0) {
++        // The receiver has read everything there was, so the transfer ends with a
++        // zero-length write. Deleting the property instead would be
++        // indistinguishable from the receiver asking for another chunk, and a
++        // receiver would wait for data that never comes.
++        XChangeProperty(_display, event->window, event->atom, transfer->_type, 8,
++                        PropModeReplace, NULL, 0);
++    } else {
++        XChangeProperty(_display, event->window, event->atom, transfer->_type, 8,
++                        PropModeReplace, [transfer->_data bytes] + transfer->_offset,
++                        chunk);
++    }
++    XFlush(_display);
++    [transfer release];
++}
++
++// Start handing a selection over as INCR, because it is larger than one property
++// write. The continuation already lives in -propertyNotify:, keyed by the
++// requestor's window; this only has to write the INCR marker the requestor is
++// waiting for and subscribe to the deletions that pace it.
++- (void) startIncrementalTransferForRequest: (XSelectionRequestEvent *) event
++                                       data: (NSData *) data {
++    // ICCCM 2.7.2: the owner writes the property with type INCR and the total
++    // length as its value, and the requestor then deletes the property to say it
++    // is ready for a chunk. The length is what lets the requestor size its read,
++    // so it is the payload here, not the atom.
++    unsigned long length = (unsigned long) [data length];
++    XChangeProperty(_display, event->requestor, event->property, _incrAtom, 32,
++                    PropModeReplace, (unsigned char *) &length, 1);
++
++    // Deletions arrive as PropertyNotify on the requestor's window, which we do
++    // not otherwise select for: it belongs to another client.
++    XSelectInput(_display, event->requestor, PropertyChangeMask);
++
++    NSNumber *requestor = [NSNumber numberWithUnsignedLong: event->requestor];
++    _incrTransfers[requestor] =
++            [[[X11IncrTransfer alloc] initWithProperty: event->property
++                                                   type: event->target
++                                                   data: data] autorelease];
++
++    XFlush(_display);
++}
++
++- (Window) windowHandle {
++    return _window;
++}
++
++- (Atom) selectionAtom {
++    return _selectionName;
+ }
+ 
+ - (id) delegate {
 diff --git a/AppKit/X11.backend/X11SubWindow.m b/AppKit/X11.backend/X11SubWindow.m
 index 738ab45701e983fb80f930fa696fb2037fffba37..c1aca1c4dafbfef0095725403099e3e572eddc79 100644
 --- a/AppKit/X11.backend/X11SubWindow.m
@@ -16622,10 +17634,25 @@ index 9012c259fafd9ef5565ad4901b5969d25b23a19d..7fed1286866594a7f1228d83b9b08919
  
  @interface NSSharingServicePicker : NSObject
 diff --git a/AppKit/include/AppKit/NSSound.h b/AppKit/include/AppKit/NSSound.h
-index bc7ff52aeb3f9b41f9563cda8478f2e40563a41b..cbcf96caee3f26ce50edc95ca25236adf8deb438 100644
+index bc7ff52ae..d5f346b1b 100644
 --- a/AppKit/include/AppKit/NSSound.h
 +++ b/AppKit/include/AppKit/NSSound.h
-@@ -31,6 +31,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -19,9 +19,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <Foundation/NSBundle.h>
+ 
++@protocol NSSoundDelegate;
++
+ @interface NSSound : NSObject {
+ }
+ 
++// The delegate is notified when playback finishes. It is not retained.
++@property(nonatomic, assign) id<NSSoundDelegate> delegate;
++
+ + (NSArray *) soundUnfilteredFileTypes;
+ 
+ + (NSSound *) soundNamed: (NSString *) name;
+@@ -31,6 +36,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  - (id) initWithContentsOfURL: (NSURL *) url byReference: (BOOL) byReference;
  - (BOOL) setName: (NSString *) name;
  
@@ -16634,6 +17661,15 @@ index bc7ff52aeb3f9b41f9563cda8478f2e40563a41b..cbcf96caee3f26ce50edc95ca25236ad
  - (BOOL) play;
  - (BOOL) pause;
  - (BOOL) resume;
+@@ -44,6 +51,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ @protocol NSSoundDelegate <NSObject>
+ 
+-// TODO
++@optional
++- (void) sound: (NSSound *) sound didFinishPlaying: (BOOL) successfully;
+ 
+ @end
 diff --git a/AppKit/include/AppKit/NSSplitViewController.h b/AppKit/include/AppKit/NSSplitViewController.h
 index 8049e8217b949108f1de5b791f15d95a4999b56d..957ee17f56384209d27e5716d2e5c8ff7c053b4f 100644
 --- a/AppKit/include/AppKit/NSSplitViewController.h
@@ -17293,7 +18329,7 @@ index 6cc1b50c6d634c1bc874ff8e505db864099ffe72..38f961faf79cae4dd5598d32b509b76a
  - (void) setDelegate: (id<NSToolbarDelegate>) delegate;
  - (void) setVisible: (BOOL) flag;
 diff --git a/AppKit/include/AppKit/NSToolbarItem.h b/AppKit/include/AppKit/NSToolbarItem.h
-index 223c0a2e5cd2a3d1eb7df5be4b62166b41e942d3..95f6630ba1dace6668c06d1144e61bee16e34b8d 100644
+index 223c0a2e5..88eeebb6b 100644
 --- a/AppKit/include/AppKit/NSToolbarItem.h
 +++ b/AppKit/include/AppKit/NSToolbarItem.h
 @@ -39,6 +39,7 @@ APPKIT_EXPORT const NSToolbarItemIdentifier
@@ -17313,6 +18349,20 @@ index 223c0a2e5cd2a3d1eb7df5be4b62166b41e942d3..95f6630ba1dace6668c06d1144e61bee
      NSInteger _visibilityPriority;
      BOOL _autovalidates;
      BOOL _isEnabled;
+@@ -108,6 +111,13 @@ APPKIT_EXPORT const NSToolbarItemIdentifier NSToolbarSpaceItemIdentifier;
+ 
+ @end
+ 
++// A controller that validates the toolbar items it owns. AppKit sends
++// -validateToolbarItem: to the item's target (or to the toolbar delegate) when
++// the toolbar is about to be displayed.
++@protocol NSToolbarItemValidation <NSObject>
++- (BOOL) validateToolbarItem: (NSToolbarItem *) item;
++@end
++
+ @interface NSObject (NSToolbarItem_validation)
+ - (BOOL) validateToolbarItem: (NSToolbarItem *) item;
+ @end
 diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
 index edb456272c4baf4148106aadd5dc949fb037ce1b..2054d83f2d1ae14c56f2d873705be26552965875 100644
 --- a/AppKit/include/AppKit/NSView.h
@@ -19505,7 +20555,7 @@ index f4b389e1eeecab6d34ee594819ec129ed43a467a..6c1524262706bfeb3dfa328f18c53369
 +	target_link_options(Onyx2D_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/Onyx2D/O2Context_builtin.m b/Onyx2D/O2Context_builtin.m
-index 0d6a3262466d6c7c5c202822adda18c858805fef..3666cb9ec843c9f3fffd9fa0bed8f5a960ad6add 100644
+index 0d6a32624..4fe794ea0 100644
 --- a/Onyx2D/O2Context_builtin.m
 +++ b/Onyx2D/O2Context_builtin.m
 @@ -23,6 +23,7 @@
@@ -19549,7 +20599,94 @@ index 0d6a3262466d6c7c5c202822adda18c858805fef..3666cb9ec843c9f3fffd9fa0bed8f5a9
  - (O2Size) size {
      return O2SizeMake(O2ImageGetWidth(_surface), O2ImageGetHeight(_surface));
  }
-@@ -1013,6 +1040,19 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
+@@ -404,6 +431,86 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
+ #endif
+ }
+ 
++// A coordinate as a whole device pixel, clamped far beyond any surface so that
++// a huge value cannot overflow; NO for NaN.
++static BOOL copyBitsPixel(O2Float value, long *pixel) {
++    if (isnan(value))
++        return NO;
++    *pixel = lround(MAX(MIN(value, (O2Float) 1e9), (O2Float) -1e9));
++    return YES;
++}
++
++// What NSCopyBits and so -[NSView scrollRect:by:] ask for: the pixels of rect
++// are copied to the rectangle of the same size at point, both in user space,
++// by whole device pixels (the offset is rounded to them). What would land off
++// the surface is left out; the clip is not consulted. The rectangle is taken in
++// the context's current state: Darling keeps no graphics state under the number
++// gState, so the documented source state cannot be looked up. A rotation other
++// than a quarter turn moves the device bounding box of rect.
++- (void) copyBitsInRect: (O2Rect) rect
++                toPoint: (O2Point) point
++                 gState: (int) gState
++{
++    O2Surface *surface = [_layerStack count] > 0
++            ? O2LayerGetSurface([_layerStack lastObject])
++            : _surface;
++    O2AffineTransform toDevice = O2ContextGetUserSpaceToDeviceSpaceTransform(self);
++    uint8_t *pixels = O2SurfaceGetPixelBytes(surface);
++    size_t bitsPerPixel = O2ImageGetBitsPerPixel((O2ImageRef) surface);
++
++    if (pixels == NULL || bitsPerPixel == 0 || bitsPerPixel % 8 != 0)
++        return;
++
++    size_t bytesPerPixel = bitsPerPixel / 8;
++    size_t bytesPerRow = O2SurfaceGetBytesPerRow(surface);
++    long width = (long) O2ImageGetWidth((O2ImageRef) surface);
++    long height = (long) O2ImageGetHeight((O2ImageRef) surface);
++
++    // the device box of rect, and the offset as the linear part of the
++    // transform makes it
++    O2Point corners[4] = {
++        O2PointApplyAffineTransform(O2PointMake(O2RectGetMinX(rect), O2RectGetMinY(rect)), toDevice),
++        O2PointApplyAffineTransform(O2PointMake(O2RectGetMaxX(rect), O2RectGetMinY(rect)), toDevice),
++        O2PointApplyAffineTransform(O2PointMake(O2RectGetMaxX(rect), O2RectGetMaxY(rect)), toDevice),
++        O2PointApplyAffineTransform(O2PointMake(O2RectGetMinX(rect), O2RectGetMaxY(rect)), toDevice),
++    };
++    O2Float minX = corners[0].x, maxX = corners[0].x;
++    O2Float minY = corners[0].y, maxY = corners[0].y;
++    for (int i = 1; i < 4; i++) {
++        minX = fmin(minX, corners[i].x);
++        maxX = fmax(maxX, corners[i].x);
++        minY = fmin(minY, corners[i].y);
++        maxY = fmax(maxY, corners[i].y);
++    }
++    O2Float offsetX = point.x - rect.origin.x, offsetY = point.y - rect.origin.y;
++    long left, right, top, bottom, dx, dy;
++
++    if (!copyBitsPixel(minX, &left) || !copyBitsPixel(maxX, &right) ||
++        !copyBitsPixel(minY, &top) || !copyBitsPixel(maxY, &bottom) ||
++        !copyBitsPixel(toDevice.a * offsetX + toDevice.c * offsetY, &dx) ||
++        !copyBitsPixel(toDevice.b * offsetX + toDevice.d * offsetY, &dy))
++        return;
++
++    if (dx == 0 && dy == 0)
++        return;
++
++    // the pixels of the box that exist and land on the surface
++    long fromLeft = MAX(MAX(left, 0L), -dx), fromRight = MIN(MIN(right, width), width - dx);
++    long fromTop = MAX(MAX(top, 0L), -dy), fromBottom = MIN(MIN(bottom, height), height - dy);
++
++    if (fromLeft >= fromRight || fromTop >= fromBottom)
++        return;
++
++    // rows are copied in the order that never reads one already written
++    for (long i = 0; i < fromBottom - fromTop; i++) {
++        long row = dy > 0 ? fromBottom - 1 - i : fromTop + i;
++
++        memmove(pixels + (row + dy) * bytesPerRow + (fromLeft + dx) * bytesPerPixel,
++                pixels + row * bytesPerRow + fromLeft * bytesPerPixel,
++                (fromRight - fromLeft) * bytesPerPixel);
++    }
++}
++
+ - (void) drawShading: (O2Shading *) shading {
+     O2GState *gState = O2ContextCurrentGState(self);
+     O2ClipState *clipState = O2GStateClipState(gState);
+@@ -1013,6 +1120,19 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
      int totalActiveVerticalEdgesFullCoverage = 0;
  
      for (scany = self->_vpy; scany < ylimit; scany++) {
@@ -22410,3 +23547,109 @@ index e1112f401a070e33afcf40aba492f70aa36a9d5b..f141725445be2392bbbaca7b08949b64
  
  #ifdef __OBJC__
  @interface CGWindow : NSObject
+diff --git a/AppKit/NSClipView.m b/AppKit/NSClipView.m
+index 187d0e0c6..cf1d5b9d7 100644
+--- a/AppKit/NSClipView.m
++++ b/AppKit/NSClipView.m
+@@ -65,6 +65,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ - initWithFrame: (NSRect) frame {
+     [super initWithFrame: frame];
+     _backgroundColor = [[NSColor controlBackgroundColor] retain];
++    _copiesOnScroll = YES;
+     _drawsBackground = YES;
+     return self;
+ }
+@@ -218,8 +219,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     }
+ }
+ 
++static BOOL hasOverlappingSiblingAbove(NSView *view) {
++    NSRect visible = [view visibleRect];
++    for (NSView *v = view; [v superview] != nil; v = [v superview]) {
++        NSView *superview = [v superview];
++        NSArray *siblings = [superview subviews];
++        NSUInteger idx = [siblings indexOfObjectIdenticalTo: v];
++        if (idx == NSNotFound)
++            continue;
++        NSRect rectInSuper = [view convertRect: visible toView: superview];
++        for (NSUInteger i = idx + 1; i < [siblings count]; i++) {
++            NSView *sib = [siblings objectAtIndex: i];
++            if (![sib isHidden] && NSIntersectsRect(rectInSuper, [sib frame]))
++                return YES;
++        }
++    }
++    return NO;
++}
++
+ - (BOOL) isOpaque {
+-    return _drawsBackground && [_backgroundColor alphaComponent] >= 1.;
++    return _drawsBackground && ![[_backgroundColor colorSpaceName] isEqualToString: NSPatternColorSpace] && [_backgroundColor alphaComponent] >= 1.;
+ }
+ 
+ - (BOOL) isFlipped {
+@@ -291,8 +310,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     point = [self constrainScrollPoint: point];
+     // Not need for more work and a full redislay if we don't really scroll
+     if (!NSEqualPoints(point, _bounds.origin)) {
++        NSRect oldBounds = _bounds;
++        NSRect oldVisible = [self visibleRect];
++        CGFloat dx = oldBounds.origin.x - point.x;
++        CGFloat dy = oldBounds.origin.y - point.y;
++        NSRect newBounds = NSMakeRect(point.x, point.y, oldBounds.size.width, oldBounds.size.height);
++        NSRect newVisible = NSMakeRect(oldVisible.origin.x - dx, oldVisible.origin.y - dy,
++                                       oldVisible.size.width, oldVisible.size.height);
++        NSRect overlap = NSIntersectionRect(oldVisible, newVisible);
++        BOOL didCopy = NO;
++
++        if (_copiesOnScroll &&
++            _layer == nil &&
++            !NSIsEmptyRect(overlap) &&
++            ![self needsDisplay] &&
++            dx == floor(dx) && dy == floor(dy) &&
++            NSEqualSizes(oldBounds.size, _frame.size) &&
++            ([self isOpaque] || ([[self documentView] isOpaque] && NSContainsRect([_docView frame], overlap))) &&
++            !hasOverlappingSiblingAbove(self) &&
++            [self canDraw]) {
++            [self scrollRect: overlap by: NSMakeSize(dx, dy)];
++            didCopy = YES;
++        }
++
+         [self setBoundsOrigin: point];
+-        [self setNeedsDisplay: YES];
++
++        if (didCopy) {
++            if (point.y > oldBounds.origin.y) {
++                NSRect strip = NSMakeRect(newVisible.origin.x, NSMaxY(oldVisible),
++                                          newVisible.size.width, point.y - oldBounds.origin.y);
++                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
++            } else if (point.y < oldBounds.origin.y) {
++                NSRect strip = NSMakeRect(newVisible.origin.x, newVisible.origin.y,
++                                          newVisible.size.width, oldBounds.origin.y - point.y);
++                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
++            }
++            if (point.x > oldBounds.origin.x) {
++                NSRect strip = NSMakeRect(NSMaxX(oldVisible), newVisible.origin.y,
++                                          point.x - oldBounds.origin.x, newVisible.size.height);
++                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
++            } else if (point.x < oldBounds.origin.x) {
++                NSRect strip = NSMakeRect(newVisible.origin.x, newVisible.origin.y,
++                                          oldBounds.origin.x - point.x, newVisible.size.height);
++                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
++            }
++        } else {
++            [self setNeedsDisplay: YES];
++        }
+ 
+         if ([[self superview] isKindOfClass: [NSScrollView class]])
+             [[self superview] reflectScrolledClipView: self];
+diff --git a/AppKit/include/AppKit/NSCIImageRep.h b/AppKit/include/AppKit/NSCIImageRep.h
+index 7c5c817a0..95455f853 100644
+--- a/AppKit/include/AppKit/NSCIImageRep.h
++++ b/AppKit/include/AppKit/NSCIImageRep.h
+@@ -1,5 +1,5 @@
+ #import <AppKit/NSImageRep.h>
+-#import <QuartzCore/CIImage.h>
++#import <QuartzCore/CoreImage.h>
+ 
+ @class NSBitmapImageRep;
+ 

@@ -447,6 +447,8 @@ add_framework(CoreImage
         system
         objc
         Foundation
+        CoreGraphics
+        CoreVideo
 )
 
 if (BUILD_TARGET_ARM64)
