@@ -548,46 +548,6 @@ void* CMByteStreamWriteBlockBuffer(void) {
     return NULL;
 }
 
-void* CMClockConvertHostTimeToSystemUnits(void) {
-    if (verbose) puts("STUB: CMClockConvertHostTimeToSystemUnits called");
-    return NULL;
-}
-
-void* CMClockGetAnchorTime(void) {
-    if (verbose) puts("STUB: CMClockGetAnchorTime called");
-    return NULL;
-}
-
-void* CMClockGetHostTimeClock(void) {
-    if (verbose) puts("STUB: CMClockGetHostTimeClock called");
-    return NULL;
-}
-
-void* CMClockGetTime(void) {
-    if (verbose) puts("STUB: CMClockGetTime called");
-    return NULL;
-}
-
-void* CMClockGetTypeID(void) {
-    if (verbose) puts("STUB: CMClockGetTypeID called");
-    return NULL;
-}
-
-void* CMClockInvalidate(void) {
-    if (verbose) puts("STUB: CMClockInvalidate called");
-    return NULL;
-}
-
-void* CMClockMakeHostTimeFromSystemUnits(void) {
-    if (verbose) puts("STUB: CMClockMakeHostTimeFromSystemUnits called");
-    return NULL;
-}
-
-void* CMClockMightDrift(void) {
-    if (verbose) puts("STUB: CMClockMightDrift called");
-    return NULL;
-}
-
 void* CMClosedCaptionFormatDescriptionCopyAsBigEndianClosedCaptionDescriptionBlockBuffer(void) {
     if (verbose) puts("STUB: CMClosedCaptionFormatDescriptionCopyAsBigEndianClosedCaptionDescriptionBlockBuffer called");
     return NULL;
@@ -1223,31 +1183,6 @@ void* CMSwapHostEndianTimeCodeDescriptionToBig(void) {
     return NULL;
 }
 
-void* CMSyncConvertTime(void) {
-    if (verbose) puts("STUB: CMSyncConvertTime called");
-    return NULL;
-}
-
-void* CMSyncGetRelativeRate(void) {
-    if (verbose) puts("STUB: CMSyncGetRelativeRate called");
-    return NULL;
-}
-
-void* CMSyncGetRelativeRateAndAnchorTime(void) {
-    if (verbose) puts("STUB: CMSyncGetRelativeRateAndAnchorTime called");
-    return NULL;
-}
-
-void* CMSyncGetTime(void) {
-    if (verbose) puts("STUB: CMSyncGetTime called");
-    return NULL;
-}
-
-void* CMSyncMightDrift(void) {
-    if (verbose) puts("STUB: CMSyncMightDrift called");
-    return NULL;
-}
-
 void* CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer(void) {
     if (verbose) puts("STUB: CMTextFormatDescriptionCopyAsBigEndianTextDescriptionBlockBuffer called");
     return NULL;
@@ -1285,16 +1220,6 @@ void* CMTextFormatDescriptionGetFontName(void) {
 
 void* CMTextFormatDescriptionGetJustification(void) {
     if (verbose) puts("STUB: CMTextFormatDescriptionGetJustification called");
-    return NULL;
-}
-
-void* CMTimeAbsoluteValue(void) {
-    if (verbose) puts("STUB: CMTimeAbsoluteValue called");
-    return NULL;
-}
-
-void* CMTimeAdd(void) {
-    if (verbose) puts("STUB: CMTimeAdd called");
     return NULL;
 }
 
@@ -1338,23 +1263,8 @@ void* CMTimeCodeFormatDescriptionGetTimeCodeFlags(void) {
     return NULL;
 }
 
-void* CMTimeCompare(void) {
-    if (verbose) puts("STUB: CMTimeCompare called");
-    return NULL;
-}
-
-void* CMTimeConvertScale(void) {
-    if (verbose) puts("STUB: CMTimeConvertScale called");
-    return NULL;
-}
-
 void* CMTimeCopyAsCVBufferTimeDictionary(void) {
     if (verbose) puts("STUB: CMTimeCopyAsCVBufferTimeDictionary called");
-    return NULL;
-}
-
-void* CMTimeCopyAsDictionary(void) {
-    if (verbose) puts("STUB: CMTimeCopyAsDictionary called");
     return NULL;
 }
 
@@ -1365,11 +1275,6 @@ void* CMTimeCopyDescription(void) {
 
 void* CMTimeMakeFromCVBufferTimeDictionary(void) {
     if (verbose) puts("STUB: CMTimeMakeFromCVBufferTimeDictionary called");
-    return NULL;
-}
-
-void* CMTimeMakeFromDictionary(void) {
-    if (verbose) puts("STUB: CMTimeMakeFromDictionary called");
     return NULL;
 }
 
@@ -1410,21 +1315,6 @@ void* CMTimeMappingMakeFromDictionary(void) {
 
 void* CMTimeMappingShow(void) {
     if (verbose) puts("STUB: CMTimeMappingShow called");
-    return NULL;
-}
-
-void* CMTimeMaximum(void) {
-    if (verbose) puts("STUB: CMTimeMaximum called");
-    return NULL;
-}
-
-void* CMTimeMinimum(void) {
-    if (verbose) puts("STUB: CMTimeMinimum called");
-    return NULL;
-}
-
-void* CMTimeMultiply(void) {
-    if (verbose) puts("STUB: CMTimeMultiply called");
     return NULL;
 }
 
@@ -1503,11 +1393,6 @@ void* CMTimeShow(void) {
     return NULL;
 }
 
-void* CMTimeSubtract(void) {
-    if (verbose) puts("STUB: CMTimeSubtract called");
-    return NULL;
-}
-
 void* CMTimeSyncClockCreateForSystemDomainClockIdentifier(void) {
     if (verbose) puts("STUB: CMTimeSyncClockCreateForSystemDomainClockIdentifier called");
     return NULL;
@@ -1523,93 +1408,13 @@ void* CMTimebaseAddTimerDispatchSource(void) {
     return NULL;
 }
 
-void* CMTimebaseCopyMaster(void) {
-    if (verbose) puts("STUB: CMTimebaseCopyMaster called");
-    return NULL;
-}
-
-void* CMTimebaseCopyMasterClock(void) {
-    if (verbose) puts("STUB: CMTimebaseCopyMasterClock called");
-    return NULL;
-}
-
-void* CMTimebaseCopyMasterTimebase(void) {
-    if (verbose) puts("STUB: CMTimebaseCopyMasterTimebase called");
-    return NULL;
-}
-
-void* CMTimebaseCopyUltimateMasterClock(void) {
-    if (verbose) puts("STUB: CMTimebaseCopyUltimateMasterClock called");
-    return NULL;
-}
-
 void* CMTimebaseCreateReadOnlyTimebase(void) {
     if (verbose) puts("STUB: CMTimebaseCreateReadOnlyTimebase called");
     return NULL;
 }
 
-void* CMTimebaseCreateWithMasterClock(void) {
-    if (verbose) puts("STUB: CMTimebaseCreateWithMasterClock called");
-    return NULL;
-}
-
-void* CMTimebaseCreateWithMasterTimebase(void) {
-    if (verbose) puts("STUB: CMTimebaseCreateWithMasterTimebase called");
-    return NULL;
-}
-
-void* CMTimebaseGetEffectiveRate(void) {
-    if (verbose) puts("STUB: CMTimebaseGetEffectiveRate called");
-    return NULL;
-}
-
-void* CMTimebaseGetMaster(void) {
-    if (verbose) puts("STUB: CMTimebaseGetMaster called");
-    return NULL;
-}
-
-void* CMTimebaseGetMasterClock(void) {
-    if (verbose) puts("STUB: CMTimebaseGetMasterClock called");
-    return NULL;
-}
-
-void* CMTimebaseGetMasterTimebase(void) {
-    if (verbose) puts("STUB: CMTimebaseGetMasterTimebase called");
-    return NULL;
-}
-
-void* CMTimebaseGetRate(void) {
-    if (verbose) puts("STUB: CMTimebaseGetRate called");
-    return NULL;
-}
-
-void* CMTimebaseGetTime(void) {
-    if (verbose) puts("STUB: CMTimebaseGetTime called");
-    return NULL;
-}
-
-void* CMTimebaseGetTimeAndRate(void) {
-    if (verbose) puts("STUB: CMTimebaseGetTimeAndRate called");
-    return NULL;
-}
-
 void* CMTimebaseGetTimeClampedAboveAnchorTime(void) {
     if (verbose) puts("STUB: CMTimebaseGetTimeClampedAboveAnchorTime called");
-    return NULL;
-}
-
-void* CMTimebaseGetTimeWithTimeScale(void) {
-    if (verbose) puts("STUB: CMTimebaseGetTimeWithTimeScale called");
-    return NULL;
-}
-
-void* CMTimebaseGetTypeID(void) {
-    if (verbose) puts("STUB: CMTimebaseGetTypeID called");
-    return NULL;
-}
-
-void* CMTimebaseGetUltimateMasterClock(void) {
-    if (verbose) puts("STUB: CMTimebaseGetUltimateMasterClock called");
     return NULL;
 }
 
@@ -1628,11 +1433,6 @@ void* CMTimebaseRemoveTimerDispatchSource(void) {
     return NULL;
 }
 
-void* CMTimebaseSetAnchorTime(void) {
-    if (verbose) puts("STUB: CMTimebaseSetAnchorTime called");
-    return NULL;
-}
-
 void* CMTimebaseSetMasterClock(void) {
     if (verbose) puts("STUB: CMTimebaseSetMasterClock called");
     return NULL;
@@ -1643,23 +1443,8 @@ void* CMTimebaseSetMasterTimebase(void) {
     return NULL;
 }
 
-void* CMTimebaseSetRate(void) {
-    if (verbose) puts("STUB: CMTimebaseSetRate called");
-    return NULL;
-}
-
-void* CMTimebaseSetRateAndAnchorTime(void) {
-    if (verbose) puts("STUB: CMTimebaseSetRateAndAnchorTime called");
-    return NULL;
-}
-
 void* CMTimebaseSetRateAndAnchorTimeWithFlags(void) {
     if (verbose) puts("STUB: CMTimebaseSetRateAndAnchorTimeWithFlags called");
-    return NULL;
-}
-
-void* CMTimebaseSetTime(void) {
-    if (verbose) puts("STUB: CMTimebaseSetTime called");
     return NULL;
 }
 

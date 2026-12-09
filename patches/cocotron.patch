@@ -198,7 +198,7 @@ index 393a1eb36..de6356c89 100644
 +		"wayland-cursor, xkbcommon and wayland-protocols headers and wayland-scanner)")
 +endif ()
 diff --git a/AppKit/NSAccessibility.m b/AppKit/NSAccessibility.m
-index 39d1b1045..e7f30bf74 100644
+index 39d1b1045..7188340fa 100644
 --- a/AppKit/NSAccessibility.m
 +++ b/AppKit/NSAccessibility.m
 @@ -1,8 +1,50 @@
@@ -276,7 +276,7 @@ index 39d1b1045..e7f30bf74 100644
  NSString *const NSAccessibilityDecrementArrowSubrole =
          @"NSAccessibilityDecrementArrowSubrole";
  NSString *const NSAccessibilityDecrementPageSubrole =
-@@ -618,3 +663,43 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
+@@ -618,3 +663,73 @@ void NSAccessibilityPostNotificationWithUserInfo(id element,
  {
      printf("STUB %s\n", __PRETTY_FUNCTION__);
  }
@@ -320,6 +320,36 @@ index 39d1b1045..e7f30bf74 100644
 +}
 +
 +@end
++
++NSString *NSAccessibilityActionDescription(NSString *action) {
++    if (action == nil)
++        return @"";
++
++    static struct {
++        NSString *const *action;
++        NSString *description;
++    } const descriptions[] = {
++        {&NSAccessibilityCancelAction, @"cancel"},
++        {&NSAccessibilityConfirmAction, @"confirm"},
++        {&NSAccessibilityDecrementAction, @"decrement"},
++        {&NSAccessibilityDeleteAction, @"delete"},
++        {&NSAccessibilityIncrementAction, @"increment"},
++        {&NSAccessibilityPickAction, @"pick"},
++        {&NSAccessibilityPressAction, @"press"},
++        {&NSAccessibilityRaiseAction, @"raise"},
++        {&NSAccessibilityShowAlternateUIAction, @"show alternate items"},
++        {&NSAccessibilityShowDefaultUIAction, @"show default items"},
++        {&NSAccessibilityShowMenuAction, @"show menu"},
++    };
++
++    for (size_t i = 0; i < sizeof(descriptions) / sizeof(descriptions[0]); i++) {
++        if ([action isEqualToString: *descriptions[i].action])
++            return descriptions[i].description;
++    }
++
++    // An action AppKit does not define is described by its own name.
++    return action;
++}
 diff --git a/AppKit/NSAnimation/NSAnimationContext.h b/AppKit/NSAnimation/NSAnimationContext.h
 index 57312c24c63992d47d77d92432077ffa5815dbe7..3d1ce6d71a963e6c7480d4db933ea60b98b9a15b 100644
 --- a/AppKit/NSAnimation/NSAnimationContext.h
@@ -16852,24 +16882,24 @@ index ad1907462e3f6bccc35c78e06b1a2ed4c06a3942..01cbbcbdcecde526c3eab28aed902661
  #import <AppKit/NSTouchBar.h>
  #import <AppKit/NSTouchBarItem.h>
 diff --git a/AppKit/include/AppKit/NSAccessibility.h b/AppKit/include/AppKit/NSAccessibility.h
-index e441489de611cfa28e7b5aefd9ab9ec59bc48113..4b3fb03083273c9f472cd621a4de4edb0db26390 100644
+index e441489de..39d768c51 100644
 --- a/AppKit/include/AppKit/NSAccessibility.h
 +++ b/AppKit/include/AppKit/NSAccessibility.h
 @@ -7,7 +7,7 @@
  APPKIT_EXPORT void NSAccessibilityPostNotification(id element,
                                                     NSString *notification);
- 
+
 -APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(NSString *role,
 +APPKIT_EXPORT NSString *NSAccessibilityRoleDescription(NSString *role,
                                                               NSString *subrole);
- 
+
  APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(id element);
-@@ -18,4 +18,22 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
+@@ -18,4 +18,24 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
  @interface NSObject (NSAccessibility)
  - (NSArray *) accessibilityAttributeNames;
  - accessibilityAttributeValue: (NSString *) attribute;
 +- (BOOL) accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute;
-+@end
+ @end
 +
 +@interface NSAccessibilityCustomAction : NSObject {
 +    NSString *_name;
@@ -16886,7 +16916,9 @@ index e441489de611cfa28e7b5aefd9ab9ec59bc48113..4b3fb03083273c9f472cd621a4de4edb
 +- (instancetype) initWithName: (NSString *) name handler: (BOOL (^)(void)) handler;
 +- (instancetype) initWithName: (NSString *) name target: (id<NSObject>) target selector: (SEL) selector;
 +
- @end
++@end
++
++APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSString *action);
 diff --git a/AppKit/include/AppKit/NSAccessibilityConstants.h b/AppKit/include/AppKit/NSAccessibilityConstants.h
 index 282312de5..fe4366b3f 100644
 --- a/AppKit/include/AppKit/NSAccessibilityConstants.h
