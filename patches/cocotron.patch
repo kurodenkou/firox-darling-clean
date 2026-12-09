@@ -21189,7 +21189,7 @@ index 1ec116205..7e7012297 100644
 +    target_link_options(CoreText_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/CoreText/CTFont.m b/CoreText/CTFont.m
-index 94ddabf9b..cea9fb65b 100644
+index 94ddabf9b..3ecbc1bac 100644
 --- a/CoreText/CTFont.m
 +++ b/CoreText/CTFont.m
 @@ -20,6 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -21232,7 +21232,37 @@ index 94ddabf9b..cea9fb65b 100644
  }
  
  CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
-@@ -99,8 +119,34 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
+@@ -75,8 +95,27 @@ CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
+ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                          const CGAffineTransform *matrix)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    CFDictionaryRef attributes = CTFontDescriptorCopyAttributes(descriptor);
++    if (!attributes)
++        return nil;
++
++    CFStringRef name = CFDictionaryGetValue(attributes, kCTFontNameAttribute);
++    CFNumberRef pointSize = CFDictionaryGetValue(attributes, kCTFontSizeAttribute);
++    CFDataRef matrixData = CFDictionaryGetValue(attributes, kCTFontMatrixAttribute);
++    double descriptorSize;
++    CGAffineTransform descriptorMatrix;
++    if (size == 0 && pointSize && CFGetTypeID(pointSize) == CFNumberGetTypeID()
++        && CFNumberGetValue(pointSize, kCFNumberDoubleType, &descriptorSize))
++        size = descriptorSize;
++    if (!matrix && matrixData && CFGetTypeID(matrixData) == CFDataGetTypeID()
++        && CFDataGetLength(matrixData) == sizeof(descriptorMatrix)) {
++        CFDataGetBytes(matrixData, CFRangeMake(0, sizeof(descriptorMatrix)), (UInt8 *)&descriptorMatrix);
++        matrix = &descriptorMatrix;
++    }
++    CTFontRef font = name && CFGetTypeID(name) == CFStringGetTypeID()
++        ? CTFontCreateWithName(name, size, matrix) : nil;
++    CFRelease(attributes);
++    return font;
+ }
+ 
+ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descriptor, CGFloat size,
+@@ -99,8 +138,34 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
                                           const CGAffineTransform *matrix,
                                           CTFontDescriptorRef attributes)
  {
@@ -21269,7 +21299,7 @@ index 94ddabf9b..cea9fb65b 100644
  }
  
  CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
-@@ -108,7 +154,30 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
+@@ -108,7 +173,30 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
                                               CTFontSymbolicTraits symTraitValue, 
                                               CTFontSymbolicTraits symTraitMask)
  {
@@ -21301,7 +21331,56 @@ index 94ddabf9b..cea9fb65b 100644
      return nil;
  }
  
-@@ -150,20 +219,83 @@ CGFloat CTFontGetSize(CTFontRef self) {
+@@ -134,14 +222,44 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
+ 
+ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!font)
++        return NULL;
++
++    const void *keys[] = {
++        kCTFontNameAttribute, kCTFontSizeAttribute, kCTFontMatrixAttribute, kCTFontTraitsAttribute,
++    };
++    CFMutableDictionaryRef attributes = CFDictionaryCreateMutable(
++        NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
++        CFTypeRef value = CTFontCopyAttribute(font, keys[i]);
++        if (value) {
++            CFDictionarySetValue(attributes, keys[i], value);
++            CFRelease(value);
++        }
++    }
++    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes(attributes);
++    CFRelease(attributes);
++    return descriptor;
+ }
+ 
+ CFTypeRef CTFontCopyAttribute(CTFontRef font, CFStringRef attribute)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+-    return nil;
++    if (!font || !attribute)
++        return NULL;
++
++    if (CFEqual(attribute, kCTFontNameAttribute) || CFEqual(attribute, kCTFontDisplayNameAttribute))
++        return CTFontCopyFullName(font);
++    if (CFEqual(attribute, kCTFontTraitsAttribute))
++        return CTFontCopyTraits(font);
++    if (CFEqual(attribute, kCTFontSizeAttribute)) {
++        double size = CTFontGetSize(font);
++        return CFNumberCreate(NULL, kCFNumberDoubleType, &size);
++    }
++    if (CFEqual(attribute, kCTFontMatrixAttribute)) {
++        CGAffineTransform matrix = CTFontGetMatrix(font);
++        return CFDataCreate(NULL, (const UInt8 *)&matrix, sizeof(matrix));
++    }
++    return NULL;
+ }
+ 
+ CGFloat CTFontGetSize(CTFontRef self) {
+@@ -150,20 +268,83 @@ CGFloat CTFontGetSize(CTFontRef self) {
  
  CGAffineTransform CTFontGetMatrix(CTFontRef font)
  {
@@ -21391,7 +21470,7 @@ index 94ddabf9b..cea9fb65b 100644
  }
  
  CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList)
-@@ -209,8 +341,9 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
+@@ -209,8 +390,9 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
  
  CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font)
  {
@@ -21403,7 +21482,7 @@ index 94ddabf9b..cea9fb65b 100644
  }
  
  CFStringEncoding CTFontGetStringEncoding(CTFontRef font)
-@@ -287,17 +420,40 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
+@@ -287,17 +469,40 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
                                         const CGGlyph *glyphs, CGRect *boundingRects,
                                         CFIndex count)
  {
@@ -21448,7 +21527,7 @@ index 94ddabf9b..cea9fb65b 100644
  
      for (int i = 0; i < count; i++) {
          sum += advances[i].width;
-@@ -347,15 +503,37 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
+@@ -347,15 +552,37 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
  bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
                                    CGGlyph *glyphs, CFIndex count)
  {
@@ -21490,7 +21569,7 @@ index 94ddabf9b..cea9fb65b 100644
  }
  
  CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *positions,
-@@ -367,8 +545,9 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
+@@ -367,8 +594,9 @@ CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *
  
  CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef _Nullable *attributes)
  {
