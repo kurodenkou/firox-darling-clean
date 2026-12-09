@@ -7412,19 +7412,20 @@ index cbabe76f633a02b7ba617b646871707090b0d7a6..07081fefc3f2acd32f4977317bf98872
      NSUnimplementedMethod();
      return NO;
 diff --git a/AppKit/NSSplitView.m b/AppKit/NSSplitView.m
-index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f0d56bcb6 100644
+index 58c95c2567cbf16a5c717370c2e407898f290c6e..8601293cb9c1ea35934786113659c54d47312c88 100644
 --- a/AppKit/NSSplitView.m
 +++ b/AppKit/NSSplitView.m
-@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -26,7 +26,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <AppKit/NSImage.h>
  #import <AppKit/NSRaise.h>
  #import <AppKit/NSSplitView.h>
 +#import <AppKit/NSSplitViewController.h>
-+#import <AppKit/NSWindow-Private.h>
  #import <AppKit/NSWindow.h>
++#import <AppKit/NSWindow-Private.h>
  #import <Foundation/NSKeyedArchiver.h>
  #import <Foundation/NSRaise.h>
-@@ -35,8 +37,17 @@ NSString *const NSSplitViewDidResizeSubviewsNotification =
+ 
+@@ -35,8 +37,96 @@ NSString *const NSSplitViewDidResizeSubviewsNotification =
  NSString *const NSSplitViewWillResizeSubviewsNotification =
          @"NSSplitViewWillResizeSubviewsNotification";
  
@@ -7438,11 +7439,90 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
 +    _splitViewController = controller;
 +}
 +
++- (void) dealloc {
++    [_autosaveName release];
++    [_holdingPriorities release];
++    [super dealloc];
++}
++
++- (NSLayoutPriority) holdingPriorityForSubviewAtIndex: (NSInteger) index {
++    NSValue *key = [NSValue valueWithNonretainedObject: [_subviews objectAtIndex: index]];
++    NSNumber *priority = [_holdingPriorities objectForKey: key];
++    return priority ? [priority floatValue] : 250.0f;
++}
++
++- (void) setHoldingPriority: (NSLayoutPriority) priority forSubviewAtIndex: (NSInteger) index {
++    NSValue *key = [NSValue valueWithNonretainedObject: [_subviews objectAtIndex: index]];
++    if (!_holdingPriorities)
++        _holdingPriorities = [NSMutableDictionary new];
++    [_holdingPriorities setObject: @(priority) forKey: key];
++}
++
++- (void) willRemoveSubview: (NSView *) subview {
++    [_holdingPriorities removeObjectForKey: [NSValue valueWithNonretainedObject: subview]];
++    [super willRemoveSubview: subview];
++}
++
++- (NSString *) autosaveName {
++    return _autosaveName;
++}
++
++- (NSString *) _autosaveKey {
++    return [@"NSSplitView Subview Fractions " stringByAppendingString: _autosaveName];
++}
++
++- (void) _restoreAutosavedLayout {
++    if (![_autosaveName length] || [_subviews count] < 2)
++        return;
++    NSArray *fractions = [[NSUserDefaults standardUserDefaults] arrayForKey: [self _autosaveKey]];
++    if ([fractions count] != [_subviews count])
++        return;
++
++    NSRect bounds = [self bounds];
++    CGFloat extent = _isVertical ? NSWidth(bounds) : NSHeight(bounds);
++    CGFloat divider = [self dividerThickness];
++    CGFloat available = extent - divider * ([_subviews count] - 1);
++    if (available <= 0)
++        return;
++    for (NSNumber *fraction in fractions) {
++        if (![fraction isKindOfClass: [NSNumber class]] ||
++            !([fraction doubleValue] >= 0 && [fraction doubleValue] <= 1))
++            return;
++    }
++
++    NSRect frame = bounds;
++    for (NSUInteger index = 0; index < [_subviews count]; index++) {
++        CGFloat size = available * [fractions[index] doubleValue];
++        if (_isVertical)
++            frame.size.width = size;
++        else
++            frame.size.height = size;
++        [_subviews[index] setFrame: frame];
++        if (_isVertical)
++            frame.origin.x += size + divider;
++        else
++            frame.origin.y += size + divider;
++    }
++    [self setNeedsDisplay: YES];
++}
++
++- (void) setAutosaveName: (NSString *) name {
++    NSString *copy = [name copy];
++    [_autosaveName release];
++    _autosaveName = copy;
++    [self _restoreAutosavedLayout];
++}
++
++- (void) viewDidMoveToWindow {
++    [super viewDidMoveToWindow];
++    if ([self window])
++        [self _restoreAutosavedLayout];
++}
 +
  - (void) encodeWithCoder: (NSCoder *) coder {
      NSUnimplementedMethod();
  }
-@@ -74,6 +85,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+@@ -74,6 +164,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
  }
  
  - (void) _postNoteDidResize {
@@ -7450,7 +7530,7 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
      [[NSNotificationCenter defaultCenter]
              postNotificationName: NSSplitViewDidResizeSubviewsNotification
                            object: self];
-@@ -142,84 +154,48 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+@@ -142,84 +233,78 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
      return _dividerStyle;
  }
  
@@ -7467,14 +7547,32 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
 -    // The available width to the subviews
 -    CGFloat totalWidthAfter =
 -            [self bounds].size.width - [self dividerThickness] * (count - 1);
--
++- (void) _adjustVisibleSubviews {
++    NSRect bounds = [self bounds];
++    CGFloat extent = _isVertical ? NSWidth(bounds) : NSHeight(bounds);
++    if (!(NSWidth(bounds) > 0 && NSHeight(bounds) > 0) || !isfinite(extent))
++        return;
+ 
 -    for (i = 0; i < count; i++) {
 -        NSView *subview = [_subviews objectAtIndex: i];
 -        if ([self isSubviewCollapsed: subview] == NO) {
 -            totalWidthBefore += NSWidth([subview frame]);
--        }
--    }
--
++    NSUInteger visibleCount = 0;
++    NSUInteger sizedCount = 0;
++    CGFloat total = 0;
++    for (NSView *view in _subviews) {
++        if ([self isSubviewCollapsed: view])
++            continue;
++        visibleCount++;
++        CGFloat size = _isVertical ? NSWidth([view frame]) : NSHeight([view frame]);
++        if (isfinite(size) && size > 0) {
++            sizedCount++;
++            total += size;
+         }
+     }
++    if (visibleCount == 0)
++        return;
+ 
 -    CGFloat delta = totalWidthAfter / totalWidthBefore;
 -
 -    NSRect frame = [self bounds];
@@ -7491,7 +7589,29 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
 -
 -            frame.origin.x += NSWidth(frame);
 -            frame.origin.x += [self dividerThickness];
--        }
++    CGFloat divider = [self dividerThickness];
++    CGFloat available = MAX(0, extent - divider * (visibleCount - 1));
++    CGFloat remaining = available;
++    CGFloat defaultWeight = sizedCount ? total / sizedCount : 1;
++    total += defaultWeight * (visibleCount - sizedCount);
++    CGFloat flexibleWeight = total;
++    CGFloat flexibleExtent = available;
++    NSLayoutPriority lowestPriority = INFINITY;
++    if ([_holdingPriorities count]) {
++        flexibleWeight = 0;
++        for (NSUInteger index = 0; index < [_subviews count]; index++) {
++            NSView *view = [_subviews objectAtIndex: index];
++            if ([self isSubviewCollapsed: view])
++                continue;
++            NSLayoutPriority priority = [self holdingPriorityForSubviewAtIndex: index];
++            if (priority < lowestPriority) {
++                lowestPriority = priority;
++                flexibleWeight = 0;
++            }
++            CGFloat oldSize = _isVertical ? NSWidth([view frame]) : NSHeight([view frame]);
++            if (priority == lowestPriority)
++                flexibleWeight += isfinite(oldSize) && oldSize > 0 ? oldSize : defaultWeight;
+         }
 -    }
 -}
 -
@@ -7500,12 +7620,7 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
 -    CGFloat width = NSWidth([self bounds]);
 -
 -    int i, count = [_subviews count];
-+- (void) _adjustVisibleSubviews {
-+    NSRect bounds = [self bounds];
-+    CGFloat extent = _isVertical ? NSWidth(bounds) : NSHeight(bounds);
-+    if (extent <= 0 || !isfinite(extent))
-+        return;
- 
+-
 -    // We've got to figure out how much the delta is between the old and new
 -    // heights and multiply all the heights to the new delta to get them to fit
 -    // (or something like that...) Apple says They resize proportionally
@@ -7518,21 +7633,13 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
 -        if ([self isSubviewCollapsed: subview] == NO) {
 -            NSRect subviewFrame = [subview frame];
 -            totalHeightBefore += NSHeight(subviewFrame);
-+    NSUInteger visible = 0, sized = 0;
-+    CGFloat weight = 0;
-+    for (NSView *pane in _subviews) {
-+        if ([self isSubviewCollapsed: pane])
-+            continue;
-+        visible++;
-+        CGFloat thickness = _isVertical ? NSWidth([pane frame]) : NSHeight([pane frame]);
-+        if (isfinite(thickness) && thickness > 0) {
-+            weight += thickness;
-+            sized++;
++        flexibleExtent = available - (total - flexibleWeight);
++        if (flexibleExtent <= 0 || flexibleWeight <= 0) {
++            flexibleWeight = total;
++            flexibleExtent = available;
          }
      }
-+    if (!visible)
-+        return;
- 
+-
 -    CGFloat delta = totalHeightAfter / totalHeightBefore;
 -
 -    NSRect frame = [self bounds];
@@ -7549,31 +7656,31 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
 -
 -            frame.origin.y += NSHeight(frame);
 -            frame.origin.y += [self dividerThickness];
-+    CGFloat fallback = sized ? weight / sized : 1;
-+    weight += fallback * (visible - sized);
-+    CGFloat divider = [self dividerThickness];
-+    CGFloat remaining = MAX(0, extent - divider * (visible - 1));
-+    CGFloat available = remaining;
 +    NSRect frame = bounds;
-+    for (NSView *pane in _subviews) {
-+        if ([self isSubviewCollapsed: pane])
++    for (NSUInteger index = 0; index < [_subviews count]; index++) {
++        NSView *view = [_subviews objectAtIndex: index];
++        if ([self isSubviewCollapsed: view])
 +            continue;
-+        CGFloat thickness = _isVertical ? NSWidth([pane frame]) : NSHeight([pane frame]);
-+        CGFloat share = isfinite(thickness) && thickness > 0 ? thickness : fallback;
-+        CGFloat size = --visible ? MIN(remaining, floor(available * share / weight)) : remaining;
++        CGFloat oldSize = _isVertical ? NSWidth([view frame]) : NSHeight([view frame]);
++        CGFloat weight = isfinite(oldSize) && oldSize > 0 ? oldSize : defaultWeight;
++        CGFloat preferredSize = flexibleWeight == total || [self holdingPriorityForSubviewAtIndex: index] == lowestPriority
++            ? flexibleExtent * (weight / flexibleWeight) : weight;
++        CGFloat size = MIN(remaining, floor(preferredSize));
++        if (--visibleCount == 0)
++            size = remaining;
 +        remaining -= size;
 +        if (_isVertical) {
 +            frame.size.width = size;
-+            [pane setFrame: frame];
++            [view setFrame: frame];
 +            frame.origin.x += size + divider;
 +        } else {
 +            frame.size.height = size;
-+            [pane setFrame: frame];
++            [view setFrame: frame];
 +            frame.origin.y += size + divider;
          }
      }
  }
-@@ -241,11 +217,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+@@ -241,11 +326,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
  
      [self _postNoteWillResize];
  
@@ -7586,7 +7693,7 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
      [self setNeedsDisplay: YES];
      [self _postNoteDidResize];
  }
-@@ -298,6 +270,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
+@@ -298,6 +379,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
  }
  
  - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
@@ -7594,7 +7701,33 @@ index 58c95c2567cbf16a5c717370c2e407898f290c6e..dc17af454b6a3f70c869a12390c50b5f
      NSSize size = [self bounds].size;
      NSPoint origin = [self bounds].origin;
      int i, count = [_subviews count];
-@@ -657,7 +630,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
+@@ -401,6 +483,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
+     if ([self dividerThickness] > 0)
+         [[self window] invalidateCursorRectsForView: self];
+ 
++    [self _autosaveSubviewLayoutIfNecessary];
+     [self _postNoteDidResize];
+ }
+ 
+@@ -653,11 +736,23 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
+ }
+ 
+ - (void) _autosaveSubviewLayoutIfNecessary {
+-    NSUnimplementedMethod();
++    if (![_autosaveName length] || [_subviews count] < 2)
++        return;
++    CGFloat total = 0;
++    for (NSView *view in _subviews)
++        total += _isVertical ? NSWidth([view frame]) : NSHeight([view frame]);
++    if (!(total > 0) || !isfinite(total))
++        return;
++
++    NSMutableArray *fractions = [NSMutableArray arrayWithCapacity: [_subviews count]];
++    for (NSView *view in _subviews) {
++        CGFloat size = _isVertical ? NSWidth([view frame]) : NSHeight([view frame]);
++        [fractions addObject: @(size / total)];
++    }
++    [[NSUserDefaults standardUserDefaults] setObject: fractions forKey: [self _autosaveKey]];
  }
  
  - (BOOL) isOpaque {
@@ -8718,7 +8851,7 @@ index 95093be53b52244a1d61fc404331b9f8e1dabcec..d945e83a6be706ed39eb9ec8acca3130
  
  @end
 diff --git a/AppKit/NSTableView.m b/AppKit/NSTableView.m
-index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7f3856943 100644
+index 48f16b3d087734dba20eaa38749de639a74d1e62..efd887b8cfa46f185b9eeb3c9810e2a927c99b35 100644
 --- a/AppKit/NSTableView.m
 +++ b/AppKit/NSTableView.m
 @@ -55,8 +55,30 @@ const CGFloat NSTableViewDefaultRowHeight = 16.0f;
@@ -8765,7 +8898,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7
          [_tableColumns makeObjectsPerformSelector: @selector(setTableView:)
                                         withObject: self];
 +        _archivedReusableViews = [[keyed decodeObjectForKey:
-+            @"NSTableViewArchivedReusableViewsKey"] copy];
++            @"NSTableViewArchivedReusableViewsKey"] mutableCopy];
          _backgroundColor =
                  [[keyed decodeObjectForKey: @"NSBackgroundColor"] retain];
          _gridColor = [[keyed decodeObjectForKey: @"NSGridColor"] retain];
@@ -8848,10 +8981,20 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7
  - (void) reloadData {
      [self noteNumberOfRowsChanged];
      [self setNeedsDisplay: YES];
-@@ -1291,6 +1367,101 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1291,6 +1367,111 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      return dataCell;
  }
  
++- (void) registerNib: (NSNib *) nib forIdentifier: (NSUserInterfaceItemIdentifier) identifier {
++    if (nib) {
++        if (!_archivedReusableViews)
++            _archivedReusableViews = [NSMutableDictionary new];
++        [_archivedReusableViews setObject: nib forKey: identifier];
++    } else {
++        [_archivedReusableViews removeObjectForKey: identifier];
++    }
++}
++
 +- (NSView *) makeViewWithIdentifier: (NSUserInterfaceItemIdentifier) identifier
 +                              owner: (id) owner {
 +    if (identifier == nil)
@@ -8950,7 +9093,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7
  - (void) drawRow: (NSInteger) row clipRect: (NSRect) clipRect {
      // draw only visible columns.
      NSRange visibleColumns = [self columnsInRect: clipRect];
-@@ -1313,7 +1484,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1313,7 +1494,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                  [[NSColor keyboardFocusIndicatorColor] setStroke];
                  NSFrameRectWithWidth(_editingBorder, 2.0);
              }
@@ -8959,7 +9102,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7
              NSCell *dataCell = [self preparedCellAtColumn: drawThisColumn
                                                        row: row];
              NSRect cellRect = [self
-@@ -1601,6 +1772,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1601,6 +1782,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      NSRange visibleRows;
      NSInteger drawThisRow, numberOfRows = [self numberOfRows];
  
@@ -8977,7 +9120,7 @@ index 48f16b3d087734dba20eaa38749de639a74d1e62..394464d0775b6147c512ef9eb8f92ea7
      [self drawBackgroundInClipRect: clipRect];
  
      if (numberOfRows > 0) {
-@@ -1974,8 +2156,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
+@@ -1974,8 +2166,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
      return draggedRow;
  }
  
@@ -10863,7 +11006,7 @@ index 59e8340003244c1d4b854d529c362e80b99c26de..64f8a718b7b07a62942b67ee169e7adb
              }
              [[item _enclosingView] setToolTip: [item toolTip]];
 diff --git a/AppKit/NSView.m b/AppKit/NSView.m
-index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe1bd24009 100644
+index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..e14042b1b056345c1210f88780b3dfa1a46f19a8 100644
 --- a/AppKit/NSView.m
 +++ b/AppKit/NSView.m
 @@ -20,6 +20,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -11353,10 +11496,19 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (BOOL) isHidden {
-@@ -975,6 +1321,35 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -975,6 +1321,44 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              CGSizeApplyAffineTransform(size, toWindow), fromWindow);
  }
  
++- (NSSize) convertSizeToBacking: (NSSize) size {
++    NSWindow *window = [self window];
++    if (!window)
++        return size;
++    NSSize converted = [self convertSize: size toView: nil];
++    CGFloat scale = [window backingScaleFactor];
++    return NSMakeSize(converted.width * scale, converted.height * scale);
++}
++
 +static CGFloat alignBackingValue(CGFloat value, NSAlignmentOptions options,
 +                                 unsigned component, BOOL roundInwardUp) {
 +    if (options & (1ULL << (component + 16)))
@@ -11389,7 +11541,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
      NSView *fromView =
              (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-@@ -1028,18 +1403,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1028,18 +1412,21 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      return NSMakeRect(minx, miny, maxx - minx, maxy - miny);
  }
  
@@ -11416,7 +11568,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
      } else {
          // Get the bounds->frame transform
          CGAffineTransform transform = concatViewTransform(
-@@ -1048,27 +1426,46 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1048,27 +1435,46 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          // frame size
          transform = CGAffineTransformInvert(transform);
  
@@ -11438,26 +11590,26 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
 +    if (!NSEqualSizes(oldSize, self->_bounds.size) &&
 +            ([self->_layoutConstraints count] || [self _layoutController]))
 +        [self setNeedsLayout: YES];
- 
--    NSRect layerFrame = _frame;
++
 +    invalidateTransform(self);
  
--    if (_superview != nil)
--        layerFrame = [_superview convertRect: layerFrame toView: nil];
+-    NSRect layerFrame = _frame;
 +    if (self->_postsNotificationOnFrameChange && self->_settingFrame == 0)
 +        [[NSNotificationCenter defaultCenter]
 +                postNotificationName: NSViewFrameDidChangeNotification
 +                              object: self];
 +}
  
--    [_layerContext setFrame: layerFrame];
+-    if (_superview != nil)
+-        layerFrame = [_superview convertRect: layerFrame toView: nil];
 +- (void) setFrame: (NSRect) frame {
 +    NSRect oldFrame = _frame;
  
--    invalidateTransform(self);
+-    [_layerContext setFrame: layerFrame];
 +    if (NSEqualRects(oldFrame, frame))
 +        return;
-+
+ 
+-    invalidateTransform(self);
 +    _settingFrame++;
 +    @try {
 +        if (!NSEqualPoints(oldFrame.origin, frame.origin))
@@ -11474,7 +11626,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          [[NSNotificationCenter defaultCenter]
                  postNotificationName: NSViewFrameDidChangeNotification
                                object: self];
-@@ -1078,14 +1475,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1078,14 +1484,14 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      NSRect frame = _frame;
  
      frame.size = size;
@@ -11492,7 +11644,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) setFrameRotation: (CGFloat) angle {
-@@ -1100,6 +1497,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1100,6 +1506,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      if (!NSEqualRects(bounds, _bounds)) {
          _bounds = bounds;
          invalidateTransform(self);
@@ -11501,7 +11653,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  
          [_window invalidateCursorRectsForView: self]; // this also invalidates
                                                        // tracking areas
-@@ -1151,7 +1550,10 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1151,7 +1559,10 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          _window = window;
  
          if (_layerContext) {
@@ -11513,7 +11665,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          }
  
          [_subviews makeObjectsPerformSelector: _cmd withObject: window];
-@@ -1176,15 +1578,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1176,15 +1587,12 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (void) _insertSubview: (NSView *) view atIndex: (NSInteger) index {
@@ -11531,7 +11683,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          [view viewWillMoveToSuperview: self];
          [view _setSuperview: self];
      }
-@@ -1193,16 +1592,19 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1193,16 +1601,19 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          [_subviews addObject: view];
      else
          [_subviews insertObject: view atIndex: index];
@@ -11556,7 +11708,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) addSubview: (NSView *) view {
-@@ -1511,8 +1913,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1511,8 +1922,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  }
  
  - (NSTextInputContext *) inputContext {
@@ -11568,7 +11720,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) registerForDraggedTypes: (NSArray *) types {
-@@ -1542,7 +1945,209 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1542,7 +1954,209 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      [self removeFromSuperviewWithoutNeedingDisplay];
  }
  
@@ -11778,7 +11930,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
      [_subviews removeObjectIdenticalTo: view];
  }
  
-@@ -1584,6 +2189,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1584,6 +2198,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  
      for (i = 0; i < count; i++)
          [[_subviews objectAtIndex: i] resizeWithOldSuperviewSize: oldSize];
@@ -11786,7 +11938,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
-@@ -1798,6 +2404,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1798,6 +2413,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      // do nothing
  }
  
@@ -11795,7 +11947,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  - (BOOL) wantsLayer {
      return _wantsLayer;
  }
-@@ -1817,12 +2425,18 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1817,12 +2434,18 @@ static inline void buildTransformsIfNeeded(NSView *self) {
      _layerContext = nil;
  }
  
@@ -11818,7 +11970,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          }
      }
  }
-@@ -1848,6 +2462,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1848,6 +2471,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
          if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
              [_layer release];
              _layer = nil;
@@ -11827,7 +11979,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          }
  
          [_subviews makeObjectsPerformSelector: _cmd];
-@@ -1860,6 +2476,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1860,6 +2485,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
  
      if (_layer == nil) {
          _layer = [[self makeBackingLayer] retain];
@@ -11836,7 +11988,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          configureLayerGeometry(self);
      }
  
-@@ -1901,14 +2519,25 @@ static inline void buildTransformsIfNeeded(NSView *self) {
+@@ -1901,14 +2528,25 @@ static inline void buildTransformsIfNeeded(NSView *self) {
              [self _removeLayerFromSuperlayer];
              [_layer release];
              _layer = nil;
@@ -11862,7 +12014,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
      }
  }
  
-@@ -2114,9 +2743,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2114,9 +2752,10 @@ static NSView *viewBeingPrinted = nil;
             (_window != nil && ![self isHiddenOrHasHiddenAncestor]);
  }
  
@@ -11875,7 +12027,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) viewWillDraw {
-@@ -2124,7 +2754,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2124,7 +2763,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -11884,7 +12036,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) _lockFocusInContext: (NSGraphicsContext *) context {
-@@ -2134,17 +2764,20 @@ static NSView *viewBeingPrinted = nil;
+@@ -2134,17 +2773,20 @@ static NSView *viewBeingPrinted = nil;
          if (viewBeingPrinted != nil) {
              context = [[NSPrintOperation currentOperation] context];
          } else if (_layer != nil) {
@@ -11916,7 +12068,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          } else {
              context = windowContext;
          }
-@@ -2161,7 +2794,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2161,7 +2803,7 @@ static NSView *viewBeingPrinted = nil;
  
      if (context == windowContext) {
          CGContextSetCTM(graphicsPort, [self transformToWindow]);
@@ -11925,7 +12077,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
      } else {
          CGAffineTransform transform = CGAffineTransformIdentity;
          if (viewBeingPrinted != nil) {
-@@ -2202,7 +2835,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2202,7 +2844,7 @@ static NSView *viewBeingPrinted = nil;
      NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
      CGContextRef context = [graphicsContext graphicsPort];
  
@@ -11934,7 +12086,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          CGImageRef image = CGBitmapContextCreateImage(context);
          [_layer setContents:(id)image];
          CGImageRelease(image);
-@@ -2260,6 +2893,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2260,6 +2902,7 @@ static NSView *viewBeingPrinted = nil;
                          _rectsBeingRedrawn[rectsCount++] = r;
                      }
                  }
@@ -11942,7 +12094,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
                  *rects = _rectsBeingRedrawn;
                  *count = rectsCount;
              }
-@@ -2310,6 +2944,10 @@ static NSView *viewBeingPrinted = nil;
+@@ -2310,6 +2953,10 @@ static NSView *viewBeingPrinted = nil;
              *count = _invalidRectCount;
          }
      }
@@ -11953,7 +12105,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) getRectsExposedDuringLiveResize: (NSRect) rects
-@@ -2354,6 +2992,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2354,6 +3001,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - (void) displayIfNeeded {
@@ -11961,7 +12113,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
      [self viewWillDraw];
      [self _displayIfNeededWithoutViewWillDraw];
  }
-@@ -2421,7 +3060,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2421,7 +3069,7 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect {
      NSRect visibleRect = [self visibleRect];
  
@@ -11970,7 +12122,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  
      if (NSIsEmptyRect(rect))
          return;
-@@ -2439,25 +3078,37 @@ static NSView *viewBeingPrinted = nil;
+@@ -2439,25 +3087,37 @@ static NSView *viewBeingPrinted = nil;
          shouldFlush = [context isDrawingToScreen];
  
          CGContextClipToRect(graphicsPort, rect);
@@ -12025,7 +12177,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          }
  
          [self unlockFocus];
-@@ -2468,14 +3119,26 @@ static NSView *viewBeingPrinted = nil;
+@@ -2468,14 +3128,26 @@ static NSView *viewBeingPrinted = nil;
          while ((child = [viewEnumerator nextObject])) {
              NSRect check = [self convertRect: rect toView: child];
  
@@ -12054,7 +12206,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  
      // Don't do anything to interfere with what will be drawn in non-debug mode
      if ([NSGraphicsContext inQuartzDebugMode] == NO) {
-@@ -2486,8 +3149,6 @@ static NSView *viewBeingPrinted = nil;
+@@ -2486,8 +3158,6 @@ static NSView *viewBeingPrinted = nil;
      }
  
      if (shouldFlush) {
@@ -12063,7 +12215,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
          // We do the flushWindow here. If any of the display* methods are being
          // used, you want it to update on screen immediately. If the view
          // hierarchy is being displayed as needed at the end of an event,
-@@ -2501,7 +3162,65 @@ static NSView *viewBeingPrinted = nil;
+@@ -2501,7 +3171,65 @@ static NSView *viewBeingPrinted = nil;
  - (void) displayRectIgnoringOpacity: (NSRect) rect
                            inContext: (NSGraphicsContext *) context
  {
@@ -12130,7 +12282,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  }
  
  - (void) drawRect: (NSRect) rect {
-@@ -2721,10 +3440,16 @@ static NSView *viewBeingPrinted = nil;
+@@ -2721,10 +3449,16 @@ static NSView *viewBeingPrinted = nil;
          NSRect visible = [documentView visibleRect];
          CGFloat direction = [documentView isFlipped] ? -1 : 1;
  
@@ -12151,7 +12303,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  
          // Something equivalent to this should be in scrollRectToVisible:
          if (visible.origin.y < bounds.origin.y)
-@@ -2844,9 +3569,7 @@ static NSView *viewBeingPrinted = nil;
+@@ -2844,9 +3578,7 @@ static NSView *viewBeingPrinted = nil;
  }
  
  - animator {
@@ -12163,7 +12315,7 @@ index 8ac2bbdc4a9a18ecabff5810fd1fd01a3e2379e6..35c53339334ce64a5f6d62ca2fa07dbe
  
  - (NSDictionary *) animations {
 diff --git a/AppKit/NSViewController.m b/AppKit/NSViewController.m
-index 27ccda2c335d483cd66df80bdb77b3180c896c2f..a7f24ceda22aa258613472f59be6c799b1c95721 100644
+index 27ccda2c335d483cd66df80bdb77b3180c896c2f..dad91320d283ca7917b7a6898811634883db1650 100644
 --- a/AppKit/NSViewController.m
 +++ b/AppKit/NSViewController.m
 @@ -2,10 +2,24 @@
@@ -12343,7 +12495,7 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..a7f24ceda22aa258613472f59be6c799
  - (NSString *) title {
      return _title;
  }
-@@ -69,8 +203,11 @@
+@@ -69,32 +203,39 @@
  
  - (void) setView: (NSView *) value {
      value = [value retain];
@@ -12355,7 +12507,16 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..a7f24ceda22aa258613472f59be6c799
  }
  
  - (void) loadView {
-@@ -87,14 +224,19 @@
+     NSString *name = [self nibName];
+     NSBundle *bundle = [self nibBundle];
+ 
+-    if (name == nil) {
+-        // should pathForResource assert name for non-nil?
+-        [NSException raise: NSInvalidArgumentException
+-                    format: @"-[%@ %s] nibName is nil", [self class], _cmd];
+-        return;
+-    }
+-
      if (bundle == nil)
          bundle = [NSBundle mainBundle];
  
@@ -12366,12 +12527,17 @@ index 27ccda2c335d483cd66df80bdb77b3180c896c2f..a7f24ceda22aa258613472f59be6c799
 -    if (path == nil)
 -        NSLog(@"NSViewController unable to find nib named %@, bundle=%@", name,
 -              bundle);
--
++    if (name == nil)
++        name = NSStringFromClass([self class]);
+ 
 +    NSString *path = [_storyboardDirectory stringByAppendingPathComponent:
 +        [name stringByAppendingPathExtension: @"nib"]];
 +    if (!path || ![[NSFileManager defaultManager] fileExistsAtPath: path])
 +        path = [bundle pathForResource: name ofType: @"nib"];
 +    if (!path) {
++        if ([self nibName] == nil)
++            [NSException raise: NSInvalidArgumentException
++                        format: @"-[%@ %s] could not find an implicit nib named %@", [self class], sel_getName(_cmd), name];
 +        NSLog(@"NSViewController unable to find nib named %@, bundle=%@", name, bundle);
 +        return;
 +    }
@@ -16776,9 +16942,18 @@ index 08a13a2dd63ac4164de1520590859594e14c9dd8..c733c4b8a37916d7d4aa504da03d4ecd
  - (id) dataCell;
  - (NSString *) headerToolTip;
 diff --git a/AppKit/include/AppKit/NSTableView.h b/AppKit/include/AppKit/NSTableView.h
-index a1d1b69eca535650b080234f824332ba0236a048..6478106906c5fd48e921749cea2036a57d97dc8b 100644
+index a1d1b69eca535650b080234f824332ba0236a048..bad836ba7a4796ae66fd710f2583fadca63a3efd 100644
 --- a/AppKit/include/AppKit/NSTableView.h
 +++ b/AppKit/include/AppKit/NSTableView.h
+@@ -48,7 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSControl.h>
+ #import <AppKit/NSDragging.h>
+ 
+-@class NSTableHeaderView, NSTableColumn;
++@class NSNib, NSTableHeaderView, NSTableColumn;
+ 
+ APPKIT_EXPORT NSString *const NSTableViewSelectionIsChangingNotification;
+ APPKIT_EXPORT NSString *const NSTableViewSelectionDidChangeNotification;
 @@ -70,6 +70,14 @@ enum {
  };
  typedef NSInteger NSTableViewSelectionHighlightStyle;
@@ -16802,11 +16977,11 @@ index a1d1b69eca535650b080234f824332ba0236a048..6478106906c5fd48e921749cea2036a5
      NSSize _intercellSpacing;
  
      BOOL _alternatingRowBackground;
-@@ -115,8 +124,25 @@ typedef enum {
+@@ -115,8 +124,26 @@ typedef enum {
      NSArray *_sortDescriptors;
  
      NSInteger _draggingRow;
-+    NSDictionary *_archivedReusableViews;
++    NSMutableDictionary *_archivedReusableViews;
 +    NSMutableDictionary *_visibleCellViews;
 +    NSTableViewStyle _style;
 +    BOOL _usesAutomaticRowHeights;
@@ -16819,6 +16994,7 @@ index a1d1b69eca535650b080234f824332ba0236a048..6478106906c5fd48e921749cea2036a5
 +@property(nonatomic) BOOL usesAutomaticRowHeights;
 +@property(nonatomic) BOOL floatsGroupRows;
 +
++- (void) registerNib: (NSNib *) nib forIdentifier: (NSUserInterfaceItemIdentifier) identifier;
 +- (NSView *) makeViewWithIdentifier: (NSUserInterfaceItemIdentifier) identifier
 +                              owner: (id) owner;
 +- (NSView *) viewAtColumn: (NSInteger) column row: (NSInteger) row
@@ -16828,7 +17004,7 @@ index a1d1b69eca535650b080234f824332ba0236a048..6478106906c5fd48e921749cea2036a5
  - (SEL) doubleAction;
  
  - (id) dataSource;
-@@ -138,6 +164,7 @@ typedef enum {
+@@ -138,6 +165,7 @@ typedef enum {
  - (BOOL) allowsMultipleSelection;
  - (BOOL) allowsEmptySelection;
  - (BOOL) allowsColumnSelection;
@@ -16836,7 +17012,7 @@ index a1d1b69eca535650b080234f824332ba0236a048..6478106906c5fd48e921749cea2036a5
  - (BOOL) autosaveTableColumns;
  
  - (BOOL) usesAlternatingRowBackgroundColors;
-@@ -222,6 +249,12 @@ typedef enum {
+@@ -222,6 +250,12 @@ typedef enum {
  - (void) noteNumberOfRowsChanged;
  - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet;
  - (void) reloadData;
@@ -17138,7 +17314,7 @@ index 223c0a2e5cd2a3d1eb7df5be4b62166b41e942d3..95f6630ba1dace6668c06d1144e61bee
      BOOL _autovalidates;
      BOOL _isEnabled;
 diff --git a/AppKit/include/AppKit/NSView.h b/AppKit/include/AppKit/NSView.h
-index edb456272c4baf4148106aadd5dc949fb037ce1b..3a776a4d357f6e1102e856a25eebb4158f6978dc 100644
+index edb456272c4baf4148106aadd5dc949fb037ce1b..2054d83f2d1ae14c56f2d873705be26552965875 100644
 --- a/AppKit/include/AppKit/NSView.h
 +++ b/AppKit/include/AppKit/NSView.h
 @@ -28,8 +28,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
@@ -17253,10 +17429,11 @@ index edb456272c4baf4148106aadd5dc949fb037ce1b..3a776a4d357f6e1102e856a25eebb415
  - (BOOL) wantsLayer;
  - (void) setWantsLayer: (BOOL) wantsLayer;
  - (NSViewLayerContentsPlacement) layerContentsPlacement;
-@@ -338,6 +403,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
+@@ -338,6 +403,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPre
  - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy;
  - (void) setLayerContentsRedrawPolicy:
          (NSViewLayerContentsRedrawPolicy) newPolicy;
++- (NSSize) convertSizeToBacking: (NSSize) size;
 +- (NSRect) backingAlignedRect: (NSRect) rect options: (NSAlignmentOptions) options;
  - (CALayer *) makeBackingLayer;
  
@@ -22127,10 +22304,18 @@ index 8e23218f58502472e2ecf4c33a1e838d7b4e7637..4a34aa5c69af2db32574d84a21b08123
  extern CGError CGSNewConnection(_Nullable CGSDictionaryObj attribs, CGSConnectionID* connId);
  extern CGError CGSReleaseConnection(CGSConnectionID connId);
 diff --git a/AppKit/include/AppKit/NSSplitView.h b/AppKit/include/AppKit/NSSplitView.h
-index 9b637b725eb91c14401c649abd8f1dfcfe71345a..9b0df499198882a52f94466f302043c272aa8998 100644
+index 9b637b725eb91c14401c649abd8f1dfcfe71345a..9480640a3e989349e67a9a703044ff77a67b08a7 100644
 --- a/AppKit/include/AppKit/NSSplitView.h
 +++ b/AppKit/include/AppKit/NSSplitView.h
-@@ -28,7 +28,10 @@ typedef enum {
+@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import <AppKit/NSView.h>
++#import <AppKit/NSLayoutConstraint.h>
+ 
+ APPKIT_EXPORT NSString *const NSSplitViewDidResizeSubviewsNotification;
+ APPKIT_EXPORT NSString *const NSSplitViewWillResizeSubviewsNotification;
+@@ -28,10 +29,15 @@ typedef enum {
      NSSplitViewDividerStylePaneSplitter,
  } NSSplitViewDividerStyle;
  
@@ -22141,7 +22326,22 @@ index 9b637b725eb91c14401c649abd8f1dfcfe71345a..9b0df499198882a52f94466f302043c2
      id _delegate;
      BOOL _isVertical;
      NSSplitViewDividerStyle _dividerStyle;
-
++    NSString *_autosaveName;
++    NSMutableDictionary *_holdingPriorities;
+ }
+ 
+ - (id) delegate;
+@@ -41,6 +47,10 @@ typedef enum {
+ - (void) setVertical: (BOOL) flag;
+ 
+ - (void) adjustSubviews;
++- (NSString *) autosaveName;
++- (void) setAutosaveName: (NSString *) name;
++- (NSLayoutPriority) holdingPriorityForSubviewAtIndex: (NSInteger) index;
++- (void) setHoldingPriority: (NSLayoutPriority) priority forSubviewAtIndex: (NSInteger) index;
+ 
+ - (CGFloat) dividerThickness;
+ - (void) drawDividerInRect: (NSRect) rect;
 diff --git a/AppKit/X11.backend/X11Window.h b/AppKit/X11.backend/X11Window.h
 index bfe3839afee2a0c98c572642255642a17ee7b943..317ee9de82232539faca45111349f360b079d6e7 100644
 --- a/AppKit/X11.backend/X11Window.h
