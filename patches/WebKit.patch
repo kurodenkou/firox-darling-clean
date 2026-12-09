@@ -132,6 +132,20 @@ index 141b3e483..77d46dfa3 100644
  if (AVFAUDIO_LIBRARY)
      list(APPEND WebKit_LIBRARIES ${AVFAUDIO_LIBRARY})
  endif ()
+diff --git a/Source/cmake/WebKitCommon.cmake b/Source/cmake/WebKitCommon.cmake
+index 98ee788a5..116585356 100644
+--- a/Source/cmake/WebKitCommon.cmake
++++ b/Source/cmake/WebKitCommon.cmake
+@@ -195,6 +195,9 @@ if (NOT HAS_RUN_WEBKIT_COMMON)
+     # TODO Enforce version requirement for perl
+     find_package(Perl 5.10.0 REQUIRED)
+     find_package(PerlModules COMPONENTS English FindBin JSON::PP REQUIRED)
++    if (DARLING)
++        find_package(PerlModules COMPONENTS bigint File::Compare File::Copy File::Find REQUIRED)
++    endif ()
+
+     # This module looks preferably for version 3 of Python. If not found, version 2 is searched.
+     find_package(Python COMPONENTS Interpreter REQUIRED)
 diff --git a/darling/CMakeLists.txt b/darling/CMakeLists.txt
 index 891e11e97..b2fc1e27f 100644
 --- a/darling/CMakeLists.txt
