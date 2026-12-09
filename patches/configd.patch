@@ -47,7 +47,7 @@ index eef0df1162251c2e296a34958a2ff489186818e9..b9d0e5c7853fcd51102dc3bf808b1ad8
 +	target_link_options(SystemConfiguration_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/darling/src/SystemConfiguration.fproj/stubs.c b/darling/src/SystemConfiguration.fproj/stubs.c
-index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5822b792d 100644
+index 1f31c0862e298d6cee009b88df21843cee69933e..fd073ca95b8593a3df4960e734909021997a3246 100644
 --- a/darling/src/SystemConfiguration.fproj/stubs.c
 +++ b/darling/src/SystemConfiguration.fproj/stubs.c
 @@ -1,4 +1,14 @@
@@ -65,7 +65,7 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
  
  #define STUB() printf("STUB %s\n", __func__)
  
-@@ -50,10 +60,89 @@ SCNetworkConnectionRef SCNetworkConnectionCreateWithServiceID(CFAllocatorRef all
+@@ -50,52 +60,515 @@ SCNetworkConnectionRef SCNetworkConnectionCreateWithServiceID(CFAllocatorRef all
  	return NULL;
  }
  
@@ -75,8 +75,18 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 +    SCNetworkReachabilityContext context;
 +};
 +
++struct RunLoopRegistration {
++    CFRunLoopRef loop;
++    CFStringRef mode;
++    struct RunLoopRegistration *next;
++};
++
 +struct ReachabilitySchedule {
++    atomic_uint references;
 +    SCNetworkReachabilityRef target;
++    CFRunLoopSourceRef source;
++    struct RunLoopRegistration *runLoops;
++    Boolean pending;
 +    dispatch_source_t timer;
 +    SCNetworkReachabilityFlags flags;
 +    Boolean hasFlags;
@@ -130,10 +140,13 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 -	return 0;
 +    pthread_once(&reachabilityOnce, registerReachability);
 +    return reachabilityType;
-+}
-+
+ }
+ 
+-Boolean SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef ref, CFRunLoopRef rl, CFStringRef rlMode)
 +static struct __SCNetworkReachability *createReachability(CFAllocatorRef allocator)
-+{
+ {
+-    STUB();
+-	return 0;
 +    struct __SCNetworkReachability *target = (struct __SCNetworkReachability *)_CFRuntimeCreateInstance(
 +        allocator, SCNetworkReachabilityGetTypeID(), sizeof(*target) - sizeof(CFRuntimeBase), NULL);
 +    if (target && pthread_mutex_init(&target->lock, NULL) != 0) {
@@ -143,10 +156,13 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 +    if (target)
 +        target->lockInitialized = true;
 +    return target;
-+}
-+
+ }
+ 
+-Boolean SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef ref, CFRunLoopRef rl, CFStringRef rlMode)
 +static socklen_t addressLength(const struct sockaddr *address)
-+{
+ {
+-    STUB();
+-	return 0;
 +    if (!address)
 +        return 0;
 +    if (address->sa_family == AF_INET && address->sa_len == sizeof(struct sockaddr_in))
@@ -154,11 +170,6 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 +    if (address->sa_family == AF_INET6 && address->sa_len == sizeof(struct sockaddr_in6))
 +        return sizeof(struct sockaddr_in6);
 +    return 0;
- }
- 
- Boolean SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef ref, CFRunLoopRef rl, CFStringRef rlMode)
-@@ -68,34 +157,239 @@ Boolean SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef ref,
- 	return 0;
  }
  
 -Boolean SCNetworkReachabilitySetCallback(SCNetworkReachabilityRef target, SCNetworkReachabilityCallBack cb, SCNetworkReachabilityContext* ctxt)
@@ -187,8 +198,10 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 +    pthread_mutex_lock(&state->lock);
 +    struct ReachabilityCallback *previous = state->callback;
 +    state->callback = callback;
-+    if (state->schedule)
++    if (state->schedule) {
 +        state->schedule->hasFlags = false;
++        state->schedule->pending = false;
++    }
 +    pthread_mutex_unlock(&state->lock);
 +    releaseCallback(previous);
 +    return true;
@@ -212,8 +225,17 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 +        (!schedule->hasFlags || schedule->flags != flags)) {
 +        schedule->hasFlags = true;
 +        schedule->flags = flags;
-+        callback = state->callback;
-+        atomic_fetch_add(&callback->references, 1);
++        if (schedule->source) {
++            // Route checks can resolve DNS. Deliver only the result on the caller's run loop.
++            schedule->pending = true;
++            CFRunLoopSourceSignal(schedule->source);
++            for (struct RunLoopRegistration *registration = schedule->runLoops;
++                 registration; registration = registration->next)
++                CFRunLoopWakeUp(registration->loop);
++        } else {
++            callback = state->callback;
++            atomic_fetch_add(&callback->references, 1);
++        }
 +    }
 +    pthread_mutex_unlock(&state->lock);
 +    if (callback) {
@@ -223,60 +245,218 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
  }
  
 -SCNetworkReachabilityRef SCNetworkReachabilityCreateWithName(CFAllocatorRef allocator, const char* nodeName)
-+static void releaseSchedule(void *context)
++static const void *retainSchedule(const void *context)
  {
 -    STUB();
 -	return NULL;
-+    struct ReachabilitySchedule *schedule = context;
-+    CFRelease(schedule->target);
-+    free(schedule);
++    struct ReachabilitySchedule *schedule = (struct ReachabilitySchedule *)context;
++    atomic_fetch_add(&schedule->references, 1);
++    return context;
  }
  
 -SCNetworkReachabilityRef SCNetworkReachabilityCreateWithAddressPair(CFAllocatorRef allocator, const struct sockaddr* localAddress, const struct sockaddr* remoteAddress)
-+Boolean SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target, dispatch_queue_t queue)
++static void releaseSchedule(const void *context)
  {
 -    STUB();
 -	return NULL;
-+    if (!target || CFGetTypeID(target) != SCNetworkReachabilityGetTypeID())
++    struct ReachabilitySchedule *schedule = (struct ReachabilitySchedule *)context;
++    if (atomic_fetch_sub(&schedule->references, 1) == 1) {
++        CFRelease(schedule->target);
++        free(schedule);
++    }
+ }
+ 
+-SCNetworkReachabilityRef SCNetworkReachabilityCreateWithAddress(CFAllocatorRef allocator, const struct sockaddr* remoteAddress)
++static void releaseTimerSchedule(void *context)
+ {
+-    STUB();
+-	return NULL;
++    releaseSchedule(context);
++}
++
++static void performRunLoopReachability(void *context)
++{
++    struct ReachabilitySchedule *schedule = context;
++    SCNetworkReachabilityRef target = schedule->target;
++    struct __SCNetworkReachability *state = (struct __SCNetworkReachability *)target;
++    struct ReachabilityCallback *callback = NULL;
++    SCNetworkReachabilityFlags flags = 0;
++
++    pthread_mutex_lock(&state->lock);
++    if (state->schedule == schedule && schedule->pending) {
++        schedule->pending = false;
++        flags = schedule->flags;
++        callback = state->callback;
++        if (callback)
++            atomic_fetch_add(&callback->references, 1);
++    }
++    pthread_mutex_unlock(&state->lock);
++
++    if (callback) {
++        callback->callout(target, flags, callback->context.info);
++        releaseCallback(callback);
++    }
++}
++
++static struct ReachabilitySchedule *createSchedule(SCNetworkReachabilityRef target,
++                                                  dispatch_queue_t queue, Boolean useRunLoop)
++{
++    struct ReachabilitySchedule *schedule = calloc(1, sizeof(*schedule));
++    if (!schedule)
++        return NULL;
++    atomic_init(&schedule->references, 1);
++    schedule->target = CFRetain(target);
++    if (useRunLoop) {
++        CFRunLoopSourceContext context = {
++            .info = schedule,
++            .retain = retainSchedule,
++            .release = releaseSchedule,
++            .perform = performRunLoopReachability,
++        };
++        schedule->source = CFRunLoopSourceCreate(NULL, 0, &context);
++        if (!schedule->source) {
++            releaseSchedule(schedule);
++            return NULL;
++        }
++    }
++    schedule->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
++    if (!schedule->timer) {
++        if (schedule->source)
++            CFRelease(schedule->source);
++        releaseSchedule(schedule);
++        return NULL;
++    }
++    dispatch_set_context(schedule->timer, schedule);
++    dispatch_source_set_event_handler_f(schedule->timer, checkScheduledReachability);
++    dispatch_source_set_cancel_handler_f(schedule->timer, releaseTimerSchedule);
++    dispatch_source_set_timer(schedule->timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_SEC / 10);
++    return schedule;
++}
++
++static void cancelSchedule(struct ReachabilitySchedule *schedule)
++{
++    if (!schedule)
++        return;
++    if (schedule->source) {
++        CFRunLoopSourceInvalidate(schedule->source);
++        CFRelease(schedule->source);
++    }
++    dispatch_source_t timer = schedule->timer;
++    dispatch_source_cancel(timer);
++    dispatch_release(timer);
++}
++
++static Boolean validRunLoopSchedule(SCNetworkReachabilityRef target, CFRunLoopRef loop, CFStringRef mode)
++{
++    return target && CFGetTypeID(target) == SCNetworkReachabilityGetTypeID() &&
++           loop && CFGetTypeID(loop) == CFRunLoopGetTypeID() &&
++           mode && CFGetTypeID(mode) == CFStringGetTypeID();
++}
++
++Boolean SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef target, CFRunLoopRef loop, CFStringRef mode)
++{
++    if (!validRunLoopSchedule(target, loop, mode))
 +        return false;
-+    struct ReachabilitySchedule *schedule = NULL;
-+    if (queue) {
-+        schedule = calloc(1, sizeof(*schedule));
-+        if (!schedule)
-+            return false;
-+        schedule->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-+        if (!schedule->timer) {
-+            free(schedule);
++    struct __SCNetworkReachability *state = (struct __SCNetworkReachability *)target;
++    pthread_mutex_lock(&state->lock);
++    struct ReachabilitySchedule *schedule = state->schedule;
++    if (schedule && !schedule->source) {
++        pthread_mutex_unlock(&state->lock);
++        return false;
++    }
++    for (struct RunLoopRegistration *entry = schedule ? schedule->runLoops : NULL; entry; entry = entry->next) {
++        if (entry->loop == loop && CFEqual(entry->mode, mode)) {
++            pthread_mutex_unlock(&state->lock);
++            return true;
++        }
++    }
++    struct RunLoopRegistration *entry = calloc(1, sizeof(*entry));
++    if (!entry) {
++        pthread_mutex_unlock(&state->lock);
++        return false;
++    }
++    if (!schedule) {
++        schedule = createSchedule(target, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), true);
++        if (!schedule) {
++            free(entry);
++            pthread_mutex_unlock(&state->lock);
 +            return false;
 +        }
-+        schedule->target = (SCNetworkReachabilityRef)CFRetain(target);
-+        dispatch_set_context(schedule->timer, schedule);
-+        dispatch_source_set_event_handler_f(schedule->timer, checkScheduledReachability);
-+        dispatch_source_set_cancel_handler_f(schedule->timer, releaseSchedule);
-+        dispatch_source_set_timer(schedule->timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_SEC / 10);
++        state->schedule = schedule;
++        dispatch_resume(schedule->timer);
 +    }
++    entry->loop = (CFRunLoopRef)CFRetain(loop);
++    entry->mode = (CFStringRef)CFRetain(mode);
++    entry->next = schedule->runLoops;
++    schedule->runLoops = entry;
++    CFRunLoopAddSource(loop, schedule->source, mode);
++    CFRunLoopWakeUp(loop);
++    pthread_mutex_unlock(&state->lock);
++    return true;
++}
 +
++Boolean SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef target, CFRunLoopRef loop, CFStringRef mode)
++{
++    if (!validRunLoopSchedule(target, loop, mode))
++        return false;
++    struct __SCNetworkReachability *state = (struct __SCNetworkReachability *)target;
++    pthread_mutex_lock(&state->lock);
++    struct ReachabilitySchedule *schedule = state->schedule;
++    if (!schedule || !schedule->source) {
++        pthread_mutex_unlock(&state->lock);
++        return false;
++    }
++    struct RunLoopRegistration **cursor = &schedule->runLoops;
++    while (*cursor && ((*cursor)->loop != loop || !CFEqual((*cursor)->mode, mode)))
++        cursor = &(*cursor)->next;
++    struct RunLoopRegistration *entry = *cursor;
++    if (!entry) {
++        pthread_mutex_unlock(&state->lock);
++        return false;
++    }
++    *cursor = entry->next;
++    CFRunLoopRemoveSource(loop, schedule->source, mode);
++    Boolean last = schedule->runLoops == NULL;
++    if (last)
++        state->schedule = NULL;
++    pthread_mutex_unlock(&state->lock);
++
++    if (last)
++        cancelSchedule(schedule);
++    CFRelease(entry->loop);
++    CFRelease(entry->mode);
++    free(entry);
++    return true;
++}
++
++Boolean SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target, dispatch_queue_t queue)
++{
++    if (!target || CFGetTypeID(target) != SCNetworkReachabilityGetTypeID())
++        return false;
 +    struct __SCNetworkReachability *state = (struct __SCNetworkReachability *)target;
 +    pthread_mutex_lock(&state->lock);
 +    struct ReachabilitySchedule *previous = state->schedule;
++    if (previous && previous->source) {
++        pthread_mutex_unlock(&state->lock);
++        return false;
++    }
++
++    struct ReachabilitySchedule *schedule = queue ? createSchedule(target, queue, false) : NULL;
++    if (queue && !schedule) {
++        pthread_mutex_unlock(&state->lock);
++        return false;
++    }
 +    state->schedule = schedule;
 +    if (schedule)
 +        dispatch_resume(schedule->timer);
 +    pthread_mutex_unlock(&state->lock);
-+    if (previous) {
-+        dispatch_source_t timer = previous->timer;
-+        dispatch_source_cancel(timer);
-+        dispatch_release(timer);
-+    }
++    cancelSchedule(previous);
 +    return true;
- }
- 
--SCNetworkReachabilityRef SCNetworkReachabilityCreateWithAddress(CFAllocatorRef allocator, const struct sockaddr* remoteAddress)
++}
++
 +static SCNetworkReachabilityFlags routeFlags(const struct sockaddr_storage *source,
 +                                             const struct sockaddr *destination)
- {
--    STUB();
--	return NULL;
++{
 +    int family = destination ? destination->sa_family : source->ss_family;
 +    int fd = socket(family, SOCK_DGRAM, 0);
 +    if (fd < 0)
@@ -385,6 +565,18 @@ index 1f31c0862e298d6cee009b88df21843cee69933e..8111971d881706407e346527325f4ae5
 +    else
 +        CFRelease(name);
 +    return target;
++}
++
++Boolean SCNetworkCheckReachabilityByName(const char *nodeName, SCNetworkConnectionFlags *flags)
++{
++    if (!flags)
++        return false;
++    SCNetworkReachabilityRef target = SCNetworkReachabilityCreateWithName(NULL, nodeName);
++    if (!target)
++        return false;
++    Boolean valid = SCNetworkReachabilityGetFlags(target, flags);
++    CFRelease(target);
++    return valid;
 +}
 +
 +SCNetworkReachabilityRef SCNetworkReachabilityCreateWithAddressPair(CFAllocatorRef allocator,

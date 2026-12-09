@@ -17,7 +17,21 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <MediaPlayer/MPNowPlayingInfoCenter.h>
+#import <MediaPlayer/MediaPlayer.h>
+
+NSString *const MPMediaItemPropertyAlbumTitle = @"albumTitle";
+NSString *const MPMediaItemPropertyAlbumTrackCount = @"albumTrackCount";
+NSString *const MPMediaItemPropertyAlbumTrackNumber = @"albumTrackNumber";
+NSString *const MPMediaItemPropertyArtist = @"artist";
+NSString *const MPMediaItemPropertyArtwork = @"artwork";
+NSString *const MPMediaItemPropertyComposer = @"composer";
+NSString *const MPMediaItemPropertyDiscCount = @"discCount";
+NSString *const MPMediaItemPropertyDiscNumber = @"discNumber";
+NSString *const MPMediaItemPropertyGenre = @"genre";
+NSString *const MPMediaItemPropertyPlaybackDuration = @"playbackDuration";
+NSString *const MPMediaItemPropertyTitle = @"title";
+NSString *const MPNowPlayingInfoPropertyElapsedPlaybackTime = @"elapsedPlaybackTime";
+NSString *const MPNowPlayingInfoPropertyPlaybackRate = @"playbackRate";
 
 static MPNowPlayingInfoCenter *defaultCenter = nil;
 

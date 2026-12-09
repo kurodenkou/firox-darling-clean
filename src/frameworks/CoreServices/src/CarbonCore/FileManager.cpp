@@ -18,6 +18,11 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <CoreServices/FileManager.h>
+#include <CoreFoundation/CFPriv.h>
+#include <CoreFoundation/CFRuntime.h>
+#include <atomic>
+#include <pthread.h>
+#include <limits.h>
 #include <cstdlib>
 #include <string>
 #include <cstring>
@@ -34,6 +39,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <sstream>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <regex.h>
 #include <fcntl.h>
 #include <vector>
@@ -136,13 +142,9 @@ OSStatus FSDeleteObject(const FSRef* fsref)
 	return fnfErr;
 }
 
-// Copy SOURCE (a file or a folder, with what's in it) into DESTDIR, named
-// DESTNAME (or as it is); TARGET, if given, refers to the copy. OPTIONS
-// (kFSFileOperationOverwrite...) aren't supported: an existing copy is an error.
-OSStatus FSCopyObjectSync(const FSRef* source, const FSRef* destDir, CFStringRef destName, FSRef* target, OptionBits options)
+static OSStatus copyObjectPaths(const FSRef* source, const FSRef* destDir, CFStringRef destName,
+	std::string& from, std::string& dest)
 {
-	std::string from, dest;
-
 	if (!source || !destDir)
 		return paramErr;
 	if (!FSRefMakePath(source, from) || !FSRefMakePath(destDir, dest))
@@ -166,15 +168,223 @@ OSStatus FSCopyObjectSync(const FSRef* source, const FSRef* destDir, CFStringRef
 		dest += base.substr(base.rfind('/') + 1);
 	}
 
-	if (::access(dest.c_str(), F_OK) == 0)
-		return dupFNErr;
-	if (copyfile(from.c_str(), dest.c_str(), NULL, COPYFILE_ALL | COPYFILE_RECURSIVE) != 0)
-		return makeOSStatus(errno);
+	return noErr;
+}
 
+static OSStatus copyObject(const std::string& from, const std::string& dest,
+	copyfile_state_t state, FSRef* target, bool overwrite = false)
+{
+	const copyfile_flags_t mode = overwrite ? COPYFILE_NOFOLLOW_DST : COPYFILE_EXCL;
+	if (copyfile(from.c_str(), dest.c_str(), state, COPYFILE_ALL | COPYFILE_RECURSIVE | mode) != 0)
+		return errno == EEXIST ? dupFNErr : makeOSStatus(errno);
 	if (target != NULL)
 		return FSPathMakeRef((const uint8_t*) dest.c_str(), target, NULL);
 	return noErr;
 }
+
+OSStatus FSCopyObjectSync(const FSRef* source, const FSRef* destDir, CFStringRef destName, FSRef* target, OptionBits options)
+{
+	std::string from, dest;
+	const OSStatus status = copyObjectPaths(source, destDir, destName, from, dest);
+	return status ? status : copyObject(from, dest, nullptr, target);
+}
+
+struct FileOperationState
+{
+	std::mutex mutex;
+	CFRunLoopRef runLoop = nullptr;
+	CFStringRef mode = nullptr;
+	std::atomic<bool> cancelled{false};
+	bool running = false;
+
+	~FileOperationState()
+	{
+		if (runLoop)
+			CFRelease(runLoop);
+		if (mode)
+			CFRelease(mode);
+	}
+};
+
+struct __FSFileOperation
+{
+	CFRuntimeBase base;
+	FileOperationState* state;
+};
+
+static void finalizeFileOperation(CFTypeRef object)
+{
+	delete static_cast<const __FSFileOperation*>(object)->state;
+}
+
+CFTypeID FSFileOperationGetTypeID(void)
+{
+	static const CFRuntimeClass runtimeClass = {
+		0, "FSFileOperation", nullptr, nullptr, finalizeFileOperation
+	};
+	static const CFTypeID type = _CFRuntimeRegisterClass(&runtimeClass);
+	return type;
+}
+
+FSFileOperationRef FSFileOperationCreate(CFAllocatorRef allocator)
+{
+	auto operation = const_cast<__FSFileOperation*>(static_cast<const __FSFileOperation*>(
+		_CFRuntimeCreateInstance(allocator, FSFileOperationGetTypeID(),
+			sizeof(__FSFileOperation) - sizeof(CFRuntimeBase), nullptr)));
+	if (operation)
+		operation->state = new FileOperationState;
+	return operation;
+}
+
+OSStatus FSFileOperationScheduleWithRunLoop(FSFileOperationRef operation, CFRunLoopRef runLoop, CFStringRef mode)
+{
+	if (!operation || !runLoop || !mode)
+		return paramErr;
+	auto& state = *operation->state;
+	std::lock_guard<std::mutex> lock(state.mutex);
+	if (state.runLoop)
+		return state.runLoop == runLoop && CFEqual(state.mode, mode) ? noErr : fBsyErr;
+	CFRetain(runLoop);
+	state.runLoop = runLoop;
+	state.mode = static_cast<CFStringRef>(CFRetain(mode));
+	return noErr;
+}
+
+OSStatus FSFileOperationUnscheduleFromRunLoop(FSFileOperationRef operation, CFRunLoopRef runLoop, CFStringRef mode)
+{
+	if (!operation || !runLoop || !mode)
+		return paramErr;
+	auto& state = *operation->state;
+	std::lock_guard<std::mutex> lock(state.mutex);
+	if (state.runLoop != runLoop || !CFEqual(state.mode, mode))
+		return paramErr;
+	CFRelease(state.runLoop);
+	CFRelease(state.mode);
+	state.runLoop = nullptr;
+	state.mode = nullptr;
+	return noErr;
+}
+
+OSStatus FSFileOperationCancel(FSFileOperationRef operation)
+{
+	if (!operation)
+		return paramErr;
+	std::lock_guard<std::mutex> lock(operation->state->mutex);
+	if (!operation->state->running)
+		return paramErr;
+	operation->state->cancelled = true;
+	return noErr;
+}
+
+struct CopyJob
+{
+	FSFileOperationRef operation;
+	std::string from, dest;
+	FSRef source, target = {};
+	FSFileOperationStatusProcPtr callback;
+	OptionBits flags;
+	const void* contextInfo = nullptr;
+	CFAllocatorReleaseCallBack releaseContext = nullptr;
+
+	~CopyJob()
+	{
+		if (releaseContext && contextInfo)
+			releaseContext(contextInfo);
+		CFRelease(operation);
+	}
+};
+
+static void deliverCopyStatus(std::shared_ptr<CopyJob> job, FSFileOperationStage stage, OSStatus status)
+{
+	auto& state = *job->operation->state;
+	std::lock_guard<std::mutex> lock(state.mutex);
+	if (!job->callback || !state.runLoop)
+		return;
+	CFRunLoopPerformBlock(state.runLoop, state.mode, ^{
+		CFDictionaryRef details = CFDictionaryCreate(nullptr, nullptr, nullptr, 0,
+			&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		const FSRef* item = stage == kFSOperationStageComplete && !status ? &job->target : &job->source;
+		job->callback(job->operation, item, stage, status, details, const_cast<void*>(job->contextInfo));
+		CFRelease(details);
+	});
+	CFRunLoopWakeUp(state.runLoop);
+}
+
+static int copyOperationProgress(int, int, copyfile_state_t, const char*, const char*, void* context)
+{
+	return static_cast<FileOperationState*>(context)->cancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE;
+}
+
+static void* runCopyOperation(void* context)
+{
+	std::unique_ptr<std::shared_ptr<CopyJob>> owner(static_cast<std::shared_ptr<CopyJob>*>(context));
+	const auto& job = *owner;
+	auto& state = *job->operation->state;
+	if (!(job->flags & kFSFileOperationSkipPreflight))
+		deliverCopyStatus(job, kFSOperationStagePreflighting, noErr);
+	auto copyState = copyfile_state_alloc();
+	OSStatus status = makeOSStatus(ENOMEM);
+	if (copyState)
+	{
+		copyfile_state_set(copyState, COPYFILE_STATE_STATUS_CB, reinterpret_cast<const void*>(copyOperationProgress));
+		copyfile_state_set(copyState, COPYFILE_STATE_STATUS_CTX, &state);
+		deliverCopyStatus(job, kFSOperationStageRunning, noErr);
+		status = state.cancelled ? userCanceledErr : copyObject(job->from, job->dest, copyState, &job->target,
+			job->flags & kFSFileOperationOverwrite);
+		copyfile_state_free(copyState);
+	}
+	{
+		std::lock_guard<std::mutex> lock(state.mutex);
+		if (status && state.cancelled)
+			status = userCanceledErr;
+		state.running = false;
+	}
+	deliverCopyStatus(job, kFSOperationStageComplete, status);
+	return nullptr;
+}
+
+OSStatus FSCopyObjectAsync(FSFileOperationRef operation, const FSRef* source, const FSRef* destDir,
+	CFStringRef destName, OptionBits flags, FSFileOperationStatusProcPtr callback,
+	CFTimeInterval statusChangeInterval, FSFileOperationClientContext* context)
+{
+	if (!operation || !source || !destDir || (context && context->version != 0))
+		return paramErr;
+	auto job = std::make_shared<CopyJob>();
+	job->operation = operation;
+	CFRetain(operation);
+	const OSStatus status = copyObjectPaths(source, destDir, destName, job->from, job->dest);
+	if (status)
+		return status;
+	job->source = *source;
+	job->callback = callback;
+	job->flags = flags;
+	if (context)
+	{
+		job->contextInfo = context->retain && context->info ? context->retain(context->info) : context->info;
+		job->releaseContext = context->release;
+	}
+
+	auto& state = *operation->state;
+	std::lock_guard<std::mutex> lock(state.mutex);
+	if (state.running)
+		return fBsyErr;
+	if (callback && !state.runLoop)
+		return paramErr;
+	state.cancelled = false;
+	state.running = true;
+	auto* argument = new std::shared_ptr<CopyJob>(job);
+	pthread_t thread;
+	const int error = pthread_create(&thread, nullptr, runCopyOperation, argument);
+	if (error)
+	{
+		state.running = false;
+		delete argument;
+		return makeOSStatus(error);
+	}
+	pthread_detach(thread);
+	return noErr;
+}
+
 
 OSStatus FSRefMakePath(const FSRef* fsref, uint8_t* path, uint32_t maxSize)
 {
@@ -232,6 +442,149 @@ OSErr FSCompareFSRefs(const FSRef* first, const FSRef* second)
 	return noErr;
 }
 
+namespace {
+constexpr UInt16 catalogNodeLocked = 1;
+constexpr UInt16 catalogNodeDirectory = 4;
+
+OSErr catalogWriteError(int error)
+{
+	switch (error)
+	{
+		case EACCES:
+		case EPERM:
+			return permErr;
+		case ENOENT:
+			return fnfErr;
+		case EROFS:
+			return wPrErr;
+		case ENOSPC:
+			return dskFulErr;
+		case ENOTSUP:
+			return unimpErr;
+		default:
+			return ioErr;
+	}
+}
+
+struct CatalogVolume
+{
+	dev_t device;
+	int caseSensitive;
+};
+
+std::mutex catalogVolumesMutex;
+std::vector<CatalogVolume> catalogVolumes;
+
+int volumeCaseSensitivity(std::string path, dev_t device)
+{
+	const long supported = pathconf(path.c_str(), _PC_CASE_SENSITIVE);
+	if (supported == 0 || supported == 1)
+		return supported;
+
+	// A case-altered lookup of an existing entry works on read-only volumes.
+	while (path.size() > 1)
+	{
+		const size_t separator = path.rfind('/');
+		const std::string parent = separator == 0 ? "/" : path.substr(0, separator);
+		struct stat entry, parentInfo;
+		if (lstat(path.c_str(), &entry) || stat(parent.c_str(), &parentInfo) ||
+			entry.st_dev != device || parentInfo.st_dev != device)
+			break;
+
+		const size_t letter = path.find_first_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", separator + 1);
+		if (letter != std::string::npos)
+		{
+			std::string alternate = path;
+			alternate[letter] ^= 0x20;
+			struct stat other;
+			if (lstat(alternate.c_str(), &other) == 0)
+				return entry.st_dev != other.st_dev || entry.st_ino != other.st_ino;
+			if (errno == ENOENT)
+				return 1;
+		}
+		path = parent;
+	}
+	return -1;
+}
+
+FSVolumeRefNum catalogVolumeRef(const std::string& path, dev_t device)
+{
+	std::lock_guard<std::mutex> lock(catalogVolumesMutex);
+	auto found = std::find_if(catalogVolumes.begin(), catalogVolumes.end(),
+		[device](const CatalogVolume& volume) { return volume.device == device; });
+	if (found != catalogVolumes.end())
+	{
+		if (found->caseSensitive == -1)
+			found->caseSensitive = volumeCaseSensitivity(path, device);
+		return -(found - catalogVolumes.begin() + 1);
+	}
+	if (catalogVolumes.size() == INT16_MAX)
+		return 0;
+	catalogVolumes.push_back({device, volumeCaseSensitivity(path, device)});
+	return -static_cast<FSVolumeRefNum>(catalogVolumes.size());
+}
+}
+
+OSStatus FSGetVolumeParms(FSVolumeRefNum volume, GetVolParmsInfoBuffer* buffer, UInt32 bufferSize)
+{
+	if (!buffer || bufferSize < sizeof(buffer->vMVersion))
+		return paramErr;
+
+	if (volume == 0)
+	{
+		char path[PATH_MAX];
+		struct stat info;
+		if (!getcwd(path, sizeof(path)) || stat(path, &info))
+			return makeOSStatus(errno);
+		volume = catalogVolumeRef(path, info.st_dev);
+	}
+
+	GetVolParmsInfoBuffer result = {};
+	{
+		std::lock_guard<std::mutex> lock(catalogVolumesMutex);
+		const int index = -static_cast<int>(volume) - 1;
+		if (index < 0 || static_cast<size_t>(index) >= catalogVolumes.size())
+			return nsvErr;
+		const int caseSensitive = catalogVolumes[index].caseSensitive;
+		result.vMVersion = caseSensitive < 0 ? 2 : 3;
+		if (caseSensitive == 1)
+			result.vMExtendedAttributes = 1 << 22; // bIsCaseSensitive
+	}
+	memcpy(buffer, &result, std::min<size_t>(bufferSize, sizeof(result)));
+	return noErr;
+}
+
+OSErr FSSetCatalogInfo(const FSRef* ref, FSCatalogInfoBitmap infoBits, const FSCatalogInfo* info)
+{
+	if (!ref || (infoBits && !info))
+		return paramErr;
+	constexpr FSCatalogInfoBitmap supported = kFSCatInfoNodeFlags | kFSCatInfoPermissions | kFSCatInfoSetOwnership;
+	if (infoBits & ~supported)
+		return errFSBadInfoBitmap;
+
+	std::string path;
+	if (!FSRefMakePath(ref, path))
+		return fnfErr;
+
+	if (infoBits & kFSCatInfoNodeFlags)
+	{
+		struct stat current;
+		if (stat(path.c_str(), &current))
+			return catalogWriteError(errno);
+		const auto updated = (current.st_flags & ~UF_IMMUTABLE) |
+			((info->nodeFlags & catalogNodeLocked) ? UF_IMMUTABLE : 0);
+		if (updated != current.st_flags && chflags(path.c_str(), updated))
+			return catalogWriteError(errno);
+	}
+	if ((infoBits & kFSCatInfoSetOwnership) &&
+		chown(path.c_str(), info->fsPermissionInfo.userID, info->fsPermissionInfo.groupID))
+		return catalogWriteError(errno);
+	if ((infoBits & kFSCatInfoPermissions) &&
+		chmod(path.c_str(), info->fsPermissionInfo.mode & 07777))
+		return catalogWriteError(errno);
+	return noErr;
+}
+
 OSStatus FSGetCatalogInfo(const FSRef* ref, uint32_t infoBits, FSCatalogInfo* infoOut, HFSUniStr255* nameOut, FSSpecPtr fsspec, FSRef* parentDir)
 {
 	std::string path;
@@ -268,10 +621,19 @@ OSStatus FSGetCatalogInfo(const FSRef* ref, uint32_t infoBits, FSCatalogInfo* in
 		if (::stat(path.c_str(), &st) != 0)
 			return makeOSStatus(errno);
 
+		if (infoBits & kFSCatInfoVolume)
+		{
+			infoOut->volume = catalogVolumeRef(path, st.st_dev);
+			if (!infoOut->volume)
+				return nsvErr;
+		}
+
 		if (infoBits & kFSCatInfoNodeFlags)
 		{
 			if (S_ISDIR(st.st_mode))
-				infoOut->nodeFlags = 4;
+				infoOut->nodeFlags |= catalogNodeDirectory;
+			if (st.st_flags & UF_IMMUTABLE)
+				infoOut->nodeFlags |= catalogNodeLocked;
 		}
 	
 		if (infoBits & (kFSCatInfoParentDirID|kFSCatInfoNodeID))
@@ -408,6 +770,40 @@ static std::string extractXDGValue(const char* home, const std::string& line)
 // TODO: Test this function!
 OSStatus FSFindFolder(long vRefNum, OSType folderType, Boolean createFolder, FSRef* location)
 {
+	if (!location)
+		return paramErr;
+
+	if (vRefNum == kLocalDomain &&
+		(folderType == kUtilitiesFolderType || folderType == kApplicationSupportFolderType))
+	{
+		const char* path = folderType == kUtilitiesFolderType ?
+			"/Applications/Utilities" : "/Library/Application Support";
+		struct stat info;
+		if (stat(path, &info))
+		{
+			if (errno != ENOENT || !createFolder)
+				return catalogWriteError(errno);
+			if (mkdir(path, 0755) && errno != EEXIST)
+				return catalogWriteError(errno);
+			if (stat(path, &info))
+				return catalogWriteError(errno);
+		}
+		if (!S_ISDIR(info.st_mode))
+			return errFSNotAFolder;
+		return FSPathMakeRef(reinterpret_cast<const UInt8*>(path), location, nullptr);
+	}
+
+	if (folderType == kVolumeRootFolderType && vRefNum == kUserDomain)
+	{
+		CFURLRef home = CFCopyHomeDirectoryURLForUser(nullptr);
+		if (!home)
+			return fnfErr;
+		UInt8 path[PATH_MAX];
+		Boolean hasPath = CFURLGetFileSystemRepresentation(home, true, path, sizeof(path));
+		CFRelease(home);
+		return hasPath ? FSPathMakeRef(path, location, nullptr) : fnfErr;
+	}
+
 	if (folderType == kTemporaryFolderType)
 	{
 		const char* tmpdir = getenv("TMPDIR");

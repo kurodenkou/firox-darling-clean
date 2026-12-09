@@ -18,8 +18,64 @@
 */
 
 #import <WebKit/WKProcessPool.h>
+#import <WebKit/_WKProcessPoolConfiguration.h>
 
 @implementation WKProcessPool
+
+- (instancetype)_initWithConfiguration:(_WKProcessPoolConfiguration *)configuration
+{
+    self = [super init];
+    if (self)
+        _configuration = configuration ? [configuration copy] : [[_WKProcessPoolConfiguration alloc] init];
+    return self;
+}
+
+- (instancetype)init
+{
+    return [self _initWithConfiguration:nil];
+}
+
+- (_WKProcessPoolConfiguration *)_configuration
+{
+    return [[_configuration copy] autorelease];
+}
+
+- (void *)getContext
+{
+    // WebKitGTK contexts live in the renderer helper and cannot be exposed as WKContextRef.
+    return NULL;
+}
+
+- (void)_registerURLSchemeAsBypassingContentSecurityPolicy:(NSString *)scheme
+{
+    // WebKitGTK cannot assign CSP exemptions to registered custom schemes.
+    (void)scheme;
+}
+
+- (void)_setObject:(id)object forBundleParameter:(NSString *)name
+{
+    if (!name.length)
+        return;
+    if (object) {
+        if (!_bundleParameters)
+            _bundleParameters = [[NSMutableDictionary alloc] init];
+        [_bundleParameters setObject:object forKey:name];
+    } else {
+        [_bundleParameters removeObjectForKey:name];
+    }
+}
+
+- (id)_objectForBundleParameter:(NSString *)name
+{
+    return name ? [_bundleParameters objectForKey:name] : nil;
+}
+
+- (void)dealloc
+{
+    [_bundleParameters release];
+    [_configuration release];
+    [super dealloc];
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

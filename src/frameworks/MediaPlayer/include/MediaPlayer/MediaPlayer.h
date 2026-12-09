@@ -22,4 +22,16 @@
 
 #import <MediaPlayer/MPNowPlayingInfoCenter.h>
 
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyAlbumTitle;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyAlbumTrackCount;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyAlbumTrackNumber;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyArtist;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyArtwork;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyComposer;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyDiscCount;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyDiscNumber;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyGenre;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyPlaybackDuration;
+FOUNDATION_EXPORT NSString *const MPMediaItemPropertyTitle;
+
 #endif

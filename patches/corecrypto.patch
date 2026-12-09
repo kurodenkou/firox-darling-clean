@@ -3,11 +3,15 @@ Upstream: https://github.com/darlinghq/darling-corecrypto.git @ 875f1cd9e75b0029
 Apply inside src/external/corecrypto (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 364bc1778db1654464b7d621a68bdb6865614105..98ad6fbbfbb73a4c1443a9f010174e821c6f34db 100644
+index 364bc1778db1654464b7d621a68bdb6865614105..232b81c7aff6812938b17f924b19fa30cbf499d7 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -99,6 +99,11 @@ if (DARLING)
+@@ -97,8 +97,15 @@ if (DARLING)
+ 	target_link_options(corecrypto PRIVATE
+ 		-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/scripts/exported-symbols.exp
  	)
++	set_property(TARGET corecrypto APPEND PROPERTY LINK_DEPENDS
++		"${CMAKE_CURRENT_SOURCE_DIR}/scripts/exported-symbols.exp")
  
  	add_darling_static_library(corecrypto_static FAT SOURCES $<TARGET_OBJECTS:corecrypto_obj>)
 +	if (BUILD_TARGET_ARM64)
@@ -18,3 +22,29 @@ index 364bc1778db1654464b7d621a68bdb6865614105..98ad6fbbfbb73a4c1443a9f010174e82
  
  	install(TARGETS corecrypto DESTINATION libexec/darling/usr/lib/system)
  else()
+diff --git a/scripts/exported-symbols.exp b/scripts/exported-symbols.exp
+index 12428cf50bb7720f418e2e31af5ff070d69a93b7..0b490dfc616b7a47b6e9eeecc5ddcde46cd73302 100644
+--- a/scripts/exported-symbols.exp
++++ b/scripts/exported-symbols.exp
+@@ -185,11 +185,13 @@ _ccdes_ecb_encrypt_mode
+ _ccdes_key_is_weak
+ _ccdes_key_set_odd_parity
+ _ccdes_ofb_crypt_mode
++_ccdh_ccn_size
+ _ccdh_compute_key
+ _ccdh_compute_shared_secret
+ _ccdh_export_pub
+ _ccdh_generate_key
+ #_ccdh_gp_apple768
++_ccdh_gp_n
+ _ccdh_gp_rfc2409group02
+ _ccdh_gp_rfc3526group05
+ _ccdh_gp_rfc3526group14
+@@ -579,6 +581,7 @@ _ccz_write_uint_size
+ _ccz_zero
+ _cczp_init
+ _cczp_init_with_recip
++_cczp_n
+ #_cczp_inv
+ _cczp_power
+ #_cczp_power_fast

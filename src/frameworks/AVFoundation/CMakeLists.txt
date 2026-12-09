@@ -529,7 +529,10 @@ add_framework(AVFoundation
         system
         objc
         Foundation
+        QuartzCore
 )
+
+reexport(AVFoundation AVFAudio ${CMAKE_BINARY_DIR}/src/frameworks/AVFAudio/AVFAudio)
 
 if (BUILD_TARGET_ARM64)
     set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AVFoundation.framework/Versions/${FRAMEWORK_VERSION}/AVFoundation")

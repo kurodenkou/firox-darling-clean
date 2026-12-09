@@ -57,6 +57,8 @@ struct WebKitGTKView {
     WebKitGTKHistoryObserver historyObserver;
     WebKitGTKMessageObserver messageObserver;
     WebKitGTKDialogObserver dialogObserver;
+    WebKitGTKSchemeObserver schemeObserver;
+    void *schemeObserverData;
     void *dialogObserverData;
     void *messageObserverData;
     void *historyObserverData;
@@ -175,14 +177,26 @@ fail:
     return -1;
 }
 
-WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int allowsContentJavaScript)
+WebKitGTKView *WebKitGTKCreate(int width, int height, int javaScriptEnabled, int allowsContentJavaScript,
+    int ephemeral, const char *dataDirectory, const char *cacheDirectory, const char *hstsDirectory)
 {
+    const char *paths[] = {dataDirectory, cacheDirectory, hstsDirectory};
+    char pathBuffer[3 * 4096];
+    size_t pathLength = 0;
+    for (size_t index = 0; index < 3; ++index) {
+        const char *path = paths[index] ? paths[index] : "";
+        size_t length = strlen(path) + 1;
+        if (length > 4096)
+            return NULL;
+        memcpy(pathBuffer + pathLength, path, length);
+        pathLength += length;
+    }
     WebKitGTKView *view = calloc(1, sizeof(*view));
     if (!view)
         return NULL;
     view->socket = spawnHost(&view->child);
-    WebKitGTKViewport viewport = { width, height, javaScriptEnabled, allowsContentJavaScript };
-    if (!queueMessage(view, WebKitGTKCreateView, 0, &viewport, sizeof(viewport), NULL, 0)) {
+    WebKitGTKViewport viewport = { width, height, javaScriptEnabled, allowsContentJavaScript, ephemeral };
+    if (!queueMessage(view, WebKitGTKCreateView, 0, &viewport, sizeof(viewport), pathBuffer, pathLength)) {
         WebKitGTKDestroy(view);
         return NULL;
     }
@@ -241,6 +255,11 @@ static bool updateState(WebKitGTKView *view, const unsigned char *payload, size_
     const char *previousTitle = view->state.title;
     if (state.progress == view->state.progress && state.loading == view->state.loading
         && state.canGoBack == view->state.canGoBack && state.canGoForward == view->state.canGoForward
+        && (state.playingAudio != 0) == view->state.playingAudio
+        && state.cameraCaptureState == view->state.cameraCaptureState
+        && state.microphoneCaptureState == view->state.microphoneCaptureState
+        && (state.hasOnlySecureContent != 0) == view->state.hasOnlySecureContent
+        && (state.inFullscreen != 0) == view->state.inFullscreen
         && (state.uriLength ? previousURI && !strcmp(source, previousURI) : !previousURI)
         && (state.titleLength ? previousTitle && !strcmp(source + state.uriLength, previousTitle) : !previousTitle))
         return true;
@@ -260,6 +279,11 @@ static bool updateState(WebKitGTKView *view, const unsigned char *payload, size_
         .loading = state.loading,
         .canGoBack = state.canGoBack,
         .canGoForward = state.canGoForward,
+        .playingAudio = state.playingAudio != 0,
+        .cameraCaptureState = state.cameraCaptureState,
+        .microphoneCaptureState = state.microphoneCaptureState,
+        .hasOnlySecureContent = state.hasOnlySecureContent != 0,
+        .inFullscreen = state.inFullscreen != 0,
     };
     publishState(view);
     return true;
@@ -367,8 +391,19 @@ static bool handleMessage(WebKitGTKView *view)
     case WebKitGTKUpdated:
         view->updatePending = false;
         return true;
-    case WebKitGTKSubresourceDomainsResult:
+    case WebKitGTKSchemeRequest:
+        if (!header.length || memchr(view->incoming, 0, header.length) != view->incoming + header.length - 1)
+            return false;
+        if (view->schemeObserver)
+            view->schemeObserver(header.tag, (const char *)view->incoming, view->schemeObserverData);
+        else
+            WebKitGTKReplyToScheme(view, header.tag, NULL, NULL, 0);
+        return true;
     case WebKitGTKFindResult:
+    case WebKitGTKSubresourceDomainsResult:
+    case WebKitGTKITPResult:
+    case WebKitGTKCookieAcceptPolicyApplied:
+    case WebKitGTKCookiesResult:
     case WebKitGTKSnapshotResult: {
         struct BinaryRequest **link = &view->binaryRequests;
         while (*link && (*link)->tag != header.tag)
@@ -548,6 +583,26 @@ void WebKitGTKEvaluate(WebKitGTKView *view, const char *script, size_t length,
     view->evaluations = evaluation;
 }
 
+void WebKitGTKObserveSchemes(WebKitGTKView *view, WebKitGTKSchemeObserver observer, void *data)
+{
+    view->schemeObserver = observer;
+    view->schemeObserverData = data;
+}
+
+void WebKitGTKRegisterURLScheme(WebKitGTKView *view, const char *scheme)
+{
+    queueMessage(view, WebKitGTKRegisterScheme, 0, scheme, strlen(scheme) + 1, NULL, 0);
+}
+
+void WebKitGTKReplyToScheme(WebKitGTKView *view, uint32_t tag, const char *mime, const void *bytes, size_t length)
+{
+    size_t mimeLength = mime ? strlen(mime) + 1 : 0;
+    if (!mimeLength || mimeLength > WebKitGTKMaxMessageSize || length > WebKitGTKMaxMessageSize - mimeLength)
+        queueMessage(view, WebKitGTKSchemeReply, tag, NULL, 0, NULL, 0);
+    else
+        queueMessage(view, WebKitGTKSchemeReply, tag, mime, mimeLength, bytes, length);
+}
+
 void WebKitGTKObserveDialogs(WebKitGTKView *view, WebKitGTKDialogObserver observer, void *data)
 {
     view->dialogObserver = observer;
@@ -593,6 +648,12 @@ void WebKitGTKShowInspector(WebKitGTKView *view)
         disconnect(view);
 }
 
+void WebKitGTKHideInspector(WebKitGTKView *view)
+{
+    if (!queueMessage(view, WebKitGTKCloseInspector, 0, NULL, 0, NULL, 0))
+        disconnect(view);
+}
+
 int WebKitGTKSetCustomCharset(WebKitGTKView *view, const char *charset)
 {
     const char *value = charset ? charset : "";
@@ -603,6 +664,68 @@ void WebKitGTKSetJavaScriptEnabled(WebKitGTKView *view, int enabled)
 {
     unsigned char value = enabled != 0;
     if (!queueMessage(view, WebKitGTKJavaScriptEnabled, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetMediaSourceEnabled(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKMediaSourceEnabled, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetFullScreenEnabled(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKFullScreenEnabled, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetSpellCheckingEnabled(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKSpellCheckingEnabled, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetStorageBlockingPolicy(WebKitGTKView *view, unsigned policy)
+{
+    unsigned char value = policy;
+    if (!queueMessage(view, WebKitGTKStorageBlockingPolicy, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetPlatformFeature(WebKitGTKView *view, const char *identifier, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKPlatformFeature, 0, &value, sizeof(value), identifier, strlen(identifier) + 1))
+        disconnect(view);
+}
+
+void WebKitGTKSetMediaDevicesEnabled(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKMediaDevicesEnabled, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetCompositingIndicators(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKCompositingIndicators, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetAudioMuted(WebKitGTKView *view, int muted)
+{
+    uint8_t value = muted != 0;
+    if (!queueMessage(view, WebKitGTKAudioMuted, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKStopMediaCapture(WebKitGTKView *view)
+{
+    if (!queueMessage(view, WebKitGTKStopCapture, 0, NULL, 0, NULL, 0))
         disconnect(view);
 }
 
@@ -630,6 +753,27 @@ void WebKitGTKSetZoom(WebKitGTKView *view, double zoom, int textOnly)
 {
     uint32_t command = textOnly ? WebKitGTKTextZoom : WebKitGTKPageZoom;
     if (!queueMessage(view, command, 0, &zoom, sizeof(zoom), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetBackForwardNavigationGestures(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKBackForwardNavigationGestures, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetFontFamily(WebKitGTKView *view, const char *family, int fixedPitch)
+{
+    if (family && !queueMessage(view, WebKitGTKFontFamily, fixedPitch != 0,
+            family, strlen(family) + 1, NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKSetDefaultFontSize(WebKitGTKView *view, uint32_t size, int fixedPitch)
+{
+    if (!queueMessage(view, WebKitGTKDefaultFontSize, fixedPitch != 0,
+            &size, sizeof(size), NULL, 0))
         disconnect(view);
 }
 
@@ -694,6 +838,24 @@ static void queueBinaryRequest(WebKitGTKView *view, uint32_t command,
     view->binaryRequests = request;
 }
 
+void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options,
+    WebKitGTKBinaryReply reply, void *data)
+{
+    queueBinaryRequest(view, WebKitGTKSnapshotRequest, &options, sizeof(options), NULL, 0, reply, data);
+}
+
+void WebKitGTKSetITPEnabled(WebKitGTKView *view, int enabled)
+{
+    unsigned char value = enabled != 0;
+    if (!queueMessage(view, WebKitGTKSetITP, 0, &value, sizeof(value), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKGetITPSummary(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
+{
+    queueBinaryRequest(view, WebKitGTKITPRequest, NULL, 0, NULL, 0, reply, data);
+}
+
 void WebKitGTKGetSubresourceDomains(WebKitGTKView *view, WebKitGTKBinaryReply reply, void *data)
 {
     queueBinaryRequest(view, WebKitGTKSubresourceDomainsRequest, NULL, 0, NULL, 0, reply, data);
@@ -705,10 +867,18 @@ void WebKitGTKClearSubresourceDomains(WebKitGTKView *view)
         disconnect(view);
 }
 
-void WebKitGTKTakeSnapshot(WebKitGTKView *view, WebKitGTKSnapshotOptions options,
-    WebKitGTKBinaryReply reply, void *data)
+void WebKitGTKSetCookiePolicy(WebKitGTKView *view, uint32_t policy, WebKitGTKBinaryReply reply, void *data)
 {
-    queueBinaryRequest(view, WebKitGTKSnapshotRequest, &options, sizeof(options), NULL, 0, reply, data);
+    if (reply)
+        queueBinaryRequest(view, WebKitGTKSetCookieAcceptPolicy, &policy, sizeof(policy), NULL, 0, reply, data);
+    else if (!queueMessage(view, WebKitGTKSetCookieAcceptPolicy, 0, &policy, sizeof(policy), NULL, 0))
+        disconnect(view);
+}
+
+void WebKitGTKGetCookies(WebKitGTKView *view, const char *uri, WebKitGTKBinaryReply reply, void *data)
+{
+    const char *value = uri ? uri : "";
+    queueBinaryRequest(view, WebKitGTKCookiesRequest, value, strlen(value) + 1, NULL, 0, reply, data);
 }
 
 void WebKitGTKFind(WebKitGTKView *view, const char *query, uint32_t options,

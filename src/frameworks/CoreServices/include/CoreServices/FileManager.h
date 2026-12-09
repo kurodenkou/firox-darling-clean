@@ -27,6 +27,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <CarbonCore/DateTimeUtils.h>
 #include <CarbonCore/MacErrors.h>
 #include <CoreFoundation/CFURL.h>
+#include <CoreFoundation/CFRunLoop.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,6 +97,23 @@ struct FSCatalogInfo
 	uint32_t textEncodingHint;
 };
 typedef struct FSCatalogInfo FSCatalogInfo;
+
+typedef SInt16 FSVolumeRefNum;
+
+#pragma pack(push, 2)
+typedef struct GetVolParmsInfoBuffer
+{
+	SInt16 vMVersion;
+	SInt32 vMAttrib;
+	Handle vMLocalHand;
+	SInt32 vMServerAdr;
+	SInt32 vMVolumeGrade;
+	SInt16 vMForeignPrivID;
+	SInt32 vMExtendedAttributes;
+	void* vMDeviceID;
+	UInt32 vMMaxNameLength;
+} GetVolParmsInfoBuffer;
+#pragma pack(pop)
 
 typedef void* IOCompletionUPP;
 typedef void* QElemPtr;
@@ -197,6 +215,11 @@ enum
 enum
 {
 	kSystemFolderType = 'macs',
+	kLocalDomain = -32765,
+	kUserDomain = -32763,
+	kUtilitiesFolderType = 0x757469c4,
+	kApplicationSupportFolderType = 'asup',
+	kVolumeRootFolderType = 'root',
 	kDesktopFolderType = 'desk',
 	kSystemDesktopFolderType = 'sdsk',
 	kTrashFolderType = 'trsh',
@@ -228,7 +251,40 @@ OSStatus FSDeleteObject(const FSRef* fsref);
 // constant pointer instead, which made the definition a C++ overload,
 // exported under a mangled name)
 OSStatus FSGetCatalogInfo(const FSRef* ref, uint32_t infoBits, struct FSCatalogInfo* infoOut, struct HFSUniStr255* nameOut, FSSpecPtr fsspec, FSRef* parentDir);
+OSErr FSSetCatalogInfo(const FSRef* ref, FSCatalogInfoBitmap infoBits, const FSCatalogInfo* info);
+OSStatus FSGetVolumeParms(FSVolumeRefNum volume, GetVolParmsInfoBuffer* buffer, UInt32 bufferSize);
 OSStatus FSCopyObjectSync(const FSRef* source, const FSRef* destDir, CFStringRef destName, FSRef* target, OptionBits options);
+
+typedef struct __FSFileOperation* FSFileOperationRef;
+typedef UInt32 FSFileOperationStage;
+enum {
+	kFSFileOperationOverwrite = 0x01,
+	kFSFileOperationSkipPreflight = 0x08
+};
+enum {
+	kFSOperationStagePreflighting = 1,
+	kFSOperationStageRunning = 2,
+	kFSOperationStageComplete = 3
+};
+typedef void (*FSFileOperationStatusProcPtr)(FSFileOperationRef operation, const FSRef* item,
+	FSFileOperationStage stage, OSStatus error, CFDictionaryRef status, void* info);
+typedef struct FSFileOperationClientContext
+{
+	CFIndex version;
+	void* info;
+	CFAllocatorRetainCallBack retain;
+	CFAllocatorReleaseCallBack release;
+	CFAllocatorCopyDescriptionCallBack copyDescription;
+} FSFileOperationClientContext;
+
+CFTypeID FSFileOperationGetTypeID(void);
+FSFileOperationRef FSFileOperationCreate(CFAllocatorRef allocator);
+OSStatus FSFileOperationScheduleWithRunLoop(FSFileOperationRef operation, CFRunLoopRef runLoop, CFStringRef mode);
+OSStatus FSFileOperationUnscheduleFromRunLoop(FSFileOperationRef operation, CFRunLoopRef runLoop, CFStringRef mode);
+OSStatus FSFileOperationCancel(FSFileOperationRef operation);
+OSStatus FSCopyObjectAsync(FSFileOperationRef operation, const FSRef* source, const FSRef* destDir,
+	CFStringRef destName, OptionBits flags, FSFileOperationStatusProcPtr callback,
+	CFTimeInterval statusChangeInterval, FSFileOperationClientContext* context);
 
 OSErr PBCreateDirectoryUnicodeSync(struct FSRefParam* paramBlock);
 OSErr PBCreateFileUnicodeSync(struct FSRefParam* paramBlock);

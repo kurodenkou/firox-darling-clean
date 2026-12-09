@@ -21,6 +21,10 @@
 #include <MapKit/MapKit.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <math.h>
+
+NSString * const MKLaunchOptionsMapCenterKey = @"MKLaunchOptionsMapCenterKey";
+NSString * const MKLaunchOptionsMapSpanKey = @"MKLaunchOptionsMapSpanKey";
 
 static int verbose = 0;
 
@@ -269,10 +273,17 @@ void* MKCoordinateRegionForMapRect(void)
     return NULL;
 }
 
-void* MKCoordinateRegionMakeWithDistance(void)
+MKCoordinateRegion MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2D center,
+                                                    CLLocationDistance latitudinalMeters,
+                                                    CLLocationDistance longitudinalMeters)
 {
-    if (verbose) puts("STUB: MKCoordinateRegionMakeWithDistance called");
-    return NULL;
+    // Approximate the angular span using a spherical Earth and the center's parallel.
+    const double radiansPerDegree = M_PI / 180.0;
+    const double metersPerDegree = 6371008.8 * radiansPerDegree;
+    double parallelMetersPerDegree = metersPerDegree * fabs(cos(center.latitude * radiansPerDegree));
+    CLLocationDegrees latitudeDelta = fmin(180.0, fmax(0.0, latitudinalMeters) / metersPerDegree);
+    CLLocationDegrees longitudeDelta = fmin(360.0, fmax(0.0, longitudinalMeters) / parallelMetersPerDegree);
+    return (MKCoordinateRegion){center, {latitudeDelta, longitudeDelta}};
 }
 
 void* MKCoordinateRegionMakeWithZoomLevel(void)

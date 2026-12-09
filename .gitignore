@@ -81,3 +81,8 @@ cmake-build-*
 # Firox
 .build/
 build/
+
+# Local app test artifacts
+/logs/
+/shots/
+/notes/

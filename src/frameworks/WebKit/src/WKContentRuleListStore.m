@@ -18,8 +18,59 @@
 */
 
 #import <WebKit/WKContentRuleListStore.h>
+#import <WebKit/WKError.h>
+#import <dispatch/dispatch.h>
 
 @implementation WKContentRuleListStore
+
++ (instancetype)defaultStore {
+    static WKContentRuleListStore *store;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURL *library = [[[NSFileManager defaultManager] URLsForDirectory:NSLibraryDirectory
+                                                               inDomains:NSUserDomainMask] firstObject];
+        NSURL *directory = [[library URLByAppendingPathComponent:@"WebKit" isDirectory:YES]
+            URLByAppendingPathComponent:@"ContentRuleLists" isDirectory:YES];
+        store = [[self storeWithURL:directory] retain];
+    });
+    return store;
+}
+
++ (instancetype)storeWithURL:(NSURL *)url {
+    if (![url isFileURL])
+        return nil;
+    WKContentRuleListStore *store = [[[self alloc] init] autorelease];
+    store->_directory = [url copy];
+    return store;
+}
+
+- (void)dealloc {
+    [_directory release];
+    [super dealloc];
+}
+
+- (void)compileContentRuleListForIdentifier:(NSString *)identifier
+                     encodedContentRuleList:(NSString *)source
+                          completionHandler:(void (^)(WKContentRuleList *, NSError *))completionHandler {
+    if (completionHandler)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSError *error = [NSError errorWithDomain:WKErrorDomain
+                code:WKErrorContentRuleListStoreCompileFailed
+                userInfo:@{NSLocalizedDescriptionKey: @"Content rule list compilation is unavailable."}];
+            completionHandler(nil, error);
+        });
+}
+
+- (void)lookUpContentRuleListForIdentifier:(NSString *)identifier
+                        completionHandler:(void (^)(WKContentRuleList *, NSError *))completionHandler {
+    if (completionHandler)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSError *error = [NSError errorWithDomain:WKErrorDomain
+                code:WKErrorContentRuleListStoreLookUpFailed
+                userInfo:@{NSLocalizedDescriptionKey: @"The content rule list was not found."}];
+            completionHandler(nil, error);
+        });
+}
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

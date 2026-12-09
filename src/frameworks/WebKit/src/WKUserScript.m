@@ -55,6 +55,45 @@
     return self;
 }
 
+static NSData *encodePatterns(NSArray<NSString *> *patterns)
+{
+    NSMutableData *result = [NSMutableData data];
+    const char terminator = 0;
+    for (NSString *pattern in patterns) {
+        NSData *bytes = [pattern isKindOfClass:[NSString class]] ?
+            [pattern dataUsingEncoding:NSUTF8StringEncoding] : nil;
+        if (!bytes.length || memchr(bytes.bytes, 0, bytes.length))
+            return nil;
+        [result appendData:bytes];
+        [result appendBytes:&terminator length:1];
+    }
+    return result;
+}
+
+- (instancetype)_initWithSource:(NSString *)source injectionTime:(WKUserScriptInjectionTime)time
+    forMainFrameOnly:(BOOL)mainFrameOnly includeMatchPatternStrings:(NSArray *)include
+    excludeMatchPatternStrings:(NSArray *)exclude associatedURL:(NSURL *)url
+    contentWorld:(WKContentWorld *)world deferRunningUntilNotification:(BOOL)deferred
+{
+    self = [self initWithSource:source injectionTime:time forMainFrameOnly:mainFrameOnly
+        inContentWorld:world ?: [WKContentWorld pageWorld]];
+    if (!self)
+        return nil;
+
+    _includePatterns = [encodePatterns(include) copy];
+    _excludePatterns = [encodePatterns(exclude) copy];
+    if (!_includePatterns || !_excludePatterns) {
+        [self release];
+        return nil;
+    }
+    _deferred = deferred;
+    return self;
+}
+
+- (NSData *)_includePatterns { return _includePatterns; }
+- (NSData *)_excludePatterns { return _excludePatterns; }
+- (BOOL)_isDeferred { return _deferred; }
+
 - (WKContentWorld *)_contentWorld
 {
     return _contentWorld;
@@ -64,6 +103,8 @@
 {
     [_source release];
     [_contentWorld release];
+    [_includePatterns release];
+    [_excludePatterns release];
     [super dealloc];
 }
 

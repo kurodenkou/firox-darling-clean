@@ -20,7 +20,9 @@
 #include <Foundation/Foundation.h>
 
 extern NSString *const kCIInputRadiusKey;
+FOUNDATION_EXPORT NSString * const kCIInputAspectRatioKey;
+FOUNDATION_EXPORT NSString * const kCIInputScaleKey;
 
-@interface CIFilter : NSObject
+@interface CIFilter : NSObject <NSCoding>
 
 @end

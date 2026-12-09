@@ -102,3 +102,33 @@ OSStatus AudioQueueOfflineRender(AudioQueueRef inAQ, const AudioTimeStamp *inTim
 {
 	return inAQ->offlineRender(inTimestamp, ioBuffer, inNumberFrames);
 }
+
+OSStatus AudioQueueAllocateBuffer(AudioQueueRef queue, UInt32 byteSize, AudioQueueBufferRef* buffer)
+{
+	return AudioQueueAllocateBufferWithPacketDescriptions(queue, byteSize, 0, buffer);
+}
+
+OSStatus AudioQueueAllocateBufferWithPacketDescriptions(AudioQueueRef queue,
+		UInt32 byteSize, UInt32 packetCapacity, AudioQueueBufferRef* buffer)
+{
+	return queue ? static_cast<AudioQueueOutput*>(queue)->allocateBuffer(byteSize, packetCapacity, buffer) : paramErr;
+}
+
+OSStatus AudioQueueFreeBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer)
+{
+	return queue ? static_cast<AudioQueueOutput*>(queue)->freeBuffer(buffer) : paramErr;
+}
+
+OSStatus AudioQueueEnqueueBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer,
+		UInt32 packetCount, const AudioStreamPacketDescription* packetDescriptions)
+{
+	return queue ? static_cast<AudioQueueOutput*>(queue)->enqueueBuffer(buffer, packetCount, packetDescriptions) : paramErr;
+}
+
+OSStatus AudioQueueGetCurrentTime(AudioQueueRef queue, AudioQueueTimelineRef timeline,
+		AudioTimeStamp* stamp, Boolean* discontinuity)
+{
+	if (timeline)
+		return unimpErr;
+	return queue ? static_cast<AudioQueueOutput*>(queue)->getCurrentTime(stamp, discontinuity) : paramErr;
+}

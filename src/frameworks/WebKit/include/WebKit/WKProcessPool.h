@@ -19,6 +19,13 @@
 
 #include <Foundation/Foundation.h>
 
-@interface WKProcessPool : NSObject
+@class _WKProcessPoolConfiguration;
+
+@interface WKProcessPool : NSObject {
+    _WKProcessPoolConfiguration *_configuration;
+    NSMutableDictionary *_bundleParameters;
+}
+- (instancetype)_initWithConfiguration:(_WKProcessPoolConfiguration *)configuration;
+- (_WKProcessPoolConfiguration *)_configuration;
 
 @end

@@ -14,6 +14,8 @@ OUTPUT_DIR defaults to ./firox-rpm-output. Each run gets its own directory
 with build.log and, on success, RPMS/. Set JOBS to limit compile parallelism
 (default: all processors reported by nproc). Set DARLING_SOURCE_BRANCH to
 select a remote branch (default: main).
+The terminal shows build phases and CMake percentages. See build.log for
+compiler output and diagnostics.
 EOF
 }
 
@@ -90,13 +92,60 @@ build() {
     '
 
   mv -- "$topdir/RPMS" "$run_dir/RPMS"
-  printf '\nRPMs: %s/RPMS\nLog:  %s\n' "$run_dir" "$log"
 }
 
-# Keep failures visible to callers even though the output is piped through tee.
-# The subshell runs independently of the status check, with errexit enabled.
+show_progress() {
+  local interactive=0
+  if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+    interactive=1
+  fi
+
+  awk -v interactive="$interactive" '
+    function clear_progress() {
+      if (active) {
+        printf "\r\033[K"
+        active = 0
+      }
+    }
+    /^==> / {
+      clear_progress()
+      print
+      percent = ""
+      last_percent = ""
+      last_tick = -1
+      fflush()
+      next
+    }
+    match($0, /^\[[[:space:]]*[0-9]+%\]/) {
+      percent = substr($0, 2, RLENGTH - 2)
+      sub(/^[[:space:]]+/, "", percent)
+    }
+    percent != "" {
+      if (interactive) {
+        tick = systime()
+        if (percent != last_percent || tick != last_tick) {
+          frame = substr("/-\\|", (frames++ % 4) + 1, 1)
+          printf "\r\033[K%s Building %s", frame, percent
+          active = 1
+          last_tick = tick
+        }
+      } else if (percent != last_percent) {
+        print "Building " percent
+      }
+      last_percent = percent
+      fflush()
+    }
+    END {
+      clear_progress()
+      fflush()
+    }
+  '
+}
+
+# pipefail preserves build and log-write failures through the progress filter.
+printf 'Full build log: %s\n' "$log"
 set +e
-( set -e; build ) 2>&1 | tee "$log"
+( set -e; build ) 2>&1 | tee "$log" | show_progress
 rc=$?
 set -e
 if (( rc != 0 )); then
@@ -104,3 +153,4 @@ if (( rc != 0 )); then
   exit "$rc"
 fi
 rm -rf -- "$work"
+printf '\nRPMs: %s/RPMS\n' "$run_dir"

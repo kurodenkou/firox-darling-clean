@@ -21,6 +21,22 @@
 
 @implementation UNNotificationCategory
 
+@synthesize identifier = _identifier, actions = _actions;
+@synthesize intentIdentifiers = _intentIdentifiers, options = _options;
+
++ (instancetype)categoryWithIdentifier:(NSString *)identifier
+                               actions:(NSArray<UNNotificationAction *> *)actions
+                     intentIdentifiers:(NSArray<NSString *> *)intentIdentifiers
+                               options:(UNNotificationCategoryOptions)options
+{
+    UNNotificationCategory *category = [self new];
+    category->_identifier = [identifier copy];
+    category->_actions = [actions copy];
+    category->_intentIdentifiers = [intentIdentifiers copy];
+    category->_options = options;
+    return category;
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

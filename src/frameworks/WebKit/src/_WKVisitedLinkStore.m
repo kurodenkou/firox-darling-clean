@@ -21,12 +21,47 @@
 
 @implementation _WKVisitedLinkStore
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (instancetype)init
+{
+    self = [super init];
+    if (self)
+        _visitedLinks = [[NSMutableSet alloc] init];
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)addVisitedLinkWithURL:(NSURL *)url
+{
+    [self addVisitedLinkWithString:url.absoluteString];
+}
+
+- (void)addVisitedLinkWithString:(NSString *)string
+{
+    if (string.length)
+        [_visitedLinks addObject:[[string copy] autorelease]];
+}
+
+- (void)removeAll
+{
+    [_visitedLinks removeAllObjects];
+}
+
+- (BOOL)containsVisitedLinkWithURL:(NSURL *)url
+{
+    NSString *string = url.absoluteString;
+    return string && [_visitedLinks containsObject:string];
+}
+
+- (void)removeVisitedLinkWithURL:(NSURL *)url
+{
+    NSString *string = url.absoluteString;
+    if (string)
+        [_visitedLinks removeObject:string];
+}
+
+- (void)dealloc
+{
+    [_visitedLinks release];
+    [super dealloc];
 }
 
 @end

@@ -20,13 +20,18 @@
 #ifdef DARLING_WEBKIT_APPKIT
 
 #import <AppKit/NSImage.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <CoreGraphics/CGPDFContext.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSMapTable.h>
 #import <dispatch/dispatch.h>
 #include <math.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#import <WebKit/WebKit.h>
 #import <WebKit/WKNavigation.h>
 #import <WebKit/WKBackForwardList.h>
 #import <WebKit/WKNavigationAction.h>
@@ -34,9 +39,16 @@
 #import <WebKit/WKNavigationResponse.h>
 #import <WebKit/WKPreferences.h>
 #import <WebKit/WKSnapshotConfiguration.h>
+#import <WebKit/WKPDFConfiguration.h>
+#import <WebKit/_WKApplicationManifest.h>
+#import <WebKit/_WKTextManipulation.h>
+#import <WebKit/_WKWebsiteDataStoreConfiguration.h>
+#import <WebKit/_WKVisitedLinkStore.h>
+#import <WebKit/_WKRemoteObjectRegistry.h>
 #import <WebKit/WKScriptMessage.h>
 #import <WebKit/WKUserContentController.h>
 #import <WebKit/WKUserScript.h>
+#import <WebKit/WKURLSchemeTask.h>
 #import <WebKit/WKUIDelegate.h>
 #import <WebKit/WKContentWorld.h>
 #import <WebKit/WKFindConfiguration.h>
@@ -50,6 +62,9 @@
 #include "WebKitGTKProtocol.h"
 #import "WebKitFileURL.h"
 #import "WebKitUserContentPrivate.h"
+#import "WKDownloadPrivate.h"
+#import "WKFrameTreePrivate.h"
+#import "WebKitWebsiteDataStorePrivate.h"
 
 static char DarlingWebKitPreferencesContext;
 
@@ -166,6 +181,9 @@ static void DarlingWebKitHistoryChanged(const void *bytes, size_t length, void *
 
 @interface WKUserScript (DarlingEngine)
 - (WKContentWorld *)_contentWorld;
+- (NSData *)_includePatterns;
+- (NSData *)_excludePatterns;
+- (BOOL)_isDeferred;
 @end
 
 @interface WKWebView ()
@@ -272,6 +290,174 @@ static uint32_t DarlingWebKitKeySymbol(uint32_t character)
     }
 }
 
+@interface WKWebView (DarlingInspector)
+- (void)_showDarlingInspector;
+- (void)_hideDarlingInspector;
+@end
+
+@interface _WKInspector : NSObject {
+@public
+    WKWebView *_view;
+@private
+    NSHashTable *_delegates;
+}
+- (void)show;
+- (void)close;
+- (void)setDelegate:(id)delegate;
+@end
+
+@implementation _WKInspector
+
+- (void)show { [_view _showDarlingInspector]; }
+- (void)close { [_view _hideDarlingInspector]; }
+- (void)setDelegate:(id)delegate
+{
+    if (!_delegates)
+        _delegates = [[NSHashTable weakObjectsHashTable] retain];
+    [_delegates removeAllObjects];
+    if (delegate)
+        [_delegates addObject:delegate];
+}
+
+- (void)dealloc
+{
+    [_delegates release];
+    [super dealloc];
+}
+
+@end
+
+extern NSString *const DarlingWebKitPlatformFeatureChanged;
+
+@interface WKPreferences (DarlingPlatformFeatures)
+- (NSDictionary *)_platformFeatures;
+@end
+
+@class WKResourceConfiguration;
+@class WKSubResourceRequest;
+@class WKSubResourceResponse;
+
+@protocol WKResourceInterceptorDelegate <NSObject>
+@optional
+- (void)webView:(WKWebView *)view decidePolicyForResourceRequest:(WKSubResourceRequest *)resource
+    decisionHandler:(void (^)(NSInteger, WKResourceConfiguration *))handler;
+- (void)webView:(WKWebView *)view decidePolicyForResourceResponse:(WKSubResourceResponse *)resource
+    decisionHandler:(void (^)(NSInteger, WKResourceConfiguration *))handler;
+@end
+
+@interface WKSubResourceRequest : NSObject {
+    NSURLRequest *_request;
+    WKFrameInfo *_sourceFrame;
+}
+@property (nonatomic, retain) NSURLRequest *request;
+@property (nonatomic, retain) WKFrameInfo *sourceFrame;
+@end
+
+@implementation WKSubResourceRequest
+@synthesize request = _request, sourceFrame = _sourceFrame;
+- (BOOL)isCached { return NO; }
+- (NSUInteger)frameID { return 0; }
+- (NSUInteger)parentFrameID { return 0; }
+- (NSInteger)resourceType { return 0; }
+- (void)dealloc
+{
+    [_request release];
+    [_sourceFrame release];
+    [super dealloc];
+}
+@end
+
+@interface WKSubResourceResponse : WKSubResourceRequest {
+    NSURLResponse *_response;
+}
+@property (nonatomic, retain) NSURLResponse *response;
+@end
+
+@implementation WKSubResourceResponse
+@synthesize response = _response;
+- (void)dealloc
+{
+    [_response release];
+    [super dealloc];
+}
+@end
+
+@interface WKWebViewConfiguration (DarlingURLSchemes)
+- (NSArray *)_registeredSchemes;
+@end
+
+@interface WKWebView (DarlingURLSchemes)
+- (void)_startSchemeRequest:(NSString *)uri tag:(uint32_t)tag;
+- (void)_finishSchemeRequest:(uint32_t)tag mime:(NSString *)mime data:(NSData *)data;
+- (void)_cancelSchemeTasks;
+@end
+
+@interface DarlingWebKitSchemeTask : NSObject <WKURLSchemeTask> {
+@public
+    WKWebView *_view;
+    id<WKURLSchemeHandler> _handler;
+    uint32_t _tag;
+    NSURLRequest *_request;
+    NSString *_mime;
+    NSMutableData *_data;
+}
+@end
+
+@implementation DarlingWebKitSchemeTask
+
+@synthesize request = _request;
+
+- (void)didReceiveResponse:(NSURLResponse *)response
+{
+    if (!_view || _mime)
+        return;
+    _mime = [([response MIMEType] ?: @"application/octet-stream") copy];
+}
+
+- (void)didReceiveData:(NSData *)data
+{
+    if (!_view || !_mime)
+        return;
+    if (data.length > WebKitGTKMaxMessageSize - _data.length) {
+        [self didFailWithError:nil];
+        return;
+    }
+    [_data appendData:data];
+}
+
+- (void)didFinish
+{
+    WKWebView *view = _view;
+    _view = nil;
+    [view _finishSchemeRequest:_tag mime:_mime data:_data];
+}
+
+- (void)didFailWithError:(NSError *)error
+{
+    WKWebView *view = _view;
+    _view = nil;
+    [view _finishSchemeRequest:_tag mime:nil data:nil];
+}
+
+- (void)dealloc
+{
+    [_handler release];
+    [_request release];
+    [_mime release];
+    [_data release];
+    [super dealloc];
+}
+@end
+
+static void DarlingWebKitSchemeRequest(uint32_t tag, const char *uri, void *data)
+{
+    WKWebView *view = data;
+    NSString *url = [NSString stringWithUTF8String:uri];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [view _startSchemeRequest:url tag:tag];
+    });
+}
+
 @implementation WKWebView
 
 static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t length, void *context)
@@ -299,7 +485,6 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
     if (_engine)
         WebKitGTKClearSubresourceDomains(_engine);
 }
-
 
 - (instancetype)initWithFrame:(NSRect)frame
 {
@@ -332,15 +517,36 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
 - (void)_createEngine
 {
     _pageZoom = 1.0;
+    _textZoom = 1.0;
+    _magnification = 1.0;
+    _automaticallyAdjustsContentInsets = YES;
+    _addsVisitedLinks = YES;
     if (![NSThread isMainThread])
         return;
 
     NSSize size = self.bounds.size;
     WKWebpagePreferences *preferences = _configuration.defaultWebpagePreferences;
+    WKWebsiteDataStore *store = _configuration.websiteDataStore;
+    _WKWebsiteDataStoreConfiguration *storage = [store _configuration];
+    BOOL ephemeral = store && !store.isPersistent;
+    NSURL *dataDirectory = ephemeral ? nil : storage.generalStorageDirectory;
+    NSURL *cacheDirectory = ephemeral ? nil : storage.networkCacheDirectory;
+    NSURL *hstsDirectory = ephemeral ? nil : storage.hstsStorageDirectory;
+    NSString *hostDataPath = dataDirectory.isFileURL ? DarlingWebKitHostURL(dataDirectory).path : nil;
+    NSString *hostCachePath = cacheDirectory.isFileURL ? DarlingWebKitHostURL(cacheDirectory).path : nil;
+    NSString *hostHSTSPath = hstsDirectory.isFileURL ? DarlingWebKitHostURL(hstsDirectory).path : nil;
+    if ((dataDirectory && !hostDataPath.length) || (cacheDirectory && !hostCachePath.length) ||
+        (hstsDirectory && !hostHSTSPath.length))
+        return;
     _engine = WebKitGTKCreate(size.width, size.height, _configuration.preferences.javaScriptEnabled,
-        !preferences || preferences.allowsContentJavaScript);
+        !preferences || preferences.allowsContentJavaScript, ephemeral,
+        hostDataPath.fileSystemRepresentation, hostCachePath.fileSystemRepresentation, hostHSTSPath.fileSystemRepresentation);
     if (!_engine)
         return;
+
+    [_configuration.websiteDataStore _attachEngine:_engine];
+    if (_allowsBackForwardNavigationGestures)
+        WebKitGTKSetBackForwardNavigationGestures(_engine, YES);
 
     if (_configuration.userContentController) {
         [[NSNotificationCenter defaultCenter] addObserver:self
@@ -352,17 +558,37 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
         [self _messageHandlersChanged:nil];
         [self _userScriptsChanged:nil];
     }
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_platformFeaturesChanged:)
+        name:DarlingWebKitPlatformFeatureChanged object:_configuration.preferences];
+    [self _platformFeaturesChanged:nil];
     [self _updateUserAgent];
     [_configuration.preferences addObserver:self forKeyPath:@"minimumFontSize"
         options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
     [_configuration.preferences addObserver:self forKeyPath:@"javaScriptEnabled"
         options:0 context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"mediaSourceEnabled"
+        options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"fullScreenEnabled"
+        options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"developerExtrasEnabled"
+        options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"storageBlockingPolicy"
+        options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"mediaStreamEnabled"
+        options:0 context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"mediaDevicesEnabled"
+        options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences addObserver:self forKeyPath:@"compositingIndicatorsVisible"
+        options:NSKeyValueObservingOptionInitial context:&DarlingWebKitPreferencesContext];
     WebKitGTKObserveState(_engine, DarlingWebKitPageState, self);
     WebKitGTKObserveHistory(_engine, DarlingWebKitHistoryChanged, self.backForwardList);
     WebKitGTKObserveLoads(_engine, DarlingWebKitLoadEvent, self);
     WebKitGTKObserveMessages(_engine, DarlingWebKitPageMessage, self);
     WebKitGTKObserveDialogs(_engine, DarlingWebKitDialog, self);
     WebKitGTKObservePolicy(_engine, DarlingWebKitRequestPolicy, self);
+    WebKitGTKObserveSchemes(_engine, DarlingWebKitSchemeRequest, self);
+    for (NSString *scheme in [_configuration _registeredSchemes])
+        WebKitGTKRegisterURLScheme(_engine, scheme.UTF8String);
     DarlingWebKitTimerTarget *target = [[DarlingWebKitTimerTarget alloc] init];
     target.webView = self;
     _webTimer = [[NSTimer timerWithTimeInterval:1.0 / 30.0 target:target
@@ -371,26 +597,168 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
     [[NSRunLoop mainRunLoop] addTimer:_webTimer forMode:NSRunLoopCommonModes];
 }
 
-- (void)dealloc
+- (void)_platformFeaturesChanged:(NSNotification *)notification
 {
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:DarlingWebKitUserScriptsChanged object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:DarlingWebKitMessageHandlersChanged object:nil];
+    NSDictionary *features = notification ? notification.userInfo : [_configuration.preferences _platformFeatures];
+    void (^apply)(void) = ^{
+        if (!_engine)
+            return;
+        for (NSString *identifier in features) {
+            id value = features[identifier];
+            if ([identifier isEqualToString:@"StandardFontFamily"] ||
+                [identifier isEqualToString:@"FixedPitchFontFamily"]) {
+                WebKitGTKSetFontFamily(_engine, [value UTF8String],
+                    [identifier isEqualToString:@"FixedPitchFontFamily"]);
+            } else if ([identifier isEqualToString:@"DefaultFontSize"] ||
+                       [identifier isEqualToString:@"DefaultFixedPitchFontSize"]) {
+                WebKitGTKSetDefaultFontSize(_engine, [value unsignedIntValue],
+                    [identifier isEqualToString:@"DefaultFixedPitchFontSize"]);
+            } else {
+                WebKitGTKSetPlatformFeature(_engine, identifier.UTF8String, [value boolValue]);
+            }
+        }
+    };
+    if ([NSThread isMainThread])
+        apply();
+    else
+        dispatch_async(dispatch_get_main_queue(), apply);
+}
+
+- (void)_startSchemeRequest:(NSString *)uri tag:(uint32_t)tag
+{
+    NSURL *url = uri ? [NSURL URLWithString:uri] : nil;
+    id<WKURLSchemeHandler> handler = [_configuration urlSchemeHandlerForURLScheme:url.scheme];
+    if (!_engine || !handler) {
+        if (_engine)
+            WebKitGTKReplyToScheme(_engine, tag, NULL, NULL, 0);
+        return;
+    }
+
+    if (!_schemeTasks)
+        _schemeTasks = [[NSMutableDictionary alloc] init];
+    DarlingWebKitSchemeTask *task = [[DarlingWebKitSchemeTask alloc] init];
+    task->_view = self;
+    task->_handler = [handler retain];
+    task->_tag = tag;
+    task->_request = [[NSURLRequest alloc] initWithURL:url];
+    task->_data = [[NSMutableData alloc] init];
+    _schemeTasks[@(tag)] = task;
+    [handler webView:self startURLSchemeTask:task];
+    [task release];
+}
+
+- (void)_finishSchemeRequest:(uint32_t)tag mime:(NSString *)mime data:(NSData *)data
+{
+    if (_engine)
+        WebKitGTKReplyToScheme(_engine, tag, mime.UTF8String, data.bytes, data.length);
+    [_schemeTasks removeObjectForKey:@(tag)];
+}
+
+- (void)_cancelSchemeTasks
+{
+    NSArray *tasks = [_schemeTasks allValues];
+    [_schemeTasks removeAllObjects];
+    for (DarlingWebKitSchemeTask *task in tasks) {
+        task->_view = nil;
+        if (_engine)
+            WebKitGTKReplyToScheme(_engine, task->_tag, NULL, NULL, 0);
+        [task->_handler webView:self stopURLSchemeTask:task];
+    }
+}
+
+- (void)_destroyPage
+{
+    WebKitGTKView *engine = _engine;
+    if (!engine)
+        return;
+    _engine = NULL;
+
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center removeObserver:self name:DarlingWebKitPlatformFeatureChanged object:nil];
+    [center removeObserver:self name:DarlingWebKitUserScriptsChanged object:nil];
+    [center removeObserver:self name:DarlingWebKitMessageHandlersChanged object:nil];
+
     [_webTimer invalidate];
     [_webTimer release];
-    if (_engine) {
-        [_configuration.preferences removeObserver:self forKeyPath:@"minimumFontSize"
-            context:&DarlingWebKitPreferencesContext];
-        [_configuration.preferences removeObserver:self forKeyPath:@"javaScriptEnabled"
-            context:&DarlingWebKitPreferencesContext];
-        WebKitGTKDestroy(_engine);
+    _webTimer = nil;
+
+    [_configuration.preferences removeObserver:self forKeyPath:@"minimumFontSize"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"javaScriptEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"mediaSourceEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"fullScreenEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"developerExtrasEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"storageBlockingPolicy"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"mediaStreamEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"mediaDevicesEnabled"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.preferences removeObserver:self forKeyPath:@"compositingIndicatorsVisible"
+        context:&DarlingWebKitPreferencesContext];
+    [_configuration.websiteDataStore _detachEngine:engine];
+    @try {
+        [self _cancelSchemeTasks];
+    } @finally {
+        WebKitGTKDestroy(engine);
+    }
+}
+
+- (void)_close
+{
+    if (!_engine || _closeScheduled)
+        return;
+    _closeScheduled = YES;
+
+    // A policy, navigation or script callback can close its own page while the
+    // backend is still dispatching the callback.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!_pagePollDepth)
+            [self _destroyPage];
+    });
+}
+
+- (void)_pollPageIncludingFrame:(BOOL)includeFrame
+{
+    if (!_engine)
+        return;
+    ++_pagePollDepth;
+    @try {
+        WebKitGTKPoll(_engine, includeFrame);
+    } @finally {
+        if (--_pagePollDepth == 0 && _closeScheduled)
+            [self _destroyPage];
+    }
+}
+
+- (void)dealloc
+{
+    [self _destroyPage];
+    [_schemeTasks release];
+    [_remoteObjectRegistry release];
+    [_resourceInterceptorDelegates release];
+    [_privateDelegates release];
+    if (_darlingInspector) {
+        _darlingInspector->_view = nil;
+        [_darlingInspector release];
     }
     [_webImage release];
+    [_sampledPageTopColor release];
+    [_underPageBackgroundColorOverride release];
+    [_backgroundColor release];
+    [_themeColor release];
     [_configuration release];
     [_customUserAgent release];
     [_pageURL release];
     [_pageTitle release];
     [_navigationDelegates release];
     [_UIDelegates release];
+    [_textManipulationDelegates release];
+    [_textManipulationTargets release];
     [_navigations release];
     [_pageNavigation release];
     [_backForwardList release];
@@ -409,6 +777,20 @@ static void DarlingWebKitSubresourceDomainsFinished(const void *bytes, size_t le
     void (^update)(void) = ^{
         if (updateFontSize)
             [self _updateMinimumFontSize];
+        else if (_engine && [keyPath isEqualToString:@"developerExtrasEnabled"])
+            [self _updateInspectorAvailability];
+        else if (_engine && [keyPath isEqualToString:@"storageBlockingPolicy"])
+            WebKitGTKSetStorageBlockingPolicy(_engine, (unsigned)_configuration.preferences.storageBlockingPolicy);
+        else if (_engine && [keyPath isEqualToString:@"mediaSourceEnabled"])
+            WebKitGTKSetMediaSourceEnabled(_engine, _configuration.preferences.mediaSourceEnabled);
+        else if (_engine && [keyPath isEqualToString:@"fullScreenEnabled"])
+            WebKitGTKSetFullScreenEnabled(_engine, _configuration.preferences.fullScreenEnabled);
+        else if (_engine && ([keyPath isEqualToString:@"mediaDevicesEnabled"] ||
+            [keyPath isEqualToString:@"mediaStreamEnabled"]))
+            WebKitGTKSetMediaDevicesEnabled(_engine, _configuration.preferences.mediaDevicesEnabled &&
+                _configuration.preferences.mediaStreamEnabled);
+        else if (_engine && [keyPath isEqualToString:@"compositingIndicatorsVisible"])
+            WebKitGTKSetCompositingIndicators(_engine, _configuration.preferences.compositingIndicatorsVisible);
         else if (_engine)
             WebKitGTKSetJavaScriptEnabled(_engine, _configuration.preferences.javaScriptEnabled);
     };
@@ -448,6 +830,12 @@ static BOOL validUserAgent(NSString *value)
             validUserAgent(applicationName) ? applicationName.UTF8String : NULL);
 }
 
+- (void)_setApplicationNameForUserAgent:(NSString *)applicationName
+{
+    _configuration.applicationNameForUserAgent = applicationName;
+    [self _updateUserAgent];
+}
+
 - (NSString *)customUserAgent
 {
     return _customUserAgent;
@@ -473,13 +861,37 @@ static BOOL validUserAgent(NSString *value)
     if (_inspectable == inspectable)
         return;
     _inspectable = inspectable;
+    [self _updateInspectorAvailability];
+}
+
+- (BOOL)_inspectorIsAvailable
+{
+    return _inspectable || _configuration.preferences.developerExtrasEnabled;
+}
+
+- (void)_updateInspectorAvailability
+{
     if (_engine)
-        WebKitGTKSetInspectable(_engine, inspectable);
+        WebKitGTKSetInspectable(_engine, [self _inspectorIsAvailable]);
 }
 
 - (CGFloat)pageZoom
 {
     return _pageZoom;
+}
+
+- (BOOL)allowsBackForwardNavigationGestures
+{
+    return _allowsBackForwardNavigationGestures;
+}
+
+- (void)setAllowsBackForwardNavigationGestures:(BOOL)allowed
+{
+    if (_allowsBackForwardNavigationGestures == allowed)
+        return;
+    _allowsBackForwardNavigationGestures = allowed;
+    if (_engine)
+        WebKitGTKSetBackForwardNavigationGestures(_engine, allowed);
 }
 
 - (void)setPageZoom:(CGFloat)zoom
@@ -490,7 +902,51 @@ static BOOL validUserAgent(NSString *value)
         return;
     _pageZoom = zoom;
     if (_engine)
-        WebKitGTKSetZoom(_engine, zoom, 0);
+        WebKitGTKSetZoom(_engine, zoom * _magnification, 0);
+}
+
+- (CGFloat)_pageZoomFactor
+{
+    return [self pageZoom];
+}
+
+- (void)_setPageZoomFactor:(CGFloat)zoom
+{
+    [self setPageZoom:zoom];
+}
+
+- (CGFloat)_textZoomFactor
+{
+    return _textZoom;
+}
+
+- (void)_setTextZoomFactor:(CGFloat)zoom
+{
+    if (!isfinite(zoom) || zoom <= 0)
+        [NSException raise:NSInvalidArgumentException format:@"Text zoom must be finite and positive"];
+    if (zoom == _textZoom)
+        return;
+    _textZoom = zoom;
+    if (_engine) {
+        BOOL textOnly = zoom != 1;
+        WebKitGTKSetZoom(_engine, textOnly ? zoom : _pageZoom * _magnification, textOnly);
+    }
+}
+
+- (CGFloat)magnification
+{
+    return _magnification;
+}
+
+- (void)setMagnification:(CGFloat)magnification
+{
+    if (!isfinite(magnification) || magnification <= 0)
+        [NSException raise:NSInvalidArgumentException format:@"Magnification must be finite and positive"];
+    if (_magnification == magnification)
+        return;
+    _magnification = magnification;
+    if (_engine)
+        WebKitGTKSetZoom(_engine, _pageZoom * magnification, 0);
 }
 
 - (BOOL)_setLegacyTextEncodingName:(NSString *)name
@@ -515,6 +971,16 @@ static BOOL validUserAgent(NSString *value)
         WebKitGTKSetDrawsBackground(_engine, drawsBackground);
 }
 
+- (void)_setDrawsBackground:(BOOL)drawsBackground
+{
+    [self _setLegacyDrawsBackground:drawsBackground];
+}
+
+- (void)_setObservedRenderingProgressEvents:(NSUInteger)events
+{
+    _observedRenderingProgressEvents = events;
+}
+
 - (void)_setLegacyTextZoom:(CGFloat)zoom
 {
     if (_engine)
@@ -529,10 +995,29 @@ static BOOL validUserAgent(NSString *value)
 - (void)setFrameSize:(NSSize)size
 {
     [super setFrameSize:size];
+    [self _resizeContentViewport];
+}
+
+- (NSRect)_contentViewport
+{
+    NSRect bounds = self.bounds;
+    CGFloat top = _topContentInset;
+    if (_automaticallyAdjustsContentInsets)
+        top += self.safeAreaInsets.top;
+    top = MIN(NSHeight(bounds), MAX(0, top));
+    bounds.size.height -= top;
+    if (self.isFlipped)
+        bounds.origin.y += top;
+    return bounds;
+}
+
+- (void)_resizeContentViewport
+{
     if (_engine) {
-        NSSize viewport = self.bounds.size;
-        WebKitGTKResize(_engine, viewport.width, viewport.height);
+        NSSize viewport = [self _contentViewport].size;
+        WebKitGTKResize(_engine, MAX(1, viewport.width), MAX(1, viewport.height));
     }
+    [self setNeedsDisplay:YES];
 }
 
 - (BOOL)acceptsFirstResponder
@@ -555,7 +1040,7 @@ static BOOL validUserAgent(NSString *value)
         [self.window makeFirstResponder:self];
 
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    NSRect bounds = self.bounds;
+    NSRect bounds = [self _contentViewport];
     WebKitGTKPointerEvent input = {
         .x = point.x - NSMinX(bounds),
         .y = self.isFlipped ? point.y - NSMinY(bounds) : NSMaxY(bounds) - point.y,
@@ -599,13 +1084,71 @@ static BOOL validUserAgent(NSString *value)
     return YES;
 }
 
+- (_WKInspector *)_inspector
+{
+    if (!_darlingInspector) {
+        _darlingInspector = [[_WKInspector alloc] init];
+        _darlingInspector->_view = self;
+    }
+    return _darlingInspector;
+}
+
+- (void)_setIconLoadingDelegate:(id)delegate
+{
+    [self _setPrivateDelegate:delegate forKey:@"iconLoading"];
+}
+
+- (void)_setFullscreenDelegate:(id)delegate
+{
+    [self _setPrivateDelegate:delegate forKey:@"fullscreen"];
+}
+
+- (void)_setResourceLoadDelegate:(id)delegate
+{
+    [self _setPrivateDelegate:delegate forKey:@"resourceLoad"];
+}
+
+- (void)_setPrivateDelegate:(id)delegate forKey:(NSString *)key
+{
+    if (!_privateDelegates)
+        _privateDelegates = [[NSMapTable strongToWeakObjectsMapTable] retain];
+    if (delegate)
+        [_privateDelegates setObject:delegate forKey:key];
+    else
+        [_privateDelegates removeObjectForKey:key];
+}
+
+- (void)reloadErrorPageOnReconnect
+{
+    if (_lastNavigationFailed && !self.loading)
+        [self reload];
+}
+
+- (const struct OpaqueWKPage *)_pageRefForTransitionToWKWebView
+{
+    // A GTK-backed view has no WebKit2 C API page or injected bundle.
+    return NULL;
+}
+
+- (void)_showDarlingInspector
+{
+    if (_engine && [self _inspectorIsAvailable])
+        WebKitGTKShowInspector(_engine);
+}
+
+- (void)_hideDarlingInspector
+{
+    if (_engine && [self _inspectorIsAvailable])
+        WebKitGTKHideInspector(_engine);
+}
+
 - (BOOL)performKeyEquivalent:(NSEvent *)event
 {
     NSUInteger modifiers = event.modifierFlags & NSDeviceIndependentModifierFlagsMask;
-    if (_engine && _inspectable && self.window.firstResponder == self
+    if (_engine && [self _inspectorIsAvailable] && self.window.firstResponder == self
         && modifiers == (NSCommandKeyMask | NSAlternateKeyMask)
         && [[event.charactersIgnoringModifiers lowercaseString] isEqualToString:@"i"]) {
-        WebKitGTKShowInspector(_engine);
+        [[self _inspector] show];
         return YES;
     }
     return [super performKeyEquivalent:event];
@@ -825,30 +1368,273 @@ static BOOL validUserAgent(NSString *value)
     NSMutableData *payload = [NSMutableData data];
     const char terminator = 0;
     for (WKUserScript *script in _configuration.userContentController.userScripts) {
+        // The GTK API registers scripts for automatic execution only.
+        if ([script _isDeferred])
+            continue;
+        NSData *include = [script _includePatterns];
+        NSData *exclude = [script _excludePatterns];
         NSData *source = [script.source dataUsingEncoding:NSUTF8StringEncoding];
         const char *world = [[script _contentWorld] _engineName].UTF8String;
         size_t worldLength = world ? strlen(world) + 1 : 0;
         if (!source || source.length >= WebKitGTKMaxMessageSize || worldLength > WebKitGTKMaxMessageSize
-            || payload.length + sizeof(WebKitGTKUserScriptInfo) + source.length + 1 + worldLength > WebKitGTKMaxMessageSize)
+            || include.length > WebKitGTKMaxMessageSize || exclude.length > WebKitGTKMaxMessageSize
+            || payload.length + sizeof(WebKitGTKUserScriptInfo) + source.length + 1 + worldLength
+                + include.length + exclude.length > WebKitGTKMaxMessageSize)
             return;
         WebKitGTKUserScriptInfo info = {
             .sourceLength = source.length + 1,
             .worldLength = worldLength,
             .atDocumentEnd = script.injectionTime == WKUserScriptInjectionTimeAtDocumentEnd,
             .mainFrameOnly = script.isForMainFrameOnly,
+            .includeLength = include.length,
+            .excludeLength = exclude.length,
         };
         [payload appendBytes:&info length:sizeof(info)];
         [payload appendData:source];
         [payload appendBytes:&terminator length:1];
         if (worldLength)
             [payload appendBytes:world length:worldLength];
+        if (include.length)
+            [payload appendData:include];
+        if (exclude.length)
+            [payload appendData:exclude];
     }
     WebKitGTKSetUserScripts(_engine, payload.bytes, payload.length);
 }
 
+static CGFloat topColorDistance(const uint8_t *first, const uint8_t *second)
+{
+    CGFloat r = first[0] - second[0];
+    CGFloat g = first[1] - second[1];
+    CGFloat b = first[2] - second[2];
+    return sqrt(r * r + g * g + b * b) * (100.0 / (255.0 * sqrt(3.0)));
+}
+
+static NSColor *sampleTopRows(const uint8_t *bytes, size_t rowBytes, size_t width,
+    size_t lowerRow, CGFloat maxDifference)
+{
+    unsigned red = 0, green = 0, blue = 0;
+    for (size_t i = 0; i < 5; ++i) {
+        size_t offset = ((width - 1) * i / 4) * 4;
+        const uint8_t *color = bytes + offset;
+        if (color[3] != 255 || topColorDistance(bytes, color) > maxDifference)
+            return nil;
+        if (lowerRow && (i == 0 || i == 4)) {
+            const uint8_t *lower = bytes + rowBytes * lowerRow + offset;
+            if (lower[3] != 255 || topColorDistance(color, lower) > maxDifference)
+                return nil;
+        }
+        red += color[0];
+        green += color[1];
+        blue += color[2];
+    }
+    return [NSColor colorWithCalibratedRed:red / 1275.0 green:green / 1275.0
+        blue:blue / 1275.0 alpha:1];
+}
+
+static NSColor *samplePageTopColor(NSData *data, CGFloat minimumHeight, CGFloat maxDifference)
+{
+    if (!isfinite(maxDifference) || maxDifference <= 0 || !isfinite(minimumHeight))
+        return nil;
+    NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:data];
+    CGImageRef image = [bitmap CGImage];
+    if (!image || CGImageGetBitsPerPixel(image) != 32 ||
+        CGImageGetBitmapInfo(image) != (kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big))
+        return nil;
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    size_t rowBytes = CGImageGetBytesPerRow(image);
+    if (!width || !height || minimumHeight > height || width > rowBytes / 4)
+        return nil;
+    size_t lowerRow = minimumHeight > 1 ? (size_t)ceil(minimumHeight) - 1 : 0;
+
+    CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(image));
+    if (!pixels)
+        return nil;
+    NSColor *color = nil;
+    if (lowerRow < (size_t)CFDataGetLength(pixels) / rowBytes)
+        color = sampleTopRows(CFDataGetBytePtr(pixels), rowBytes, width, lowerRow, maxDifference);
+    CFRelease(pixels);
+    return color;
+}
+
+- (NSColor *)_sampledPageTopColor
+{
+    return _sampledPageTopColor;
+}
+
+- (NSColor *)themeColor
+{
+    return _themeColor;
+}
+
+- (NSColor *)underPageBackgroundColor
+{
+    return _underPageBackgroundColorOverride ?: _sampledPageTopColor ?: _backgroundColor ?: [NSColor whiteColor];
+}
+
+- (NSColor *)_backgroundColor
+{
+    return _backgroundColor;
+}
+
+- (void)_setBackgroundColor:(NSColor *)color
+{
+    NSColor *copy = [color copy];
+    [_backgroundColor release];
+    _backgroundColor = copy;
+    [self setNeedsDisplay:YES];
+}
+
+- (NSInteger)_overlayScrollbarStyle
+{
+    return _overlayScrollbarStyle;
+}
+
+- (void)_setOverlayScrollbarStyle:(NSInteger)style
+{
+    _overlayScrollbarStyle = style;
+}
+
+- (CGFloat)_topContentInset
+{
+    return _topContentInset;
+}
+
+- (void)_setTopContentInset:(CGFloat)inset
+{
+    inset = isfinite(inset) ? MAX(0, inset) : 0;
+    if (_topContentInset == inset)
+        return;
+    _topContentInset = inset;
+    [self _resizeContentViewport];
+}
+
+- (BOOL)_automaticallyAdjustsContentInsets
+{
+    return _automaticallyAdjustsContentInsets;
+}
+
+- (void)_setAutomaticallyAdjustsContentInsets:(BOOL)adjusts
+{
+    if (_automaticallyAdjustsContentInsets == adjusts)
+        return;
+    _automaticallyAdjustsContentInsets = adjusts;
+    [self _resizeContentViewport];
+}
+
+- (void)setAdditionalSafeAreaInsets:(NSEdgeInsets)insets
+{
+    [super setAdditionalSafeAreaInsets:insets];
+    if (_automaticallyAdjustsContentInsets)
+        [self _resizeContentViewport];
+}
+
+- (BOOL)_usePlatformFindUI
+{
+    return _usePlatformFindUI;
+}
+
+- (void)_setUsePlatformFindUI:(BOOL)usePlatformFindUI
+{
+    _usePlatformFindUI = usePlatformFindUI;
+}
+
+- (void)setUnderPageBackgroundColor:(NSColor *)color
+{
+    NSColor *copy = [color copy];
+    [_underPageBackgroundColorOverride release];
+    _underPageBackgroundColorOverride = copy;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)_setThemeColor:(NSColor *)color
+{
+    if (_themeColor == color || [_themeColor isEqual:color])
+        return;
+    [self willChangeValueForKey:@"themeColor"];
+    [color retain];
+    [_themeColor release];
+    _themeColor = color;
+    [self didChangeValueForKey:@"themeColor"];
+}
+
+- (void)_updateThemeColor
+{
+    NSUInteger generation = _themeColorGeneration;
+    NSString *script = @"(() => {"
+        "for (const tag of document.querySelectorAll('meta[name=theme-color i]')) {"
+        "  if (tag.media && !matchMedia(tag.media).matches) continue;"
+        "  const color = tag.content;"
+        "  if (!CSS.supports('color', color)) continue;"
+        "  const canvas = document.createElement('canvas');"
+        "  canvas.width = canvas.height = 1;"
+        "  const context = canvas.getContext('2d');"
+        "  context.fillStyle = color; context.fillRect(0, 0, 1, 1);"
+        "  return Array.from(context.getImageData(0, 0, 1, 1).data);"
+        "}"
+        "return null; })()";
+    [self evaluateJavaScript:script inFrame:nil
+        inContentWorld:[WKContentWorld worldWithName:@"DarlingThemeColor"]
+        completionHandler:^(id result, NSError *error) {
+        if (generation != _themeColorGeneration || error ||
+            ![result isKindOfClass:[NSArray class]] || [result count] != 4)
+            return;
+        NSArray *rgba = result;
+        for (id channel in rgba) {
+            if (![channel isKindOfClass:[NSNumber class]])
+                return;
+        }
+        [self _setThemeColor:[NSColor colorWithSRGBRed:[rgba[0] doubleValue] / 255
+            green:[rgba[1] doubleValue] / 255 blue:[rgba[2] doubleValue] / 255
+            alpha:[rgba[3] doubleValue] / 255]];
+    }];
+}
+
+- (void)_updateSampledPageTopColor:(NSData *)data
+{
+    NSColor *color = samplePageTopColor(data, _configuration._sampledPageTopColorMinHeight,
+        _configuration._sampledPageTopColorMaxDifference);
+    if (color == _sampledPageTopColor || [color isEqual:_sampledPageTopColor])
+        return;
+    [self willChangeValueForKey:@"_sampledPageTopColor"];
+    if (!_underPageBackgroundColorOverride)
+        [self willChangeValueForKey:@"underPageBackgroundColor"];
+    [_sampledPageTopColor release];
+    _sampledPageTopColor = [color retain];
+    if (!_underPageBackgroundColorOverride)
+        [self didChangeValueForKey:@"underPageBackgroundColor"];
+    [self didChangeValueForKey:@"_sampledPageTopColor"];
+}
+
+- (void)_setContinuousSpellCheckingEnabledForTesting:(BOOL)enabled
+{
+    if (_engine)
+        WebKitGTKSetSpellCheckingEnabled(_engine, enabled);
+}
+
+- (_WKRemoteObjectRegistry *)_remoteObjectRegistry
+{
+    if (!_remoteObjectRegistry)
+        _remoteObjectRegistry = [[_WKRemoteObjectRegistry alloc] init];
+    return _remoteObjectRegistry;
+}
+
+- (void)_setAddsVisitedLinks:(BOOL)enabled
+{
+    _addsVisitedLinks = enabled;
+}
+
+- (BOOL)_addsVisitedLinks
+{
+    return _addsVisitedLinks;
+}
+
 - (void)_updateWebContent
 {
-    WebKitGTKPoll(_engine, self.window != nil);
+    [self _pollPageIncludingFrame:self.window != nil];
+    if (!_engine)
+        return;
     unsigned long revision = WebKitGTKPaintRevision(_engine);
     if (!self.window || (_webImage && revision == _paintedRevision))
         return;
@@ -865,14 +1651,35 @@ static BOOL validUserAgent(NSString *value)
         [_webImage release];
         _webImage = image;
         _paintedRevision = revision;
+        if (!_loading)
+            [self _updateSampledPageTopColor:data];
         [self setNeedsDisplay:YES];
+        if (_awaitingFirstPagePaint) {
+            _awaitingFirstPagePaint = NO;
+            // GTK supplies snapshots rather than WebCore's meaningful-paint milestone.
+            const NSUInteger firstMeaningfulPaint = 1 << 8;
+            SEL selector = @selector(_webView:renderingProgressDidChange:);
+            id delegate = self.navigationDelegate;
+            if ((_observedRenderingProgressEvents & firstMeaningfulPaint) &&
+                [delegate respondsToSelector:selector]) {
+                IMP callback = [delegate methodForSelector:selector];
+                ((void (*)(id, SEL, WKWebView *, NSUInteger))callback)(
+                    delegate, selector, self, firstMeaningfulPaint);
+            }
+        }
     }
 }
 
 - (void)drawRect:(NSRect)dirtyRect
 {
     [super drawRect:dirtyRect];
-    [_webImage drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+    NSColor *background = _underPageBackgroundColorOverride ?: _backgroundColor;
+    if (background) {
+        [background setFill];
+        NSRectFill(dirtyRect);
+    }
+    [_webImage drawInRect:[self _contentViewport] fromRect:NSZeroRect
+        operation:NSCompositeSourceOver fraction:1.0];
 }
 
 - (void)_queuePageState:(WebKitGTKPageState)state
@@ -918,6 +1725,34 @@ static BOOL validUserAgent(NSString *value)
             _canGoForward = canGoForward;
             [self didChangeValueForKey:@"canGoForward"];
         }
+        BOOL playingAudio = state.playingAudio != 0;
+        if (_playingAudio != playingAudio) {
+            [self willChangeValueForKey:@"_isPlayingAudio"];
+            _playingAudio = playingAudio;
+            [self didChangeValueForKey:@"_isPlayingAudio"];
+        }
+        if (_cameraCaptureState != state.cameraCaptureState) {
+            [self willChangeValueForKey:@"cameraCaptureState"];
+            _cameraCaptureState = state.cameraCaptureState;
+            [self didChangeValueForKey:@"cameraCaptureState"];
+        }
+        if (_microphoneCaptureState != state.microphoneCaptureState) {
+            [self willChangeValueForKey:@"microphoneCaptureState"];
+            _microphoneCaptureState = state.microphoneCaptureState;
+            [self didChangeValueForKey:@"microphoneCaptureState"];
+        }
+        BOOL secure = state.hasOnlySecureContent != 0;
+        if (_hasOnlySecureContent != secure) {
+            [self willChangeValueForKey:@"hasOnlySecureContent"];
+            _hasOnlySecureContent = secure;
+            [self didChangeValueForKey:@"hasOnlySecureContent"];
+        }
+        BOOL fullscreen = state.inFullscreen != 0;
+        if (_inFullscreen != fullscreen) {
+            [self willChangeValueForKey:@"_isInFullscreen"];
+            _inFullscreen = fullscreen;
+            [self didChangeValueForKey:@"_isInFullscreen"];
+        }
     });
 }
 
@@ -927,6 +1762,106 @@ static BOOL validUserAgent(NSString *value)
 @synthesize estimatedProgress = _estimatedProgress;
 @synthesize canGoBack = _canGoBack;
 @synthesize canGoForward = _canGoForward;
+@synthesize allowsMagnification = _allowsMagnification;
+@synthesize hasOnlySecureContent = _hasOnlySecureContent;
+@synthesize cameraCaptureState = _cameraCaptureState;
+@synthesize microphoneCaptureState = _microphoneCaptureState;
+
+enum { WKMediaAudioMuted = 1 << 0 };
+
+- (NSUInteger)_mediaMutedState
+{
+    return _pageAudioMuted ? WKMediaAudioMuted : 0;
+}
+
+- (void)_setPageMuted:(NSUInteger)mutedState
+{
+    BOOL audioMuted = (mutedState & WKMediaAudioMuted) != 0;
+    if (_pageAudioMuted == audioMuted)
+        return;
+
+    [self willChangeValueForKey:@"_mediaMutedState"];
+    _pageAudioMuted = audioMuted;
+    if (_engine)
+        WebKitGTKSetAudioMuted(_engine, audioMuted);
+    [self didChangeValueForKey:@"_mediaMutedState"];
+}
+
+- (void)_stopMediaCapture
+{
+    if (_engine)
+        WebKitGTKStopMediaCapture(_engine);
+}
+
+- (SecTrustRef)serverTrust
+{
+    // The GTK backend does not transfer its peer certificate chain to AppKit.
+    return NULL;
+}
+
+- (BOOL)_negotiatedLegacyTLS
+{
+    // WebKitGTK exposes certificate information, but no negotiated TLS version.
+    return NO;
+}
+
+- (BOOL)_useSystemAppearance
+{
+    return _useSystemAppearance;
+}
+
+- (void)_setUseSystemAppearance:(BOOL)enabled
+{
+    _useSystemAppearance = enabled;
+    if (_engine)
+        WebKitGTKSetPlatformFeature(_engine, "UseSystemAppearance", enabled);
+}
+
+- (BOOL)_isPlayingAudio
+{
+    return _playingAudio;
+}
+
+- (BOOL)_isPlayingVideo
+{
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (_engine && _pageURL && now - _lastVideoStateQuery >= 1.0) {
+        _lastVideoStateQuery = now;
+        NSUInteger generation = _themeColorGeneration;
+        [self evaluateJavaScript:@"Array.from(document.querySelectorAll('video')).some("
+            "video => !video.paused && !video.ended && video.readyState >= 2)"
+            inFrame:nil inContentWorld:[WKContentWorld worldWithName:@"DarlingMediaState"]
+            completionHandler:^(id result, NSError *error) {
+            if (error || generation != _themeColorGeneration ||
+                ![result isKindOfClass:[NSNumber class]])
+                return;
+            BOOL playing = [result boolValue];
+            if (_playingVideo != playing) {
+                [self willChangeValueForKey:@"_isPlayingVideo"];
+                _playingVideo = playing;
+                [self didChangeValueForKey:@"_isPlayingVideo"];
+            }
+        }];
+    }
+    return _playingVideo;
+}
+
+- (BOOL)_isInFullscreen
+{
+    return _inFullscreen;
+}
+
+- (BOOL)_isPictureInPictureActive
+{
+    // The offscreen GTK backend does not create picture-in-picture windows.
+    return NO;
+}
+
+- (pid_t)_webProcessIdentifier
+{
+    // WebKitGTK does not expose a content process PID through its public API.
+    return 0;
+}
 
 - (id <WKNavigationDelegate>)navigationDelegate
 {
@@ -976,6 +1911,52 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
     return fields;
 }
 
+- (id<WKResourceInterceptorDelegate>)resourceInterceptorDelegate
+{
+    return [_resourceInterceptorDelegates anyObject];
+}
+
+- (void)setResourceInterceptorDelegate:(id<WKResourceInterceptorDelegate>)delegate
+{
+    if (!_resourceInterceptorDelegates)
+        _resourceInterceptorDelegates = [[NSHashTable weakObjectsHashTable] retain];
+    [_resourceInterceptorDelegates removeAllObjects];
+    if (delegate)
+        [_resourceInterceptorDelegates addObject:delegate];
+}
+
+- (void)_deliverResourcePolicy:(WKSubResourceRequest *)resource
+    navigation:(id)navigation selector:(SEL)selector tag:(uint32_t)tag
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id<WKResourceInterceptorDelegate> delegate = self.resourceInterceptorDelegate;
+        BOOL response = [resource isKindOfClass:[WKSubResourceResponse class]];
+        SEL resourceSelector = response ? @selector(webView:decidePolicyForResourceResponse:decisionHandler:)
+            : @selector(webView:decidePolicyForResourceRequest:decisionHandler:);
+        if (![delegate respondsToSelector:resourceSelector]) {
+            [self _deliverPolicy:navigation selector:selector tag:tag];
+            return;
+        }
+
+        __block BOOL decided = NO;
+        void (^reply)(NSInteger, WKResourceConfiguration *) = ^(NSInteger policy, WKResourceConfiguration *configuration) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (decided)
+                    return;
+                decided = YES;
+                if (policy == 1)
+                    [self _deliverPolicy:navigation selector:selector tag:tag];
+                else if (_engine)
+                    WebKitGTKReplyPolicy(_engine, tag, 0);
+            });
+        };
+        if (response)
+            [delegate webView:self decidePolicyForResourceResponse:(WKSubResourceResponse *)resource decisionHandler:reply];
+        else
+            [delegate webView:self decidePolicyForResourceRequest:resource decisionHandler:reply];
+    });
+}
+
 - (BOOL)_requestPolicy:(WebKitGTKPolicyInfo)action tag:(uint32_t)tag URI:(const char *)uri
     detail:(const char *)detail headers:(const char *)bytes length:(size_t)headersLength
 {
@@ -983,7 +1964,10 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
     BOOL isResponse = action.kind == WebKitGTKResponsePolicy;
     SEL selector = isResponse ? @selector(webView:decidePolicyForNavigationResponse:decisionHandler:)
         : @selector(webView:decidePolicyForNavigationAction:decisionHandler:);
-    if (![delegate respondsToSelector:selector])
+    SEL resourceSelector = isResponse ? @selector(webView:decidePolicyForResourceResponse:decisionHandler:)
+        : @selector(webView:decidePolicyForResourceRequest:decisionHandler:);
+    BOOL intercept = [self.resourceInterceptorDelegate respondsToSelector:resourceSelector];
+    if (!intercept && ![delegate respondsToSelector:selector])
         return NO;
 
     NSString *string = [NSString stringWithUTF8String:uri];
@@ -1009,7 +1993,15 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         }
         WKNavigationResponse *navigation = [[WKNavigationResponse alloc]
             _initWithResponse:response mainFrame:action.isMainFrame canShowMIMEType:action.canShowMIMEType];
-        [self _deliverPolicy:navigation selector:selector tag:tag];
+        if (intercept) {
+            WKSubResourceResponse *resource = [[WKSubResourceResponse alloc] init];
+            resource.response = response;
+            resource.request = [NSURLRequest requestWithURL:url];
+            [self _deliverResourcePolicy:resource navigation:navigation selector:selector tag:tag];
+            [resource release];
+        } else {
+            [self _deliverPolicy:navigation selector:selector tag:tag];
+        }
         [navigation release];
         return YES;
     }
@@ -1039,7 +2031,14 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
     request.allHTTPHeaderFields = headers;
     WKNavigationAction *navigation = [[WKNavigationAction alloc]
         _initWithRequest:request type:type modifiers:modifiers buttonNumber:button];
-    [self _deliverPolicy:navigation selector:selector tag:tag];
+    if (intercept) {
+        WKSubResourceRequest *resource = [[WKSubResourceRequest alloc] init];
+        resource.request = request;
+        [self _deliverResourcePolicy:resource navigation:navigation selector:selector tag:tag];
+        [resource release];
+    } else {
+        [self _deliverPolicy:navigation selector:selector tag:tag];
+    }
     [navigation release];
     return YES;
 }
@@ -1119,6 +2118,10 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         return;
     }
     NSNumber *key = @(tag);
+    if (event == WebKitGTKLoadStarted) {
+        [_textManipulationTargets removeAllObjects];
+        ++_textManipulationGeneration;
+    }
     if (!tag && event == WebKitGTKLoadStarted) {
         [_pageNavigation release];
         _pageNavigation = [[WKNavigation alloc] init];
@@ -1146,6 +2149,10 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         case WebKitGTKLoadErrorUnsupportedURL: code = NSURLErrorUnsupportedURL; break;
         case WebKitGTKLoadErrorCancelled: code = NSURLErrorCancelled; break;
         case WebKitGTKLoadErrorFileNotFound: code = NSURLErrorFileDoesNotExist; break;
+        case WebKitGTKLoadErrorPolicyInterrupted:
+            domain = WebKitErrorDomain;
+            code = 102; // WebKitErrorFrameLoadInterruptedByPolicyChange
+            break;
         case WebKitGTKLoadErrorProcessTerminated:
             domain = WKErrorDomain;
             code = WKErrorWebContentProcessTerminated;
@@ -1153,6 +2160,8 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         }
         navigationError = [NSError errorWithDomain:domain code:code userInfo:info];
     }
+    BOOL navigationFailed = error && error->code != WebKitGTKLoadErrorCancelled &&
+        error->code != WebKitGTKLoadErrorPolicyInterrupted;
     dispatch_async(dispatch_get_main_queue(), ^{
         id <WKNavigationDelegate> delegate = self.navigationDelegate;
         switch (event) {
@@ -1160,6 +2169,10 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         case WebKitGTKLoadProcessTerminated:
             break;
         case WebKitGTKLoadStarted:
+            _lastNavigationFailed = NO;
+            _themeColorGeneration++;
+            [self _setThemeColor:nil];
+            _awaitingFirstPagePaint = NO;
             if ([delegate respondsToSelector:@selector(webView:didStartProvisionalNavigation:)])
                 [delegate webView:self didStartProvisionalNavigation:navigation];
             break;
@@ -1168,15 +2181,20 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
                 [delegate webView:self didReceiveServerRedirectForProvisionalNavigation:navigation];
             break;
         case WebKitGTKLoadCommitted:
+            _awaitingFirstPagePaint = YES;
             if ([delegate respondsToSelector:@selector(webView:didCommitNavigation:)])
                 [delegate webView:self didCommitNavigation:navigation];
             break;
         case WebKitGTKLoadFinished:
+            [self _updateThemeColor];
+            if (_addsVisitedLinks)
+                [_configuration._visitedLinkStore addVisitedLinkWithURL:self.URL];
             if ([delegate respondsToSelector:@selector(webView:didFinishNavigation:)])
                 [delegate webView:self didFinishNavigation:navigation];
             break;
         case WebKitGTKLoadProvisionalFailure:
         case WebKitGTKLoadFailure: {
+            _lastNavigationFailed = navigationFailed;
             if (event == WebKitGTKLoadProvisionalFailure) {
                 if ([delegate respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)])
                     [delegate webView:self didFailProvisionalNavigation:navigation withError:navigationError];
@@ -1198,6 +2216,26 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
     }
 }
 
+- (void)startDownloadUsingRequest:(NSURLRequest *)request completionHandler:(void (^)(WKDownload *))completionHandler
+{
+    WKDownload *download = [[[WKDownload alloc] _initWithWebView:self request:request] autorelease];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (completionHandler)
+            completionHandler(download);
+        [download _startWithResumeData:nil];
+    });
+}
+
+- (void)resumeDownloadFromResumeData:(NSData *)resumeData completionHandler:(void (^)(WKDownload *))completionHandler
+{
+    WKDownload *download = [[[WKDownload alloc] _initWithWebView:self request:nil] autorelease];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (completionHandler)
+            completionHandler(download);
+        [download _startWithResumeData:resumeData];
+    });
+}
+
 - (WKNavigation *)loadRequest:(NSURLRequest *)request
 {
     const char *uri = DarlingWebKitHostURL(request.URL).absoluteString.UTF8String;
@@ -1206,8 +2244,11 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         return nil;
 
     NSDictionary *fields = request.allHTTPHeaderFields;
-    if (!fields.count)
-        return [self _navigate:WebKitGTKLoadURL text:uri baseURI:NULL];
+    if (!fields.count) {
+        WKNavigation *navigation = [self _navigate:WebKitGTKLoadURL text:uri baseURI:NULL];
+        [navigation _setRequest:request];
+        return navigation;
+    }
 
     NSString *scheme = [request.URL.scheme lowercaseString];
     if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"])
@@ -1227,8 +2268,10 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
         [headers appendData:valueBytes];
         [headers appendBytes:&terminator length:1];
     }
-    return [self _registerNavigation:WebKitGTKStartNavigation(_engine, WebKitGTKLoadURL, uri, strlen(uri) + 1,
+    WKNavigation *navigation = [self _registerNavigation:WebKitGTKStartNavigation(_engine, WebKitGTKLoadURL, uri, strlen(uri) + 1,
         headers.bytes, headers.length)];
+    [navigation _setRequest:request];
+    return navigation;
 }
 
 - (WKNavigation *)loadData:(NSData *)data MIMEType:(NSString *)MIMEType
@@ -1276,6 +2319,15 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
     if (!html || (baseURL && !hostBase))
         return nil;
     return [self _navigate:WebKitGTKLoadMarkup text:html baseURI:hostBase.absoluteString.UTF8String];
+}
+
+- (WKNavigation *)loadSimulatedRequest:(NSURLRequest *)request responseHTMLString:(NSString *)string
+{
+    if (!request.URL)
+        return nil;
+    WKNavigation *navigation = [self loadHTMLString:string baseURL:request.URL];
+    [navigation _setRequest:request];
+    return navigation;
 }
 
 - (WKNavigation *)reload
@@ -1335,8 +2387,8 @@ static NSMutableDictionary *DarlingWebKitHTTPHeaders(const char *bytes, size_t l
 {
     /* Pump only this connection. The caller may already be on the main dispatch queue. */
     uint64_t deadline = clock_gettime_nsec_np(CLOCK_MONOTONIC) + 5 * NSEC_PER_SEC;
-    while (!*finished && clock_gettime_nsec_np(CLOCK_MONOTONIC) < deadline) {
-        WebKitGTKPoll(_engine, 0);
+    while (_engine && !*finished && clock_gettime_nsec_np(CLOCK_MONOTONIC) < deadline) {
+        [self _pollPageIncludingFrame:NO];
         if (!*finished)
             usleep(1000);
     }
@@ -1530,7 +2582,8 @@ static BOOL AppendJavaScriptArgument(NSMutableString *source, id value, unsigned
     return finished && found;
 }
 
-- (void)takeSnapshotWithConfiguration:(WKSnapshotConfiguration *)configuration
+- (void)_takeSnapshotWithConfiguration:(WKSnapshotConfiguration *)configuration
+    transparentBackground:(BOOL)transparent
     completionHandler:(void (^)(NSImage *, NSError *))completionHandler
 {
     if (!completionHandler)
@@ -1568,12 +2621,276 @@ static BOOL AppendJavaScriptArgument(NSMutableString *source, id value, unsigned
         .outputWidth = ceil(width),
         .outputHeight = ceil(height),
         .afterUpdates = !configuration || configuration.afterScreenUpdates,
+        .transparentBackground = transparent,
     };
     WebKitGTKTakeSnapshot(_engine, options, DarlingWebKitSnapshotFinished, [completionHandler copy]);
 }
 
+- (void)takeSnapshotWithConfiguration:(WKSnapshotConfiguration *)configuration
+    completionHandler:(void (^)(NSImage *, NSError *))completionHandler
+{
+    [self _takeSnapshotWithConfiguration:configuration transparentBackground:NO completionHandler:completionHandler];
+}
+
+- (void)createPDFWithConfiguration:(WKPDFConfiguration *)configuration
+    completionHandler:(void (^)(NSData *, NSError *))completionHandler
+{
+    if (!completionHandler)
+        return;
+    WKSnapshotConfiguration *snapshot = [[[WKSnapshotConfiguration alloc] init] autorelease];
+    if (configuration)
+        snapshot.rect = configuration.rect;
+    BOOL transparent = configuration.allowTransparentBackground;
+    CGSize size = CGRectIsNull(snapshot.rect) ? NSRectToCGRect(self.bounds).size : snapshot.rect.size;
+    [self _takeSnapshotWithConfiguration:snapshot transparentBackground:transparent
+        completionHandler:^(NSImage *image, NSError *error) {
+            if (error) {
+                completionHandler(nil, error);
+                return;
+            }
+            NSBitmapImageRep *bitmap = [[image representations] firstObject];
+            CGImageRef pixels = [bitmap isKindOfClass:[NSBitmapImageRep class]] ? [bitmap CGImage] : NULL;
+            NSMutableData *data = [NSMutableData data];
+            CGRect page = CGRectMake(0, 0, size.width, size.height);
+            CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((CFMutableDataRef)data);
+            CGContextRef context = pixels && consumer ? CGPDFContextCreate(consumer, &page, NULL) : NULL;
+            if (consumer)
+                CGDataConsumerRelease(consumer);
+            if (context) {
+                CGContextBeginPage(context, &page);
+                if (!transparent) {
+                    CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+                    CGContextFillRect(context, page);
+                }
+                CGContextDrawImage(context, page, pixels);
+                CGContextEndPage(context);
+                CGPDFContextClose(context);
+                CGContextRelease(context);
+            }
+            if ([data length] > 0)
+                completionHandler(data, nil);
+            else
+                completionHandler(nil, [NSError errorWithDomain:WKErrorDomain code:WKErrorUnknown
+                    userInfo:@{NSLocalizedDescriptionKey: @"Could not generate the web view PDF"}]);
+        }];
+}
+
+- (void)_getApplicationManifestWithCompletionHandler:(void (^)(_WKApplicationManifest *))completionHandler
+{
+    if (!completionHandler)
+        return;
+    NSString *script =
+        @"const link = document.querySelector('link[rel~=manifest]');"
+         "if (!link || !link.href) return null;"
+         "const documentURL = document.URL;"
+         "const response = await fetch(link.href, {credentials: link.crossOrigin === 'use-credentials' ? 'include' : 'omit'});"
+         "if (!response.ok) return null;"
+         "return JSON.stringify({manifestURL: response.url || link.href, documentURL, json: await response.text()});";
+    [self callAsyncJavaScript:script arguments:nil inFrame:nil
+                 inContentWorld:[WKContentWorld worldWithName:@"DarlingApplicationManifest"]
+             completionHandler:^(id result, NSError *error) {
+        _WKApplicationManifest *manifest = nil;
+        if (!error && [result isKindOfClass:[NSString class]]) {
+            NSData *data = [result dataUsingEncoding:NSUTF8StringEncoding];
+            NSDictionary *payload = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if ([payload isKindOfClass:[NSDictionary class]]) {
+                manifest = [[[_WKApplicationManifest alloc]
+                    initWithJSONData:[payload[@"json"] dataUsingEncoding:NSUTF8StringEncoding]
+                    manifestURL:[NSURL URLWithString:payload[@"manifestURL"]]
+                    documentURL:[NSURL URLWithString:payload[@"documentURL"]]] autorelease];
+            }
+        }
+        completionHandler(manifest);
+    }];
+}
+
+- (void)_frames:(void (^)(_WKFrameTreeNode *))completionHandler
+{
+    if (!completionHandler)
+        return;
+    NSString *script =
+        @"(() => {"
+         "let remaining = 256;"
+         "function visit(doc, depth) {"
+         "  const node = {url: doc.URL, children: []};"
+         "  if (depth >= 32) return node;"
+         "  for (const frame of doc.querySelectorAll('iframe, frame')) {"
+         "    if (--remaining < 0) break;"
+         "    const child = frame.contentDocument;"
+         "    node.children.push(child ? visit(child, depth + 1) : {url: frame.src || 'about:blank', children: []});"
+         "  }"
+         "  return node;"
+         "}"
+         "return JSON.stringify(visit(document, 0));"
+         "})()";
+    [self evaluateJavaScript:script inFrame:nil inContentWorld:[WKContentWorld worldWithName:@"DarlingFrameTree"]
+           completionHandler:^(id result, NSError *error) {
+        NSDictionary *tree = nil;
+        if (!error && [result isKindOfClass:[NSString class]])
+            tree = [NSJSONSerialization JSONObjectWithData:[result dataUsingEncoding:NSUTF8StringEncoding]
+                                                    options:0 error:NULL];
+        _WKFrameTreeNode *root = tree ? [[[_WKFrameTreeNode alloc] _initWithTree:tree webView:self mainFrame:YES] autorelease] : nil;
+        completionHandler(root);
+    }];
+}
+
+- (id<_WKTextManipulationDelegate>)_textManipulationDelegate
+{
+    return [_textManipulationDelegates anyObject];
+}
+
+- (void)_setTextManipulationDelegate:(id<_WKTextManipulationDelegate>)delegate
+{
+    if (!_textManipulationDelegates)
+        _textManipulationDelegates = [[NSHashTable weakObjectsHashTable] retain];
+    [_textManipulationDelegates removeAllObjects];
+    if (delegate)
+        [_textManipulationDelegates addObject:delegate];
+}
+
+- (void)_startTextManipulationsWithConfiguration:(_WKTextManipulationConfiguration *)configuration
+                                      completion:(void (^)(void))completion
+{
+    if (![self _textManipulationDelegate]) {
+        if (completion)
+            completion();
+        return;
+    }
+    NSMutableArray *rules = [NSMutableArray array];
+    for (_WKTextManipulationExclusionRule *rule in configuration.exclusionRules) {
+        [rules addObject:@{@"exclude": @(rule.isExclusion), @"element": rule.elementName ?: @"",
+                           @"attribute": rule.attributeName ?: @"", @"value": rule.attributeValue ?: @"",
+                           @"className": rule.className ?: @""}];
+    }
+    NSString *script =
+        @"const entries = []; let remaining = 65536;"
+         "function visit(doc, framePath) {"
+         "  const depth = framePath.length;"
+         "  if (!doc.body || depth > 16) return;"
+         "  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);"
+         "  let node;"
+         "  while (entries.length < 500 && remaining > 0 && (node = walker.nextNode())) {"
+         "    const parent = node.parentElement, text = node.data;"
+         "    if (!parent || !text.trim() || text.length > remaining || parent.closest('script,style,textarea,[contenteditable=true]')) continue;"
+         "    let excluded = false;"
+         "    for (let element = parent; element; element = element.parentElement) {"
+         "      const rule = rules.find(r => r.element === element.localName ||"
+         "        (r.className && element.classList.contains(r.className)) ||"
+         "        (r.attribute && element.getAttribute(r.attribute) === r.value));"
+         "      if (rule) { excluded = rule.exclude; break; }"
+         "    }"
+         "    const id = session + ':' + entries.length;"
+         "    const path = [];"
+         "    for (let current = node; current !== doc; current = current.parentNode)"
+         "      path.unshift(Array.prototype.indexOf.call(current.parentNode.childNodes, current));"
+         "    entries.push({id, text, excluded, framePath, path, subframe: depth > 0}); remaining -= text.length;"
+         "  }"
+         "  if (subframes) for (const [index, frame] of Array.from(doc.querySelectorAll('iframe, frame')).entries()) {"
+         "    if (entries.length >= 500 || remaining <= 0) break;"
+         "    if (frame.contentDocument) visit(frame.contentDocument, [...framePath, index]);"
+         "  }"
+         "}"
+         "visit(document, []); return JSON.stringify(entries);";
+    NSDictionary *arguments = @{@"session": [[NSProcessInfo processInfo] globallyUniqueString],
+                                @"rules": rules, @"subframes": @(configuration.includeSubframes)};
+    NSUInteger generation = ++_textManipulationGeneration;
+    [self callAsyncJavaScript:script arguments:arguments inFrame:nil
+                 inContentWorld:[WKContentWorld worldWithName:@"DarlingTextManipulation"]
+             completionHandler:^(id result, NSError *error) {
+        if (generation != _textManipulationGeneration) {
+            if (completion)
+                completion();
+            return;
+        }
+        NSMutableArray *items = [NSMutableArray array];
+        if (!_textManipulationTargets)
+            _textManipulationTargets = [[NSMutableDictionary alloc] init];
+        [_textManipulationTargets removeAllObjects];
+        if (!error && [result isKindOfClass:[NSString class]]) {
+            NSArray *entries = [NSJSONSerialization JSONObjectWithData:[result dataUsingEncoding:NSUTF8StringEncoding]
+                                                                options:0 error:NULL];
+            for (NSDictionary *entry in entries) {
+                _textManipulationTargets[entry[@"id"]] = entry;
+                _WKTextManipulationToken *token = [[[_WKTextManipulationToken alloc] init] autorelease];
+                token.identifier = entry[@"id"];
+                token.content = entry[@"text"];
+                token.excluded = [entry[@"excluded"] boolValue];
+                [items addObject:[[[_WKTextManipulationItem alloc]
+                    initWithIdentifier:token.identifier tokens:@[token] isSubframe:[entry[@"subframe"] boolValue]
+                    isCrossSiteSubframe:NO] autorelease]];
+            }
+        }
+        id<_WKTextManipulationDelegate> delegate = [self _textManipulationDelegate];
+        if (items.count && [delegate respondsToSelector:@selector(_webView:didFindTextManipulationItems:)])
+            [delegate _webView:self didFindTextManipulationItems:items];
+        else if ([delegate respondsToSelector:@selector(_webView:didFindTextManipulationItem:)])
+            for (_WKTextManipulationItem *item in items)
+                [delegate _webView:self didFindTextManipulationItem:item];
+        if (completion)
+            completion();
+    }];
+}
+
+- (void)_completeTextManipulationForItems:(NSArray<_WKTextManipulationItem *> *)items
+                              completion:(void (^)(NSArray<NSError *> *))completion
+{
+    NSMutableArray *changes = [NSMutableArray array];
+    for (_WKTextManipulationItem *item in items) {
+        _WKTextManipulationToken *token = item.tokens.count == 1 ? item.tokens[0] : nil;
+        [changes addObject:@{@"id": item.identifier ?: @"", @"token": token.identifier ?: @"",
+                             @"text": token.content ?: @"",
+                             @"entry": (item.identifier ? _textManipulationTargets[item.identifier] : nil) ?: [NSNull null]}];
+    }
+    NSString *script =
+        @"return JSON.stringify(changes.map(change => {"
+         "  const entry = change.entry;"
+         "  if (!entry) return 2;"
+         "  if (change.id !== change.token) return 3;"
+         "  let node = document;"
+         "  for (const index of entry.framePath) node = node?.querySelectorAll('iframe, frame')[index]?.contentDocument;"
+         "  for (const index of entry.path) node = node?.childNodes[index];"
+         "  if (!node || node.nodeType !== 3 || node.data !== entry.text) return 1;"
+         "  if (entry.excluded && entry.text !== change.text) return 4;"
+         "  node.data = change.text; return -1;"
+         "}));";
+    NSArray *submittedItems = [[items copy] autorelease];
+    [self callAsyncJavaScript:script arguments:@{@"changes": changes} inFrame:nil
+                 inContentWorld:[WKContentWorld worldWithName:@"DarlingTextManipulation"]
+             completionHandler:^(id result, NSError *error) {
+        NSMutableArray *errors = [NSMutableArray array];
+        NSArray *results = nil;
+        if (!error && [result isKindOfClass:[NSString class]])
+            results = [NSJSONSerialization JSONObjectWithData:[result dataUsingEncoding:NSUTF8StringEncoding]
+                                                      options:0 error:NULL];
+        for (NSUInteger index = 0; index < submittedItems.count; index++) {
+            NSInteger code = index < results.count ? [results[index] integerValue] : 0;
+            if (code >= 0)
+                [errors addObject:[NSError errorWithDomain:_WKTextManipulationItemErrorDomain code:code
+                    userInfo:@{_WKTextManipulationItemErrorItemKey: submittedItems[index]}]];
+            else if ([submittedItems[index] identifier])
+                [_textManipulationTargets removeObjectForKey:[submittedItems[index] identifier]];
+        }
+        if (completion)
+            completion(errors.count ? errors : nil);
+    }];
+}
+
+- (void)_completeTextManipulation:(_WKTextManipulationItem *)item completion:(void (^)(BOOL))completion
+{
+    if (!item) {
+        if (completion)
+            completion(NO);
+        return;
+    }
+    [self _completeTextManipulationForItems:@[item] completion:^(NSArray *errors) {
+        if (completion)
+            completion(!errors.count);
+    }];
+}
+
 - (void)stopLoading
 {
+    [self _cancelSchemeTasks];
     if (_engine)
         WebKitGTKStop(_engine);
 }

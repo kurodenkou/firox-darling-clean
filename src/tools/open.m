@@ -149,8 +149,11 @@ int main(int argc, char *argv[])
 		int count = argc - optind;
 		NSURL** urls = (NSURL**) malloc(count * sizeof(NSURL*));
 
-		for (int i = 0; i < count; i++)
-			urls[i] = [NSURL URLWithString:[NSString stringWithCString: argv[optind+i] encoding: NSUTF8StringEncoding]];
+		for (int i = 0; i < count; i++) {
+			NSString *target = [NSString stringWithUTF8String:argv[optind + i]];
+			NSURL *url = [NSURL URLWithString:target];
+			urls[i] = [url scheme] ? url : [NSURL fileURLWithPath:target];
+		}
 		
 		filenames = [NSArray arrayWithObjects: urls count: count];
 		free(urls);

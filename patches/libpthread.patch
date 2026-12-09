@@ -3,10 +3,10 @@ Upstream: https://github.com/darlinghq/darling-libpthread.git @ f07f265bfbcf071c
 Apply inside src/external/libpthread (tools/firox-patches apply does it for every patch).
 
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index b6ff64b52af415dce790b6c35a5af0ec4edd95a4..59a8bd6e9b51460e176bddae218e13477e5aaeca 100644
+index b6ff64b52af415dce790b6c35a5af0ec4edd95a4..d7d554a63501a25021008b14218a4ef8c038526d 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -52,6 +52,13 @@ SET_SOURCE_FILES_PROPERTIES(pthread_rwlock.c PROPERTIES COMPILE_FLAGS "${CMAKE_C
+@@ -52,12 +52,25 @@ SET_SOURCE_FILES_PROPERTIES(pthread_rwlock.c PROPERTIES COMPILE_FLAGS "${CMAKE_C
  
  
  set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_pthread.dylib")
@@ -20,7 +20,19 @@ index b6ff64b52af415dce790b6c35a5af0ec4edd95a4..59a8bd6e9b51460e176bddae218e1347
  add_circular(system_pthread FAT
  	SOURCES
  		${pthread_sources}
-@@ -70,3 +77,8 @@ SET_TARGET_PROPERTIES(pthread_static PROPERTIES COMPILE_FLAGS "-DVARIANT_DYLD=1
+ 	SIBLINGS
+ 		platform system_kernel system_dyld system_c
+ )
++foreach(pthread_target system_pthread system_pthread_firstpass)
++	target_link_options(${pthread_target} PRIVATE
++		"SHELL:-Xarch_i386 -Wl,-alias_list,${CMAKE_CURRENT_SOURCE_DIR}/../xcodescripts/pthread-i386.aliases")
++	set_property(TARGET ${pthread_target} APPEND PROPERTY LINK_DEPENDS
++		"${CMAKE_CURRENT_SOURCE_DIR}/../xcodescripts/pthread-i386.aliases")
++endforeach()
+ #target_link_libraries(system_pthread system_kernel platform)
+ #make_fat(system_pthread)
+ 
+@@ -70,3 +83,8 @@ SET_TARGET_PROPERTIES(pthread_static PROPERTIES COMPILE_FLAGS "-DVARIANT_DYLD=1
  make_fat(pthread_static)
  add_dependencies(pthread_static ranlib ${APPLE_TARGET_TRIPLET_PRIMARY}-ar)
  

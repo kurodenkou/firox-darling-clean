@@ -21,12 +21,33 @@
 
 @implementation AVURLAsset
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++ (instancetype)URLAssetWithURL:(NSURL *)URL options:(NSDictionary *)options
+{
+    return [[[self alloc] initWithURL:URL options:options] autorelease];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (instancetype)initWithURL:(NSURL *)URL options:(NSDictionary *)options
+{
+    self = [super init];
+    if (self) {
+        if (!URL) {
+            [self release];
+            return nil;
+        }
+        _URL = [URL copy];
+    }
+    return self;
+}
+
+- (NSURL *)URL
+{
+    return _URL;
+}
+
+- (void)dealloc
+{
+    [_URL release];
+    [super dealloc];
 }
 
 @end
