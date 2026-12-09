@@ -527,3 +527,32 @@ CGLError CGLQueryRendererInfo(unsigned long display_mask, CGLRendererInfoObj *re
 CGLError CGLDestroyRendererInfo(CGLRendererInfoObj rend) {
     return kCGLNoError;
 }
+
+const char *CGLErrorString(CGLError error) {
+    static const char *const messages[] = {
+        [kCGLBadAttribute - kCGLBadAttribute] = "invalid pixel format attribute",
+        [kCGLBadProperty - kCGLBadAttribute] = "invalid renderer property",
+        [kCGLBadPixelFormat - kCGLBadAttribute] = "invalid pixel format",
+        [kCGLBadRendererInfo - kCGLBadAttribute] = "invalid renderer information",
+        [kCGLBadContext - kCGLBadAttribute] = "invalid context",
+        [kCGLBadDrawable - kCGLBadAttribute] = "invalid drawable",
+        [kCGLBadDisplay - kCGLBadAttribute] = "invalid display",
+        [kCGLBadState - kCGLBadAttribute] = "invalid state",
+        [kCGLBadValue - kCGLBadAttribute] = "invalid value",
+        [kCGLBadMatch - kCGLBadAttribute] = "invalid parameter combination",
+        [kCGLBadEnumeration - kCGLBadAttribute] = "invalid enumeration",
+        [kCGLBadOffScreen - kCGLBadAttribute] = "invalid offscreen drawable",
+        [kCGLBadFullScreen - kCGLBadAttribute] = "invalid fullscreen drawable",
+        [kCGLBadWindow - kCGLBadAttribute] = "invalid window",
+        [kCGLBadAddress - kCGLBadAttribute] = "invalid address",
+        [kCGLBadCodeModule - kCGLBadAttribute] = "invalid code module",
+        [kCGLBadAlloc - kCGLBadAttribute] = "allocation failed",
+        [kCGLBadConnection - kCGLBadAttribute] = "invalid connection",
+    };
+
+    if (error == kCGLNoError)
+        return "no error";
+    if (error >= kCGLBadAttribute && error <= kCGLBadConnection)
+        return messages[error - kCGLBadAttribute];
+    return "unknown CGL error";
+}
