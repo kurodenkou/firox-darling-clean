@@ -80,7 +80,10 @@
 #define HAVE_CHFLAGS 1
 #define HAVE_GETATTRLIST 1
 #define HAVE_COPYFILE_H 1
+/* Use Tcl's attribute-copy fallback on the arm64 guest. */
+#ifndef __arm64__
 #define HAVE_COPYFILE 1
+#endif
 #define HAVE_LIBKERN_OSATOMIC_H 1
 #define HAVE_OSSPINLOCKLOCK 1
 #define TCL_WIDE_CLICKS 1

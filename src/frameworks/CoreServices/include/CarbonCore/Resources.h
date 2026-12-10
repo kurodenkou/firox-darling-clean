@@ -114,11 +114,11 @@ void SetResourceSize(Handle res, long size);
 
 ResFileRefNum FSOpenResFile(const FSRef* ref, SInt8 permission);
 void FSCreateResFile(const FSRef* parentDir, UniCharCount nameLength, const UniChar* name,
-	FSCatalogInfoBitmap whichInfo, const FSCatalogInfo* catalolgInfo, FSRef* newRef, FSSpecPtr* newSpec);
+	FSCatalogInfoBitmap whichInfo, const FSCatalogInfo* catalogInfo, FSRef* newRef, FSSpecPtr newSpec);
 OSErr FSCreateResourceFile(const FSRef* parentDir, UniCharCount nameLength, const UniChar* name,
-	FSCatalogInfoBitmap whichInfo, const FSCatalogInfo* catalolgInfo,
+	FSCatalogInfoBitmap whichInfo, const FSCatalogInfo* catalogInfo,
 	UniCharCount forkNameLength, const UniChar* forkName,
-	FSRef* newRef, FSSpecPtr* newSpec);
+	FSRef* newRef, FSSpecPtr newSpec);
 OSErr FSCreateResourceFork(const FSRef* ref, UniCharCount forkNameLength, const UniChar* forkName, UInt32 flags);
 OSErr FSOpenResourceFile(const FSRef* ref, UniCharCount forkNameLength, const UniChar* forkName, SInt8 permissions, ResFileRefNum* refNum);
 

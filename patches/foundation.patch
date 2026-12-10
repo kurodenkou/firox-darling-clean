@@ -2,7 +2,7 @@ Firox changes to src/external/foundation
 Based on upstream commit 55a4341b470c2a56fea667c1d2167fb074226f04
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 961a33b32..61285cf3a 100644
+index 961a33b3231871ab31b4f729f53141eccd721fc9..2b92642efb414b2e4e59972e9553851230cbde7e 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -39,6 +39,7 @@ set(foundation_sources
@@ -21,6 +21,27 @@ index 961a33b32..61285cf3a 100644
  	src/NSNumber.m
  	src/NSObjCRuntime.m
  	src/NSObjectInternal.m
+@@ -259,6 +261,7 @@ set(foundation_sources
+ 	src/NSUserNotification.m
+ 	src/NSUserScriptTask.m
+ 	src/NSDateInterval.m
++	src/NSPersonNameComponents.m
+ 	src/NSGarbageCollector.m
+ 	src/NSUnarchiver.m
+ 	src/NSDeserializer.m
+@@ -266,11 +269,10 @@ set(foundation_sources
+ 	src/NSHFSFileTypes.m
+ 	src/NSMeasurement.m
+ 	src/NSUnit.m
+-	src/NSUnitDuration.m
+ 	src/NSDimension.m
+ 	src/NSUnitConverter.m
+ 	src/NSUnitConverterLinear.m
+-	src/NSUnitLength.m
++	src/NSUnitDimensions.m
+ 	src/NSAutoresizingMaskLayoutConstraint.m
+ 	src/NSContentSizeLayoutConstraint.m
+ 	src/NSIBPrototypingLayoutConstraint.m
 @@ -317,6 +319,11 @@ set_property(
  	TARGET Foundation_x86_64 APPEND_STRING PROPERTY
  	LINK_FLAGS " -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_x86_64.exp"
@@ -53,10 +74,53 @@ index 961a33b32..61285cf3a 100644
 +		xml2_arm64_firstpass z_arm64_firstpass)
 +endif ()
 diff --git a/include/Foundation/NSCalendar.h b/include/Foundation/NSCalendar.h
-index 71436df2bbf4d3b8d6d72da044d49f2c97886388..bcbdbaec397ab6ca5a22dfa11d097b380bfd3a4e 100644
+index 71436df2bbf4d3b8d6d72da044d49f2c97886388..1f6568b3f4a86decb3462f5d324a93caaa23fd30 100644
 --- a/include/Foundation/NSCalendar.h
 +++ b/include/Foundation/NSCalendar.h
-@@ -90,6 +90,7 @@ FOUNDATION_EXPORT const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina
+@@ -23,22 +23,26 @@ typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
+     NSCalendarUnitCalendar          = (1 << 20),
+     NSCalendarUnitTimeZone          = (1 << 21),
+ 
+-    NSEraCalendarUnit               = NSCalendarUnitEra,
+-    NSYearCalendarUnit              = NSCalendarUnitYear,
+-    NSMonthCalendarUnit             = NSCalendarUnitMonth,
+-    NSDayCalendarUnit               = NSCalendarUnitDay,
+-    NSHourCalendarUnit              = NSCalendarUnitHour,
+-    NSMinuteCalendarUnit            = NSCalendarUnitMinute,
+-    NSSecondCalendarUnit            = NSCalendarUnitSecond,
+-    NSWeekCalendarUnit              = kCFCalendarUnitWeek,
+-    NSWeekdayCalendarUnit           = NSCalendarUnitWeekday,
+-    NSWeekdayOrdinalCalendarUnit    = NSCalendarUnitWeekdayOrdinal,
+-    NSQuarterCalendarUnit           = NSCalendarUnitQuarter,
+-    NSWeekOfMonthCalendarUnit       = NSCalendarUnitWeekOfMonth,
+-    NSWeekOfYearCalendarUnit        = NSCalendarUnitWeekOfYear,
+-    NSYearForWeekOfYearCalendarUnit = NSCalendarUnitYearForWeekOfYear,
+-    NSCalendarCalendarUnit          = NSCalendarUnitCalendar,
+-    NSTimeZoneCalendarUnit          = NSCalendarUnitTimeZone,
++    // Legacy spellings, kept for existing Objective-C callers. NS_SWIFT_UNAVAILABLE takes them out of
++    // the Clang importer's common-prefix computation: without it the longest prefix shared by every
++    // enumerator is just "NS", and the modern names above import into Swift as .calendarUnitEra,
++    // .calendarUnitYear, ... instead of macOS's .era, .year, ...
++    NSEraCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitEra")                             = NSCalendarUnitEra,
++    NSYearCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitYear")                           = NSCalendarUnitYear,
++    NSMonthCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitMonth")                         = NSCalendarUnitMonth,
++    NSDayCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitDay")                             = NSCalendarUnitDay,
++    NSHourCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitHour")                           = NSCalendarUnitHour,
++    NSMinuteCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitMinute")                       = NSCalendarUnitMinute,
++    NSSecondCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitSecond")                       = NSCalendarUnitSecond,
++    NSWeekCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitWeekOfYear")                     = kCFCalendarUnitWeek,
++    NSWeekdayCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitWeekday")                     = NSCalendarUnitWeekday,
++    NSWeekdayOrdinalCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitWeekdayOrdinal")       = NSCalendarUnitWeekdayOrdinal,
++    NSQuarterCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitQuarter")                     = NSCalendarUnitQuarter,
++    NSWeekOfMonthCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitWeekOfMonth")             = NSCalendarUnitWeekOfMonth,
++    NSWeekOfYearCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitWeekOfYear")               = NSCalendarUnitWeekOfYear,
++    NSYearForWeekOfYearCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitYearForWeekOfYear") = NSCalendarUnitYearForWeekOfYear,
++    NSCalendarCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitCalendar")                   = NSCalendarUnitCalendar,
++    NSTimeZoneCalendarUnit NS_SWIFT_UNAVAILABLE("Use NSCalendarUnitTimeZone")                   = NSCalendarUnitTimeZone,
+ };
+ 
+ enum {
+@@ -90,6 +94,7 @@ FOUNDATION_EXPORT const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina
  - (BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate **)datep interval:(NSTimeInterval *)tip forDate:(NSDate *)date;
  - (NSDate *)dateFromComponents:(NSDateComponents *)comps;
  - (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)date;
@@ -64,6 +128,22 @@ index 71436df2bbf4d3b8d6d72da044d49f2c97886388..bcbdbaec397ab6ca5a22dfa11d097b38
  - (NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts;
  - (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)startingDate toDate:(NSDate *)resultDate options:(NSUInteger)opts;
  
+@@ -98,6 +103,7 @@ FOUNDATION_EXPORT const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina
+ @interface NSDateComponents : NSObject <NSCopying, NSSecureCoding>
+ 
+ - (NSCalendar *)calendar;
++- (void)setCalendar:(NSCalendar *)cal;
+ - (NSTimeZone *)timeZone;
+ - (NSInteger)era;
+ - (NSInteger)year;
+@@ -114,7 +120,6 @@ FOUNDATION_EXPORT const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina
+ - (NSInteger)weekOfYear;
+ - (NSInteger)yearForWeekOfYear;
+ - (BOOL)isLeapMonth;
+-- (void)setCalendar:(NSCalendar *)cal;
+ - (void)setTimeZone:(NSTimeZone *)tz;
+ - (void)setEra:(NSInteger)era;
+ - (void)setYear:(NSInteger)year;
 diff --git a/include/Foundation/NSCharacterSet.h b/include/Foundation/NSCharacterSet.h
 index 81f91858f2607e44416ecbe568af371101740d7a..4f886166200a0e33e2079742fb33c5429de9d384 100644
 --- a/include/Foundation/NSCharacterSet.h
@@ -319,10 +399,17 @@ index dad45a5f054571693e4ab86dd70f2221df570636..366dd0c43421640b49d419f50c80a6e4
  - (void)setNegativeFormat:(NSString *)format;
  - (NSDictionary *)textAttributesForNegativeValues;
 diff --git a/include/Foundation/NSProcessInfo.h b/include/Foundation/NSProcessInfo.h
-index b3742a82ed80565a3c1e19b96fa16a1fd46de929..80ebfcdbaf164137b33a54260213ff950f15a296 100644
+index b3742a82ed80565a3c1e19b96fa16a1fd46de929..1933c19eb2e911421d716afb506f1af8fc4c4181 100644
 --- a/include/Foundation/NSProcessInfo.h
 +++ b/include/Foundation/NSProcessInfo.h
-@@ -20,6 +20,17 @@ typedef struct
+@@ -1,5 +1,6 @@
+ #import <Foundation/NSObject.h>
+ #import <Foundation/NSDate.h>
++#import <Foundation/NSDictionary.h>
+ 
+ enum {
+     NSWindowsNTOperatingSystem = 1,
+@@ -20,6 +21,17 @@ typedef struct
  }
  NSOperatingSystemVersion;
  
@@ -340,6 +427,24 @@ index b3742a82ed80565a3c1e19b96fa16a1fd46de929..80ebfcdbaf164137b33a54260213ff95
  @class NSArray, NSString, NSDictionary;
  
  @interface NSProcessInfo : NSObject
+@@ -31,14 +43,13 @@ NSOperatingSystemVersion;
+     NSInteger automaticTerminationOptOutCounter;
+ }
+ 
+-+ (NSProcessInfo *)processInfo;
++@property (class, readonly, retain) NSProcessInfo *processInfo;
+ 
+-- (NSDictionary *)environment;
++@property (readonly, copy) NSDictionary<NSString *, NSString *> *environment;
+ - (NSArray *)arguments;
+ - (NSString *)hostName;
+-- (NSString *)processName;
++@property (copy) NSString *processName;
+ - (int)processIdentifier;
+-- (void)setProcessName:(NSString *)newName;
+ - (NSString *)globallyUniqueString;
+ - (NSUInteger)operatingSystem;
+ - (NSString *)operatingSystemName;
 @@ -50,8 +61,18 @@ NSOperatingSystemVersion;
  - (NSOperatingSystemVersion)operatingSystemVersion;
  - (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)version;
@@ -390,9 +495,28 @@ index 16587e0369a969bd5151c4087ca289a4105d23f0..1f80f900c4d86e977b39e04c5ba2bc44
  
  @end
 diff --git a/include/Foundation/NSString.h b/include/Foundation/NSString.h
-index 57b07f83a6ee2117bf427960bd54cdff57405a17..1d13732d6854eca684b5725010cbd895e905d574 100644
+index 57b07f83a6ee2117bf427960bd54cdff57405a17..efaa94d21aafdd8b61b863f06fe21f6ec9e73ab1 100644
 --- a/include/Foundation/NSString.h
 +++ b/include/Foundation/NSString.h
+@@ -141,12 +141,12 @@ FOUNDATION_EXPORT NSString * const NSCharacterConversionException;
+ - (NSRange)rangeOfComposedCharacterSequencesForRange:(NSRange)range;
+ - (NSString *)stringByAppendingString:(NSString *)str;
+ - (NSString *)stringByAppendingFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
+-- (double)doubleValue;
+-- (float)floatValue;
+-- (int)intValue;
+-- (NSInteger)integerValue;
+-- (long long)longLongValue;
+-- (BOOL)boolValue;
++@property (readonly) double doubleValue;
++@property (readonly) float floatValue;
++@property (readonly) int intValue;
++@property (readonly) NSInteger integerValue;
++@property (readonly) long long longLongValue;
++@property (readonly) BOOL boolValue;
+ - (NSArray *)componentsSeparatedByString:(NSString *)separator;
+ - (NSArray *)componentsSeparatedByCharactersInSet:(NSCharacterSet *)separator;
+ - (NSString *)commonPrefixWithString:(NSString *)str options:(NSStringCompareOptions)mask;
 @@ -178,6 +178,7 @@ FOUNDATION_EXPORT NSString * const NSCharacterConversionException;
  - (BOOL)getBytes:(void *)buffer maxLength:(NSUInteger)maxBufferCount usedLength:(NSUInteger *)usedBufferCount encoding:(NSStringEncoding)encoding options:(NSStringEncodingConversionOptions)options range:(NSRange)range remainingRange:(NSRangePointer)leftover;
  - (NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)enc;
@@ -401,6 +525,15 @@ index 57b07f83a6ee2117bf427960bd54cdff57405a17..1d13732d6854eca684b5725010cbd895
  - (NSString *)decomposedStringWithCanonicalMapping;
  - (NSString *)precomposedStringWithCanonicalMapping;
  - (NSString *)decomposedStringWithCompatibilityMapping;
+@@ -186,7 +187,7 @@ FOUNDATION_EXPORT NSString * const NSCharacterConversionException;
+ - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement options:(NSStringCompareOptions)options range:(NSRange)searchRange;
+ - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
+ - (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
+-- (const char *)UTF8String NS_RETURNS_INNER_POINTER;
++@property (readonly) const char *UTF8String NS_RETURNS_INNER_POINTER;
+ - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)useAuxiliaryFile encoding:(NSStringEncoding)enc error:(NSError **)error;
+ - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile encoding:(NSStringEncoding)enc error:(NSError **)error;
+ - (BOOL)containsString:(NSString *)string;
 diff --git a/include/Foundation/NSURLSession.h b/include/Foundation/NSURLSession.h
 index e24c80c4f..f718e8b9d 100644
 --- a/include/Foundation/NSURLSession.h
@@ -562,7 +695,7 @@ index 58b76c030e236294e6a5c6cd9974d3203b4bef1c..a6a5af0b7bac42a995dfad635645068a
          return NO;
      }
 diff --git a/src/NSBundle.m b/src/NSBundle.m
-index ce2819c620ce5471429d4155354e816410d99ae8..b18b40fa7a67dbefadf38de1bfc2c2897e6febdf 100644
+index ce2819c620ce5471429d4155354e816410d99ae8..55c52c040e3dde292e8b78ddff2ffc919ec4824f 100644
 --- a/src/NSBundle.m
 +++ b/src/NSBundle.m
 @@ -254,13 +254,22 @@ static NSString* frameworkPathForPath(NSString *filePath) {
@@ -593,7 +726,23 @@ index ce2819c620ce5471429d4155354e816410d99ae8..b18b40fa7a67dbefadf38de1bfc2c289
  }
  
  + (NSArray *)allBundles
-@@ -772,7 +781,7 @@ static void __NSBundleMainBundleDealloc()
+@@ -737,8 +746,13 @@ static void __NSBundleMainBundleDealloc()
+ 
+ - (Class)classNamed:(NSString *)className
+ {
+-#warning TODO: classNamed should lookup by images
+-    return NSClassFromString(className);
++    if (![self isLoaded] && ![self load])
++        return Nil;
++
++    Class cls = NSClassFromString(className);
++    if (cls == Nil || ![[[NSBundle bundleForClass:cls] bundleURL] isEqual:[self bundleURL]])
++        return Nil;
++    return cls;
+ }
+ 
+ - (Class)principalClass
+@@ -772,7 +786,7 @@ static void __NSBundleMainBundleDealloc()
  
  - (NSString *)developmentLocalization
  {
@@ -905,7 +1054,21 @@ index 753184215b5c48c43be73f3f8ddd4747dbcde8d2..723961f2465e94cfda761964872c3634
  - (NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error
  {
      // how is appropriateForURL come into play? it does not seem to be used...
-@@ -1004,6 +1015,63 @@ static NSError *_NSErrorWithFilePathAndErrno(id path, int code)
+@@ -780,3 +791,13 @@
++- (NSDictionary *)fileSystemAttributesAtPath:(NSString *)path
++{
++    return [self attributesOfFileSystemForPath:path error:NULL];
++}
++
++- (NSArray *)directoryContentsAtPath:(NSString *)path
++{
++    return [self contentsOfDirectoryAtPath:path error:NULL];
++}
++
+ - (NSDictionary *)attributesOfFileSystemForPath:(NSString *)path error:(NSError **)error
+ {
+     char pathbuf[BUG_COMPLIANT_PATH_MAX];
+@@ -1004,6 +1025,63 @@ static NSError *_NSErrorWithFilePathAndErrno(id path, int code)
      return [self moveItemAtPath:srcURL.path toPath:dstURL.path error:error];
  }
  
@@ -1384,7 +1547,7 @@ index 789353ea36c9040639898650ede5d9d4c07b7697..8280eed7793f20c3634d0a2b41502236
      else
      {
 diff --git a/src/NSKeyedUnarchiver.m b/src/NSKeyedUnarchiver.m
-index bcba1067aaa10aeef2c6b2638474cd34d12e5537..b2dde7d5c6696800b8932410ecf8bf83c9ebae18 100644
+index bcba1067aaa10aeef2c6b2638474cd34d12e5537..7ff9e089a2068bd2c4e69b4a9b73f9f6e7996982 100644
 --- a/src/NSKeyedUnarchiver.m
 +++ b/src/NSKeyedUnarchiver.m
 @@ -296,11 +296,6 @@ static double _decodeDouble(NSKeyedUnarchiver *unarchiver, NSString *key)
@@ -1412,6 +1575,55 @@ index bcba1067aaa10aeef2c6b2638474cd34d12e5537..b2dde7d5c6696800b8932410ecf8bf83
      return 0.0;
  }
  
+@@ -826,6 +825,48 @@ static void setClassForClassName(Class cls, NSString *codedName)
+     setClassForClassName(cls, codedName);
+ }
+ 
+++ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error
++{
++    return [self unarchivedObjectOfClasses:cls ? [NSSet setWithObject:cls] : nil
++                                fromData:data error:error];
++}
++
+++ (id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error
++{
++    if (error)
++        *error = nil;
++
++    NSString *failure = @"The data is not a readable keyed archive.";
++    NSKeyedUnarchiver *unarchiver = nil;
++    id object = nil;
++    if (data && [classes count]) {
++        @try {
++            unarchiver = [[self alloc] initForReadingWithData:data];
++            [unarchiver setRequiresSecureCoding:YES];
++            object = [[unarchiver decodeObjectOfClasses:classes forKey:NSKeyedArchiveRootObjectKey] retain];
++            [unarchiver finishDecoding];
++        } @catch (NSException *exception) {
++            failure = [exception reason] ?: failure;
++            [object release];
++            object = nil;
++        }
++        [unarchiver release];
++    }
++
++    for (Class cls in classes) {
++        if ([object isKindOfClass:cls])
++            return [object autorelease];
++    }
++    if (object)
++        failure = @"The root object does not match an allowed class.";
++    [object release];
++
++    if (error)
++        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:4864
++                                 userInfo:@{NSLocalizedDescriptionKey: failure}];
++    return nil;
++}
++
+ + (id)unarchiveObjectWithData:(NSData *)data
+ {
+     id obj = nil;
 diff --git a/src/NSLayoutAnchor.m b/src/NSLayoutAnchor.m
 index 2314f579f3c50ea8e489f50df81a3ffabd89eb07..388c75579442ddf40b4ce908239f2e90ed950884 100644
 --- a/src/NSLayoutAnchor.m
@@ -3665,37 +3877,33 @@ index 000000000..4858c4410
 +
 +NS_ASSUME_NONNULL_END
 diff --git a/include/Foundation/NSURLRequest.h b/include/Foundation/NSURLRequest.h
-index 054adc369..104a969a9 100644
+index 054adc369f4a783cc1f9f4688349cf92fa8c14b2..6e21a4fbffe8d08a256790c8627dc047fce97daf 100644
 --- a/include/Foundation/NSURLRequest.h
 +++ b/include/Foundation/NSURLRequest.h
-@@ -37,7 +37,13 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
+@@ -37,7 +37,10 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
  - (NSTimeInterval)timeoutInterval;
  - (NSURL *)mainDocumentURL;
  - (NSURLRequestNetworkServiceType)networkServiceType;
-+#if defined(DARLING_WEBKIT_NETWORK)
+-- (BOOL)allowsCellularAccess;
 +@property (readonly) BOOL allowsCellularAccess;
 +@property (readonly) BOOL allowsExpensiveNetworkAccess;
 +@property (readonly) BOOL allowsConstrainedNetworkAccess;
-+#else
- - (BOOL)allowsCellularAccess;
-+#endif
-
++
+ 
  @end
-
-@@ -48,7 +54,13 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
+ 
+@@ -48,7 +51,10 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
  - (void)setTimeoutInterval:(NSTimeInterval)seconds;
  - (void)setMainDocumentURL:(NSURL *)URL;
  - (void)setNetworkServiceType:(NSURLRequestNetworkServiceType)networkServiceType;
-+#if defined(DARLING_WEBKIT_NETWORK)
+-- (void)setAllowsCellularAccess:(BOOL)allow;
 +@property BOOL allowsCellularAccess;
 +@property BOOL allowsExpensiveNetworkAccess;
 +@property BOOL allowsConstrainedNetworkAccess;
-+#else
- - (void)setAllowsCellularAccess:(BOOL)allow;
-+#endif
-
++
+ 
  @end
-
+ 
 diff --git a/include/Foundation/NSHTTPCookieStorage.h b/include/Foundation/NSHTTPCookieStorage.h
 index 89fe33d6b..e75cab59d 100644
 --- a/include/Foundation/NSHTTPCookieStorage.h
@@ -4012,10 +4220,90 @@ index 000000000..4a3878ff2
 +_OBJC_METACLASS_$_NSURLSessionWebSocketMessage
 +_OBJC_METACLASS_$_NSURLSessionWebSocketTask
 diff --git a/include/Foundation/NSAttributedString.h b/include/Foundation/NSAttributedString.h
-index db7160086..d20071d54 100644
+index db716008633a1d90ffd7b49cc7d9b4fd3ab2365e..cf340088b079f98bd7de33b264bb7631b615cf6c 100644
 --- a/include/Foundation/NSAttributedString.h
 +++ b/include/Foundation/NSAttributedString.h
-@@ -53,3 +53,64 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
+@@ -6,27 +6,47 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
+     NSAttributedStringEnumerationLongestEffectiveRangeNotRequired = (1UL << 20)
+ };
+ 
++// The type modern headers use for attribute dictionary keys.
++typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM;
++
++// Declared with no options, deliberately. This type exists so that declarations taking it can be
++// parsed; its option bit values are not publicly derivable. That is absence of knowledge, not
++// knowledge that the type has no options -- do not read the lack of members as a statement that
++// there are none. Inventing a bit would compile cleanly and misbehave at runtime, whereas with
++// nothing declared any use of an option is a compile error naming the option that is missing.
++// Apple declares this as an NS_OPTIONS; a memberless NS_OPTIONS is not legal C, hence the plain
++// typedef. When a verified reference is available, restore the NS_OPTIONS form and add the
++// members from it -- never from memory.
++typedef NSUInteger NSAttributedStringFormattingOptions;
++
+ @interface NSAttributedString : NSObject <NSCopying, NSMutableCopying, NSCoding>
+ 
+-- (NSString *)string;
+-- (NSDictionary *)attributesAtIndex:(NSUInteger)index effectiveRange:(NSRangePointer)range;
++- (NSDictionary<NSAttributedStringKey, id> * _Nonnull)attributesAtIndex:(NSUInteger)index effectiveRange:(NSRangePointer)range;
++
++@end
++
++// Declared on the category that implements it, not on the primary interface: -string is a class
++// cluster primitive, and a primary-interface property would auto-synthesize an _string ivar.
++@interface NSAttributedString (NSAttributedString)
++
++@property (readonly, copy) NSString * _Nonnull string;
+ 
+ @end
+ 
+ @interface NSAttributedString (NSExtendedAttributedString)
+ 
+-- (NSUInteger)length;
+-- (id)attribute:(NSString *)attrName atIndex:(NSUInteger)index effectiveRange:(NSRangePointer)range;
++@property (readonly) NSUInteger length;
++- (id)attribute:(NSAttributedStringKey)attrName atIndex:(NSUInteger)index effectiveRange:(NSRangePointer)range;
+ - (NSAttributedString *)attributedSubstringFromRange:(NSRange)range;
+-- (NSDictionary *)attributesAtIndex:(NSUInteger)index longestEffectiveRange:(NSRangePointer)range inRange:(NSRange)rangeLimit;
+-- (id)attribute:(NSString *)attrName atIndex:(NSUInteger)index longestEffectiveRange:(NSRangePointer)range inRange:(NSRange)rangeLimit;
++- (NSDictionary<NSAttributedStringKey, id> * _Nonnull)attributesAtIndex:(NSUInteger)index longestEffectiveRange:(NSRangePointer)range inRange:(NSRange)rangeLimit;
++- (id)attribute:(NSAttributedStringKey)attrName atIndex:(NSUInteger)index longestEffectiveRange:(NSRangePointer)range inRange:(NSRange)rangeLimit;
+ - (BOOL)isEqualToAttributedString:(NSAttributedString *)other;
+-- (id)initWithString:(NSString *)str;
+-- (id)initWithString:(NSString *)str attributes:(NSDictionary *)attrs;
+-- (id)initWithAttributedString:(NSAttributedString *)attrStr;
++- (nonnull instancetype)initWithString:(nonnull NSString *)str;
++- (nonnull instancetype)initWithString:(nonnull NSString *)str attributes:(nullable NSDictionary<NSAttributedStringKey, id> *)attrs;
++- (nonnull instancetype)initWithAttributedString:(nonnull NSAttributedString *)attrStr;
+ #if NS_BLOCKS_AVAILABLE
+-- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(NSDictionary *attrs, NSRange range, BOOL *stop))block;
+-- (void)enumerateAttribute:(NSString *)attrName inRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(id value, NSRange range, BOOL *stop))block;
++- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(NSDictionary<NSAttributedStringKey, id> * _Nonnull attrs, NSRange range, BOOL * _Nonnull stop))block;
++- (void)enumerateAttribute:(NSAttributedStringKey)attrName inRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(id value, NSRange range, BOOL * _Nonnull stop))block;
+ #endif
+ 
+ @end
+@@ -34,16 +54,16 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
+ @interface NSMutableAttributedString : NSAttributedString
+ 
+ - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)str;
+-- (void)setAttributes:(NSDictionary *)attrs range:(NSRange)range;
++- (void)setAttributes:(NSDictionary<NSAttributedStringKey, id> *)attrs range:(NSRange)range;
+ 
+ @end
+ 
+ @interface NSMutableAttributedString (NSExtendedMutableAttributedString)
+ 
+ - (NSMutableString *)mutableString;
+-- (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range;
+-- (void)addAttributes:(NSDictionary *)attrs range:(NSRange)range;
+-- (void)removeAttribute:(NSString *)name range:(NSRange)range;
++- (void)addAttribute:(NSAttributedStringKey)name value:(id)value range:(NSRange)range;
++- (void)addAttributes:(NSDictionary<NSAttributedStringKey, id> *)attrs range:(NSRange)range;
++- (void)removeAttribute:(NSAttributedStringKey)name range:(NSRange)range;
+ - (void)replaceCharactersInRange:(NSRange)range withAttributedString:(NSAttributedString *)attrString;
+ - (void)insertAttributedString:(NSAttributedString *)attrString atIndex:(NSUInteger)loc;
+ - (void)appendAttributedString:(NSAttributedString *)attrString;
+@@ -53,3 +73,79 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
  - (void)endEditing;
  
  @end
@@ -4080,6 +4368,21 @@ index db7160086..d20071d54 100644
 +
 +- (BOOL)isEquivalentToPresentationIntent:(NSPresentationIntent *)other;
 +@end
++typedef NS_OPTIONS(NSUInteger, NSInlinePresentationIntent) {
++    NSInlinePresentationIntentEmphasized         = 1 << 0,
++    NSInlinePresentationIntentStronglyEmphasized = 1 << 1,
++    NSInlinePresentationIntentCode               = 1 << 2,
++    NSInlinePresentationIntentStrikethrough      = 1 << 5,
++    NSInlinePresentationIntentSoftBreak          = 1 << 6,
++    NSInlinePresentationIntentLineBreak          = 1 << 7,
++    NSInlinePresentationIntentInlineHTML         = 1 << 8,
++    NSInlinePresentationIntentBlockHTML          = 1 << 9
++} NS_SWIFT_NAME(InlinePresentationIntent);
++
++// Value: an NSNumber wrapping an NSInlinePresentationIntent.
++FOUNDATION_EXPORT const NSAttributedStringKey NSInlinePresentationIntentAttributeName NS_SWIFT_NAME(inlinePresentationIntent);
++// Value: an NSString holding a BCP-47 language identifier.
++FOUNDATION_EXPORT const NSAttributedStringKey NSLanguageIdentifierAttributeName NS_SWIFT_NAME(languageIdentifier);
 diff --git a/src/NSPresentationIntent.m b/src/NSPresentationIntent.m
 new file mode 100644
 index 000000000..ad8ed0e20
@@ -4384,3 +4687,3490 @@ index 18dfb184ad058787b19b5fd67245b238fc470188..ab20ba9b22b711df00f7ebf870dc458f
          [_attributes setObject: node forKey: name];
      }
  }
+diff --git a/src/NSDirectoryEnumerator.m b/src/NSDirectoryEnumerator.m
+index 6bf0048d2..f5372fad2 100644
+--- a/src/NSDirectoryEnumerator.m
++++ b/src/NSDirectoryEnumerator.m
+@@ -65,2 +65,3 @@
+     [under release];
++    [pathToLastReportedItem release];
+     [super dealloc];
+@@ -70,3 +71,11 @@
+ {
+-    cross = NO;
++    if (under == nil)
++        return;
++    if (under->idx != 0)
++    {
++        [under skipDescendants];
++        return;
++    }
++    [under release];
++    under = nil;
+ }
+@@ -119,6 +128,7 @@
+         item = contents[idx];
++        [pathToLastReportedItem release];
+         pathToLastReportedItem = [[path stringByAppendingPathComponent:item] retain];
+-        BOOL isDir = NO;
+-        BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:pathToLastReportedItem isDirectory:&isDir];
+-        if (exists && isDir && cross)
++        NSDictionary *attributes = [[NSFileManager defaultManager]
++            attributesOfItemAtPath:pathToLastReportedItem error:NULL];
++        if (cross && [attributes[NSFileType] isEqual:NSFileTypeDirectory])
+         {
+diff --git a/src/NSXMLDocument.m b/src/NSXMLDocument.m
+index 4b3cdcb9c..e557e461f 100644
+--- a/src/NSXMLDocument.m
++++ b/src/NSXMLDocument.m
+@@ -21,2 +21,4 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <Foundation/NSData.h>
++#import <Foundation/NSError.h>
++#import <Foundation/FoundationErrors.h>
+ #import <Foundation/NSRaise.h>
+@@ -47,4 +49,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ {
+-    NSUnimplementedMethod();
+-    return nil;
++    NSData *data = [string dataUsingEncoding: NSUTF8StringEncoding];
++    if (data == nil) {
++        if (error != NULL)
++            *error = [NSError errorWithDomain: NSCocoaErrorDomain
++                                         code: NSFileReadInapplicableStringEncodingError
++                                     userInfo: nil];
++        [self release];
++        return nil;
++    }
++    return [self initWithData: data options: options error: error];
+ }
+diff --git a/include/Foundation/Foundation.apinotes b/include/Foundation/Foundation.apinotes
+new file mode 100644
+index 0000000000000000000000000000000000000000..2718aa579c26e1ff8a5a9995432908b9965f2102
+--- /dev/null
++++ b/include/Foundation/Foundation.apinotes
+@@ -0,0 +1,428 @@
++---
++# Swift API notes for Darling's Foundation (private Swift-overlay build SDK).
++# SwiftBridge tells the Clang importer which Swift value types the Objective-C classes bridge to, so
++# APIs taking or returning them import with the Swift types (NSString * -> String).
++Name: Foundation
++Classes:
++- Name: NSString
++  SwiftBridge: Swift.String
++- Name: NSArray
++  SwiftBridge: Swift.Array
++- Name: NSDictionary
++  SwiftBridge: Swift.Dictionary
++- Name: NSSet
++  SwiftBridge: Swift.Set
++- Name: NSNotification
++  SwiftBridge: Foundation.Notification
++- Name: NSIndexPath
++  SwiftBridge: Foundation.IndexPath
++# As on macOS, the -initWith<Type>: initializers are all NSNumber(value:). -initWithLong: and
++# -initWithUnsignedLong: are hidden: they would duplicate init(value: Int) and init(value: UInt).
++- Name: NSNumber
++  Methods:
++  - Selector: 'initWithChar:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithUnsignedChar:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithShort:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithUnsignedShort:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithInt:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithUnsignedInt:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithLongLong:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithUnsignedLongLong:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithFloat:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithDouble:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithBool:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithInteger:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithUnsignedInteger:'
++    MethodKind: Instance
++    SwiftName: 'init(value:)'
++  - Selector: 'initWithLong:'
++    MethodKind: Instance
++    Availability: nonswift
++  - Selector: 'initWithUnsignedLong:'
++    MethodKind: Instance
++    Availability: nonswift
++# NSData bridges to the Data value type, so `NSData *` in an Objective-C signature imports as
++# Data. Without it JSONSerialization.data(withJSONObject:) returns NSData and nothing downstream
++# that expects Data accepts it.
++- Name: NSData
++  SwiftBridge: Foundation.Data
++# Pass the Swift URLRequest value type to NSURLRequest-taking APIs such as
++# URLSession.dataTask(with:completionHandler:) through its Objective-C bridge.
++- Name: NSURLRequest
++  SwiftBridge: Foundation.URLRequest
++# The overlay's value types, as in the macOS SDK. Without these, `NSDate *`, `NSURL *`, ... in an
++# Objective-C signature import as the classes and Swift callers passing Date, URL, ... fail to type-check.
++- Name: NSDate
++  SwiftBridge: Foundation.Date
++- Name: NSDateInterval
++  SwiftBridge: Foundation.DateInterval
++- Name: NSLocale
++  SwiftBridge: Foundation.Locale
++- Name: NSTimeZone
++  SwiftBridge: Foundation.TimeZone
++- Name: NSCalendar
++  SwiftBridge: Foundation.Calendar
++- Name: NSURL
++  SwiftBridge: Foundation.URL
++- Name: NSCharacterSet
++  SwiftBridge: Foundation.CharacterSet
++# SwiftName renames an Objective-C class to the name Swift code written against a recent macOS SDK
++# spells it. The class is unchanged; only the Swift-facing name is added. Without these the Swift
++# spelling does not resolve at all, and the diagnostic ("cannot find type 'RunLoop' in scope")
++# points at the caller rather than at the missing rename.
++- Name: NSRunLoop
++  SwiftName: RunLoop
++- Name: NSBundle
++  SwiftName: Bundle
++- Name: NSUserDefaults
++  SwiftName: UserDefaults
++  Methods:
++  - Selector: 'setObject:forKey:'
++    MethodKind: Instance
++    SwiftName: 'set(_:forKey:)'
++  - Selector: 'setInteger:forKey:'
++    MethodKind: Instance
++    SwiftName: 'set(_:forKey:)'
++  - Selector: 'setFloat:forKey:'
++    MethodKind: Instance
++    SwiftName: 'set(_:forKey:)'
++  - Selector: 'setDouble:forKey:'
++    MethodKind: Instance
++    SwiftName: 'set(_:forKey:)'
++  - Selector: 'setBool:forKey:'
++    MethodKind: Instance
++    SwiftName: 'set(_:forKey:)'
++  - Selector: 'setURL:forKey:'
++    MethodKind: Instance
++    SwiftName: 'set(_:forKey:)'
++# C int keeps a name of its own, as in the SDK, so encode(Int32(x), forKey:) means encodeInt32.
++- Name: NSCoder
++  Methods:
++  - Selector: 'encodeInt:forKey:'
++    MethodKind: Instance
++    SwiftName: 'encodeCInt(_:forKey:)'
++  - Selector: 'decodeIntForKey:'
++    MethodKind: Instance
++    SwiftName: 'decodeCInt(forKey:)'
++- Name: NSThread
++  SwiftName: Thread
++- Name: NSScanner
++  SwiftName: Scanner
++- Name: NSURLSession
++  SwiftName: URLSession
++- Name: NSNotificationCenter
++  SwiftName: NotificationCenter
++  Methods:
++  - Selector: 'postNotificationName:object:'
++    MethodKind: Instance
++    SwiftName: 'post(name:object:)'
++  - Selector: 'postNotificationName:object:userInfo:'
++    MethodKind: Instance
++    SwiftName: 'post(name:object:userInfo:)'
++- Name: NSOperationQueue
++  SwiftName: OperationQueue
++- Name: NSOperation
++  SwiftName: Operation
++- Name: NSBlockOperation
++  SwiftName: BlockOperation
++- Name: NSURLResponse
++  SwiftName: URLResponse
++- Name: NSHTTPURLResponse
++  SwiftName: HTTPURLResponse
++- Name: NSURLSessionDataTask
++  SwiftName: URLSessionDataTask
++- Name: NSFileManager
++  SwiftName: FileManager
++  Methods:
++  - Selector: "URLsForDirectory:inDomains:"
++    MethodKind: Instance
++    SwiftName: "urls(for:in:)"
++- Name: NSProcessInfo
++  SwiftName: ProcessInfo
++- Name: NSTimer
++  SwiftName: Timer
++- Name: NSFormatter
++  SwiftName: Formatter
++- Name: NSNumberFormatter
++  SwiftName: NumberFormatter
++- Name: NSDateFormatter
++  SwiftName: DateFormatter
++  Methods:
++  # Keeps macOS's timeStyle: label; the importer would prune it to time: because the parameter's
++  # type name also ends in Style.
++  - Selector: "localizedStringFromDate:dateStyle:timeStyle:"
++    MethodKind: Class
++    SwiftName: "localizedString(from:dateStyle:timeStyle:)"
++- Name: NSDateComponentsFormatter
++  SwiftName: DateComponentsFormatter
++  Methods:
++  # macOS's string(from:); NSTimeInterval does not import as TimeInterval, so the importer keeps fromTimeInterval.
++  - Selector: "stringFromTimeInterval:"
++    MethodKind: Instance
++    SwiftName: "string(from:)"
++- Name: NSISO8601DateFormatter
++  SwiftName: ISO8601DateFormatter
++- Name: NSDateIntervalFormatter
++  SwiftName: DateIntervalFormatter
++- Name: NSEnergyFormatter
++  SwiftName: EnergyFormatter
++- Name: NSLengthFormatter
++  SwiftName: LengthFormatter
++- Name: NSMassFormatter
++  SwiftName: MassFormatter
++- Name: NSMeasurementFormatter
++  SwiftName: MeasurementFormatter
++# As on macOS: the NSUnit family imports without the NS prefix (Unit, Dimension, UnitConverter, UnitLength, ...).
++- Name: NSUnit
++  SwiftName: Unit
++- Name: NSDimension
++  SwiftName: Dimension
++- Name: NSUnitConverter
++  SwiftName: UnitConverter
++- Name: NSUnitConverterLinear
++  SwiftName: UnitConverterLinear
++- Name: NSUnitAcceleration
++  SwiftName: UnitAcceleration
++- Name: NSUnitAngle
++  SwiftName: UnitAngle
++- Name: NSUnitArea
++  SwiftName: UnitArea
++- Name: NSUnitConcentrationMass
++  SwiftName: UnitConcentrationMass
++- Name: NSUnitDispersion
++  SwiftName: UnitDispersion
++- Name: NSUnitDuration
++  SwiftName: UnitDuration
++- Name: NSUnitElectricCharge
++  SwiftName: UnitElectricCharge
++- Name: NSUnitElectricCurrent
++  SwiftName: UnitElectricCurrent
++- Name: NSUnitElectricPotentialDifference
++  SwiftName: UnitElectricPotentialDifference
++- Name: NSUnitElectricResistance
++  SwiftName: UnitElectricResistance
++- Name: NSUnitEnergy
++  SwiftName: UnitEnergy
++- Name: NSUnitFrequency
++  SwiftName: UnitFrequency
++- Name: NSUnitFuelEfficiency
++  SwiftName: UnitFuelEfficiency
++- Name: NSUnitIlluminance
++  SwiftName: UnitIlluminance
++- Name: NSUnitInformationStorage
++  SwiftName: UnitInformationStorage
++- Name: NSUnitLength
++  SwiftName: UnitLength
++- Name: NSUnitMass
++  SwiftName: UnitMass
++- Name: NSUnitPower
++  SwiftName: UnitPower
++- Name: NSUnitPressure
++  SwiftName: UnitPressure
++- Name: NSUnitSpeed
++  SwiftName: UnitSpeed
++- Name: NSUnitTemperature
++  SwiftName: UnitTemperature
++- Name: NSUnitVolume
++  SwiftName: UnitVolume
++- Name: NSJSONSerialization
++  SwiftName: JSONSerialization
++- Name: NSPropertyListSerialization
++  SwiftName: PropertyListSerialization
++  Methods:
++  - Selector: "dataWithPropertyList:format:options:error:"
++    MethodKind: Class
++    SwiftName: "data(fromPropertyList:format:options:)"
++  - Selector: "propertyListWithData:options:format:error:"
++    MethodKind: Class
++    SwiftName: "propertyList(from:options:format:)"
++  - Selector: "propertyList:isValidForFormat:"
++    MethodKind: Class
++    SwiftName: "propertyList(_:isValidFor:)"
++- Name: NSProgress
++  SwiftName: Progress
++  Methods:
++  - Selector: 'discreteProgressWithTotalUnitCount:'
++    MethodKind: Class
++    SwiftName: 'discreteProgress(totalUnitCount:)'
++Typedefs:
++# Like the macOS SDK (NS_TYPED_EXTENSIBLE_ENUM): NSURLResourceKey imports as the struct URLResourceKey, which Swift
++# mangles as `So16NSURLResourceKeya`.
++- Name: NSURLResourceKey
++  SwiftWrapper: struct
++  SwiftName: URLResourceKey
++- Name: NSURLFileResourceType
++  SwiftWrapper: struct
++  SwiftName: URLFileResourceType
++- Name: NSURLThumbnailDictionaryItem
++  SwiftWrapper: struct
++  SwiftName: URLThumbnailDictionaryItem
++- Name: NSURLUbiquitousItemDownloadingStatus
++  SwiftWrapper: struct
++  SwiftName: URLUbiquitousItemDownloadingStatus
++- Name: NSURLUbiquitousSharedItemRole
++  SwiftWrapper: struct
++  SwiftName: URLUbiquitousSharedItemRole
++- Name: NSURLUbiquitousSharedItemPermissions
++  SwiftWrapper: struct
++  SwiftName: URLUbiquitousSharedItemPermissions
++# The importer does not infer nesting from NS_TYPED_EXTENSIBLE_ENUM or NS_ENUM, so without the
++# four entries below the macOS spellings NSAttributedString.Key, NSCalendar.Unit,
++# NumberFormatter.Style and RunLoop.Mode do not resolve at all.
++- Name: NSAttributedStringKey
++  SwiftName: NSAttributedString.Key
++- Name: NSRunLoopMode
++  SwiftName: RunLoop.Mode
++# As on macOS: Swift spells NSDecimal as Decimal but still mangles it as `So9NSDecimala`.
++- Name: NSDecimal
++  SwiftName: Decimal
++- Name: NSPropertyListReadOptions
++  SwiftName: PropertyListSerialization.ReadOptions
++- Name: NSPropertyListWriteOptions
++  SwiftName: PropertyListSerialization.WriteOptions
++- Name: NSProgressKind
++  SwiftName: ProgressKind
++- Name: NSProgressUserInfoKey
++  SwiftName: ProgressUserInfoKey
++- Name: NSProgressFileOperationKind
++  SwiftName: Progress.FileOperationKind
++Tags:
++- Name: NSRoundingMode
++  SwiftName: NSDecimalNumber.RoundingMode
++- Name: NSProcessInfoThermalState
++  SwiftName: ProcessInfo.ThermalState
++- Name: NSCalculationError
++  SwiftName: NSDecimalNumber.CalculationError
++- Name: NSCalendarUnit
++  SwiftName: NSCalendar.Unit
++- Name: NSNumberFormatterStyle
++  SwiftName: NumberFormatter.Style
++- Name: NSDateComponentsFormatterUnitsStyle
++  SwiftName: DateComponentsFormatter.UnitsStyle
++- Name: NSDateComponentsFormatterZeroFormattingBehavior
++  SwiftName: DateComponentsFormatter.ZeroFormattingBehavior
++- Name: NSPropertyListFormat
++  SwiftName: PropertyListSerialization.PropertyListFormat
++- Name: NSPropertyListMutabilityOptions
++  SwiftName: PropertyListSerialization.MutabilityOptions
++- Name: NSDateFormatterStyle
++  SwiftName: DateFormatter.Style
++- Name: NSDateIntervalFormatterStyle
++  SwiftName: DateIntervalFormatter.Style
++- Name: NSDateFormatterBehavior
++  SwiftName: DateFormatter.Behavior
++Enumerators:
++# Nesting an enum does not re-derive its cases: the importer strips the common NSNumberFormatter
++# prefix but not the trailing Style, leaving .decimalStyle rather than macOS's .decimal.
++- Name: NSNumberFormatterNoStyle
++  SwiftName: none
++- Name: NSNumberFormatterDecimalStyle
++  SwiftName: decimal
++- Name: NSNumberFormatterCurrencyStyle
++  SwiftName: currency
++- Name: NSNumberFormatterPercentStyle
++  SwiftName: percent
++- Name: NSNumberFormatterScientificStyle
++  SwiftName: scientific
++- Name: NSNumberFormatterSpellOutStyle
++  SwiftName: spellOut
++# The importer strips only NS from these, leaving .RoundPlain and .CalculationNoError.
++- Name: NSRoundPlain
++  SwiftName: plain
++- Name: NSRoundDown
++  SwiftName: down
++- Name: NSRoundUp
++  SwiftName: up
++- Name: NSRoundBankers
++  SwiftName: bankers
++- Name: NSCalculationNoError
++  SwiftName: noError
++- Name: NSCalculationLossOfPrecision
++  SwiftName: lossOfPrecision
++- Name: NSCalculationUnderflow
++  SwiftName: underflow
++- Name: NSCalculationOverflow
++  SwiftName: overflow
++- Name: NSCalculationDivideByZero
++  SwiftName: divideByZero
++- Name: NSPropertyListOpenStepFormat
++  SwiftName: openStep
++- Name: NSPropertyListXMLFormat_v1_0
++  SwiftName: xml
++- Name: NSPropertyListBinaryFormat_v1_0
++  SwiftName: binary
++# The importer keeps the trailing Search of each NSStringCompareOptions member (.caseInsensitiveSearch);
++# macOS spells them without it.
++- Name: NSCaseInsensitiveSearch
++  SwiftName: caseInsensitive
++- Name: NSLiteralSearch
++  SwiftName: literal
++- Name: NSBackwardsSearch
++  SwiftName: backwards
++- Name: NSAnchoredSearch
++  SwiftName: anchored
++- Name: NSNumericSearch
++  SwiftName: numeric
++- Name: NSDiacriticInsensitiveSearch
++  SwiftName: diacriticInsensitive
++- Name: NSWidthInsensitiveSearch
++  SwiftName: widthInsensitive
++- Name: NSForcedOrderingSearch
++  SwiftName: forcedOrdering
++- Name: NSRegularExpressionSearch
++  SwiftName: regularExpression
++- Name: NSDateFormatterNoStyle
++  SwiftName: none
++- Name: NSDateFormatterShortStyle
++  SwiftName: short
++- Name: NSDateFormatterMediumStyle
++  SwiftName: medium
++- Name: NSDateFormatterLongStyle
++  SwiftName: long
++- Name: NSDateFormatterFullStyle
++  SwiftName: full
++- Name: NSDateIntervalFormatterNoStyle
++  SwiftName: none
++- Name: NSDateIntervalFormatterShortStyle
++  SwiftName: short
++- Name: NSDateIntervalFormatterMediumStyle
++  SwiftName: medium
++- Name: NSDateIntervalFormatterLongStyle
++  SwiftName: long
++- Name: NSDateIntervalFormatterFullStyle
++  SwiftName: full
++- Name: NSDateFormatterBehaviorDefault
++  SwiftName: default
++- Name: NSDateFormatterBehavior10_4
++  SwiftName: behavior10_4
++Globals:
++- Name: NSDefaultRunLoopMode
++  SwiftName: RunLoop.Mode.default
++- Name: NSRunLoopCommonModes
++  SwiftName: RunLoop.Mode.common
++- Name: NSProcessInfoThermalStateDidChangeNotification
++  SwiftName: ProcessInfo.thermalStateDidChangeNotification
+diff --git a/include/Foundation/NSBundle.h b/include/Foundation/NSBundle.h
+index d06eaaa7b237978d86983c3afd0b843f3fe8cd62..442ffdb662585c0c3698b2f6e48a0aa37158064b 100644
+--- a/include/Foundation/NSBundle.h
++++ b/include/Foundation/NSBundle.h
+@@ -1,4 +1,5 @@
+ #import <Foundation/NSObject.h>
++#import <Foundation/NSArray.h>
+ 
+ enum {
+     NSBundleExecutableArchitectureI386   = 0x00000007,
+@@ -21,7 +22,7 @@ typedef struct __CFBundle *CFBundleRef;
+     Class _principalClass;
+ }
+ 
+-+ (NSBundle *)mainBundle;
++@property (class, readonly, retain) NSBundle * _Nonnull mainBundle;
+ + (NSBundle *)bundleWithPath:(NSString *)path;
+ + (NSBundle *)bundleWithURL:(NSURL *)url;
+ + (NSBundle *)bundleForClass:(Class)aClass;
+@@ -35,7 +36,7 @@ typedef struct __CFBundle *CFBundleRef;
+ - (BOOL)unload;
+ - (BOOL)preflightAndReturnError:(NSError **)error;
+ - (BOOL)loadAndReturnError:(NSError **)error;
+-- (NSURL *)bundleURL;
++@property (readonly, retain) NSURL *bundleURL;
+ - (NSURL *)resourceURL;
+ - (NSURL *)executableURL;
+ - (NSURL *)URLForAuxiliaryExecutable:(NSString *)executableName;
+@@ -44,7 +45,7 @@ typedef struct __CFBundle *CFBundleRef;
+ - (NSURL *)sharedSupportURL;
+ - (NSURL *)builtInPlugInsURL;
+ - (NSURL *)appStoreReceiptURL;
+-- (NSString *)bundlePath;
++@property (readonly, retain) NSString *bundlePath;
+ - (NSString *)resourcePath;
+ - (NSString *)executablePath;
+ - (NSString *)pathForAuxiliaryExecutable:(NSString *)executableName;
+@@ -67,17 +68,17 @@ typedef struct __CFBundle *CFBundleRef;
+ - (NSArray *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)subpath;
+ - (NSArray *)pathsForResourcesOfType:(NSString *)ext inDirectory:(NSString *)subpath forLocalization:(NSString *)localizationName;
+ - (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)tableName NS_FORMAT_ARGUMENT(1);
+-- (NSString *)bundleIdentifier;
++@property (readonly, retain) NSString *bundleIdentifier;
+ - (NSDictionary *)infoDictionary;
+ - (NSDictionary *)localizedInfoDictionary;
+ - (id)objectForInfoDictionaryKey:(NSString *)key;
+ - (Class)classNamed:(NSString *)className;
+ - (Class)principalClass;
+ - (NSArray *)localizations;
+-- (NSArray *)preferredLocalizations;
++@property (readonly, copy) NSArray<NSString *> *preferredLocalizations;
+ - (NSString *)developmentLocalization;
+-+ (NSArray *)preferredLocalizationsFromArray:(NSArray *)localizationsArray;
+-+ (NSArray *)preferredLocalizationsFromArray:(NSArray *)localizationsArray forPreferences:(NSArray *)preferencesArray;
+++ (NSArray<NSString *> *)preferredLocalizationsFromArray:(NSArray<NSString *> *)localizationsArray;
+++ (NSArray<NSString *> *)preferredLocalizationsFromArray:(NSArray<NSString *> *)localizationsArray forPreferences:(NSArray<NSString *> *)preferencesArray;
+ - (NSArray *)executableArchitectures;
+ 
+ @end
+diff --git a/include/Foundation/NSRunLoop.h b/include/Foundation/NSRunLoop.h
+index 2a2e635c69019958d2ba4a21c4a13b80b45db9fc..ff2bb8236065b671809a384371bfedab061a769f 100644
+--- a/include/Foundation/NSRunLoop.h
++++ b/include/Foundation/NSRunLoop.h
+@@ -2,9 +2,11 @@
+ #import <Foundation/NSDate.h>
+ #import <CoreFoundation/CFRunLoop.h>
+ 
+-@class NSTimer, NSPort, NSArray;
++@class NSTimer, NSPort, NSArray<ObjectType>;
+ 
+-typedef NSString *NSRunLoopMode;
++// NS_TYPED_EXTENSIBLE_ENUM as in the macOS SDK. Without the wrapper this is a plain String
++// typealias in Swift, so the nested RunLoop.Mode has nowhere to carry .default and .common.
++typedef NSString *NSRunLoopMode NS_TYPED_EXTENSIBLE_ENUM;
+ 
+ FOUNDATION_EXPORT const NSRunLoopMode NSDefaultRunLoopMode;
+ FOUNDATION_EXPORT const NSRunLoopMode NSRunLoopCommonModes;
+@@ -23,11 +25,12 @@ FOUNDATION_EXPORT const NSRunLoopMode NSRunLoopCommonModes;
+ 
+ @interface NSRunLoop (NSRunLoop)
+ 
+-+ (NSRunLoop *)currentRunLoop;
+-+ (NSRunLoop *)mainRunLoop;
++@property (class, readonly, retain) NSRunLoop * _Nonnull currentRunLoop;
++@property (class, readonly, retain) NSRunLoop * _Nonnull mainRunLoop;
+ 
+-- (NSRunLoopMode) currentMode;
+-- (CFRunLoopRef) getCFRunLoop;
++@property (readonly, copy) NSRunLoopMode _Nullable currentMode;
++// NSRunLoop owns this run loop; callers receive a borrowed reference.
++- (CFRunLoopRef) getCFRunLoop CF_RETURNS_NOT_RETAINED;
+ 
+ - (void) addTimer: (NSTimer *) timer forMode: (NSRunLoopMode) mode;
+ 
+@@ -44,7 +47,7 @@ FOUNDATION_EXPORT const NSRunLoopMode NSRunLoopCommonModes;
+ - (void) run;
+ 
+ - (void) runUntilDate: (NSDate *) limitDate;
+-- (BOOL) runMode: (NSRunLoopMode) mode beforeDate: (NSDate *) limitDate;
++- (BOOL) runMode: (NSRunLoopMode _Nonnull) mode beforeDate: (NSDate * _Nonnull) limitDate NS_SWIFT_NAME(run(mode:before:));
+ 
+ @end
+ 
+@@ -62,5 +65,7 @@ FOUNDATION_EXPORT const NSRunLoopMode NSRunLoopCommonModes;
+ - (void)performSelector:(SEL)aSelector target:(id)target argument:(id)arg order:(NSUInteger)order modes:(NSArray *)modes;
+ - (void)cancelPerformSelector:(SEL)aSelector target:(id)target argument:(id)arg;
+ - (void)cancelPerformSelectorsWithTarget:(id)target;
++- (void)performInModes:(NSArray<NSRunLoopMode> * _Nonnull)modes block:(void (^ _Nonnull)(void))block;
++- (void)performBlock:(void (^ _Nonnull)(void))block;
+ 
+ @end
+diff --git a/include/Foundation/NSThread.h b/include/Foundation/NSThread.h
+index 3d89327b914a231de308c8f9acdf950f6af6d211..f23d0b7c789ec1bd5719e6c19f11ead6c5070862 100644
+--- a/include/Foundation/NSThread.h
++++ b/include/Foundation/NSThread.h
+@@ -43,7 +43,7 @@ typedef enum {
+ 
+ @property NSQualityOfService qualityOfService;
+ 
+-+ (NSThread *)currentThread;
++@property (class, readonly, retain) NSThread *currentThread;
+ + (void)detachNewThreadSelector:(SEL)selector toTarget:(id)target withObject:(id)argument;
+ + (BOOL)isMultiThreaded;
+ + (void)sleepUntilDate:(NSDate *)date;
+@@ -53,8 +53,8 @@ typedef enum {
+ + (BOOL)setThreadPriority:(double)p;
+ + (NSArray *)callStackReturnAddresses;
+ + (NSArray *)callStackSymbols;
+-+ (BOOL)isMainThread;
+-+ (NSThread *)mainThread;
++@property (class, readonly) BOOL isMainThread;
++@property (class, readonly, retain) NSThread *mainThread;
+ - (id)init;
+ - (id)initWithTarget:(id)target selector:(SEL)selector object:(id)argument;
+ - (NSMutableDictionary *)threadDictionary;
+@@ -64,7 +64,7 @@ typedef enum {
+ - (NSString *)name;
+ - (NSUInteger)stackSize;
+ - (void)setStackSize:(NSUInteger)s;
+-- (BOOL)isMainThread;
++@property (readonly) BOOL isMainThread;
+ - (BOOL)isExecuting;
+ - (BOOL)isFinished;
+ - (BOOL)isCancelled;
+diff --git a/include/Foundation/NSUserDefaults.h b/include/Foundation/NSUserDefaults.h
+index e80a8c2d062055cc8e19e8a26f145651d28964b3..5a7af6e230aa90cbb1b47258a283f5ec796456ed 100644
+--- a/include/Foundation/NSUserDefaults.h
++++ b/include/Foundation/NSUserDefaults.h
+@@ -27,7 +27,7 @@ FOUNDATION_EXPORT NSString * const NSUserDefaultsDidChangeNotification;
+ 
+ @interface NSUserDefaults (NSUserDefaults)
+ 
+-+ (NSUserDefaults *)standardUserDefaults;
++@property (class, readonly, retain) NSUserDefaults *standardUserDefaults;
+ + (void)resetStandardUserDefaults;
+ 
+ - (id)init;
+diff --git a/include/Foundation/NSScanner.h b/include/Foundation/NSScanner.h
+index a11d39dfa6008085fc4ab01e177fd7ec80786698..b0a43a2c989b085c5c873409390a8bb7c452b3b2 100644
+--- a/include/Foundation/NSScanner.h
++++ b/include/Foundation/NSScanner.h
+@@ -2,24 +2,26 @@
+ 
+ @class NSString, NSCharacterSet, NSDictionary;
+ 
++NS_ASSUME_NONNULL_BEGIN
++
+ @interface NSScanner : NSObject <NSCopying>
+ 
+-- (NSString *)string;
+-- (NSUInteger)scanLocation;
+-- (void)setScanLocation:(NSUInteger)pos;
+-- (void)setCharactersToBeSkipped:(NSCharacterSet *)set;
+-- (void)setCaseSensitive:(BOOL)flag;
+-- (void)setLocale:(id)locale;
++@property (readonly, copy) NSString *string;
++@property NSUInteger scanLocation;
++@property (nullable, copy) NSCharacterSet *charactersToBeSkipped;
++@property BOOL caseSensitive;
++@property (nullable, retain) id locale;
++
++- (instancetype)initWithString:(NSString *)string;
+ 
+ @end
+ 
++NS_ASSUME_NONNULL_END
++
+ @interface NSScanner (NSExtendedScanner)
+ 
+ + (id)scannerWithString:(NSString *)string;
+ + (id)localizedScannerWithString:(NSString *)string;
+-- (NSCharacterSet *)charactersToBeSkipped;
+-- (BOOL)caseSensitive;
+-- (id)locale;
+ - (BOOL)scanInt:(int *)value;
+ - (BOOL)scanInteger:(NSInteger *)value;
+ - (BOOL)scanHexLongLong:(unsigned long long *)result;
+@@ -33,7 +35,6 @@
+ - (BOOL)scanCharactersFromSet:(NSCharacterSet *)set intoString:(NSString **)value;
+ - (BOOL)scanUpToString:(NSString *)string intoString:(NSString **)value;
+ - (BOOL)scanUpToCharactersFromSet:(NSCharacterSet *)set intoString:(NSString **)value;
+-- (BOOL)isAtEnd;
+-- (id)initWithString:(NSString *)string;
++@property (getter=isAtEnd, readonly) BOOL atEnd;
+ 
+ @end
+diff --git a/include/Foundation/NSObjCRuntime.h b/include/Foundation/NSObjCRuntime.h
+index 7ad90eaa031edf85a918331eede8fcd01f349847..4fa182457eb337641b84b2035b6a985c86fd6595 100644
+--- a/include/Foundation/NSObjCRuntime.h
++++ b/include/Foundation/NSObjCRuntime.h
+@@ -247,12 +247,23 @@
+ #define NS_TYPED_ENUM _NS_TYPED_ENUM
+ #define NS_TYPED_EXTENSIBLE_ENUM _NS_TYPED_EXTENSIBLE_ENUM
+ 
++// flag_enum is what tells the Clang importer an enum is a bit-flag set, so Swift sees the type as an
++// OptionSet rather than a plain raw-value struct. CFAvailability.h already applies both attributes in
++// __CF_OPTIONS_ATTRIBUTES; NS_OPTIONS was the one that did not.
++#if __has_attribute(enum_extensibility)
++#define __NS_ENUM_ATTRIBUTES __attribute__((enum_extensibility(open)))
++#define __NS_OPTIONS_ATTRIBUTES __attribute__((flag_enum,enum_extensibility(open)))
++#else
++#define __NS_ENUM_ATTRIBUTES
++#define __NS_OPTIONS_ATTRIBUTES
++#endif
++
+ #if (__cplusplus && __cplusplus >= 201103L && (__has_extension(cxx_strong_enums) || __has_feature(objc_fixed_enum))) || (!__cplusplus && __has_feature(objc_fixed_enum))
+-#define NS_ENUM(_type, _name) enum _name : _type _name; enum _name : _type
++#define NS_ENUM(_type, _name) enum __NS_ENUM_ATTRIBUTES _name : _type _name; enum _name : _type
+ #if (__cplusplus)
+-#define NS_OPTIONS(_type, _name) _type _name; enum : _type
++#define NS_OPTIONS(_type, _name) _type _name; enum __NS_OPTIONS_ATTRIBUTES : _type
+ #else
+-#define NS_OPTIONS(_type, _name) enum _name : _type _name; enum _name : _type
++#define NS_OPTIONS(_type, _name) enum __NS_OPTIONS_ATTRIBUTES _name : _type _name; enum _name : _type
+ #endif
+ #else
+ #define NS_ENUM(_type, _name) _type _name; enum
+diff --git a/include/Foundation/NSKeyValueObserving.h b/include/Foundation/NSKeyValueObserving.h
+index 251e5db88bd9d591ad401ed823aac9198792d1af..76da96d5e27e3e78023371c6a7bccd5f51707f8c 100644
+--- a/include/Foundation/NSKeyValueObserving.h
++++ b/include/Foundation/NSKeyValueObserving.h
+@@ -3,6 +3,7 @@
+ #import <Foundation/NSSet.h>
+ 
+ @class NSIndexSet, NSString;
++@class NSDictionary<KeyType, ObjectType>;
+ 
+ typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
+     NSKeyValueObservingOptionNew     = 0x01,
+@@ -25,15 +26,17 @@ typedef NS_OPTIONS(NSUInteger, NSKeyValueSetMutationKind) {
+     NSKeyValueSetSetMutation       = 4
+ };
+ 
+-FOUNDATION_EXPORT NSString *const NSKeyValueChangeKindKey;
+-FOUNDATION_EXPORT NSString *const NSKeyValueChangeNewKey;
+-FOUNDATION_EXPORT NSString *const NSKeyValueChangeOldKey;
+-FOUNDATION_EXPORT NSString *const NSKeyValueChangeIndexesKey;
+-FOUNDATION_EXPORT NSString *const NSKeyValueChangeNotificationIsPriorKey;
++typedef NSString *NSKeyValueChangeKey NS_STRING_ENUM;
++
++FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeKindKey;
++FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeNewKey;
++FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeOldKey;
++FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeIndexesKey;
++FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorKey;
+ 
+ @interface NSObject (NSKeyValueObserving)
+ 
+-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context;
++- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey, id> *)change context:(void *)context;
+ 
+ @end
+ 
+diff --git a/include/Foundation/NSValue.h b/include/Foundation/NSValue.h
+index b605990847088489ecd9f5ad459470529fe5c849..06e9c56c042737c56435e1b4f05b6e2e75e585a8 100644
+--- a/include/Foundation/NSValue.h
++++ b/include/Foundation/NSValue.h
+@@ -5,7 +5,7 @@
+ @interface NSValue : NSObject <NSCopying, NSSecureCoding>
+ 
+ - (void)getValue:(void *)value;
+-- (const char *)objCType NS_RETURNS_INNER_POINTER;
++@property (readonly) const char *objCType NS_RETURNS_INNER_POINTER;
+ 
+ @end
+ 
+@@ -29,22 +29,22 @@
+ 
+ @interface NSNumber : NSValue
+ 
+-- (char)charValue;
+-- (unsigned char)unsignedCharValue;
+-- (short)shortValue;
+-- (unsigned short)unsignedShortValue;
+-- (int)intValue;
+-- (unsigned int)unsignedIntValue;
+-- (long)longValue;
+-- (unsigned long)unsignedLongValue;
+-- (long long)longLongValue;
+-- (unsigned long long)unsignedLongLongValue;
+-- (float)floatValue;
+-- (double)doubleValue;
+-- (BOOL)boolValue;
+-- (NSInteger)integerValue;
+-- (NSUInteger)unsignedIntegerValue;
+-- (NSString *)stringValue;
++@property (readonly) char charValue;
++@property (readonly) unsigned char unsignedCharValue;
++@property (readonly) short shortValue;
++@property (readonly) unsigned short unsignedShortValue;
++@property (readonly) int intValue;
++@property (readonly) unsigned int unsignedIntValue;
++@property (readonly) long longValue;
++@property (readonly) unsigned long unsignedLongValue;
++@property (readonly) long long longLongValue;
++@property (readonly) unsigned long long unsignedLongLongValue;
++@property (readonly) float floatValue;
++@property (readonly) double doubleValue;
++@property (readonly) BOOL boolValue;
++@property (readonly) NSInteger integerValue;
++@property (readonly) NSUInteger unsignedIntegerValue;
++@property (readonly, copy) NSString *stringValue;
+ - (NSComparisonResult)compare:(NSNumber *)other;
+ - (BOOL)isEqualToNumber:(NSNumber *)other;
+ - (NSString *)descriptionWithLocale:(id)locale;
+diff --git a/include/Foundation/Foundation.h b/include/Foundation/Foundation.h
+index 66c8f86ff88b0e0dedcd7873279d6a4c8870f6de..4bc2ed204cc7bf1b9a5ca7aeebb87d4a730d60ce 100644
+--- a/include/Foundation/Foundation.h
++++ b/include/Foundation/Foundation.h
+@@ -35,6 +35,7 @@
+ #import <Foundation/NSLocale.h>
+ #import <Foundation/NSLock.h>
+ #import <Foundation/NSMapTable.h>
++#import <Foundation/NSMeasurement.h>
+ #import <Foundation/NSMeasurementFormatter.h>
+ #import <Foundation/NSMethodSignature.h>
+ #import <Foundation/NSNotification.h>
+@@ -48,6 +49,7 @@
+ #import <Foundation/NSPathUtilities.h>
+ #import <Foundation/NSPointerArray.h>
+ #import <Foundation/NSPointerFunctions.h>
++#import <Foundation/NSPersonNameComponents.h>
+ #import <Foundation/NSPort.h>
+ #import <Foundation/NSProcessInfo.h>
+ #import <Foundation/NSPropertyList.h>
+@@ -76,6 +78,7 @@
+ #import <Foundation/NSURLProtocol.h>
+ #import <Foundation/NSURLRequest.h>
+ #import <Foundation/NSURLResponse.h>
++#import <Foundation/NSUnit.h>
+ #import <Foundation/NSUserDefaults.h>
+ #import <Foundation/NSValue.h>
+ #import <Foundation/NSValueTransformer.h>
+diff --git a/src/NSAttributedString.m b/src/NSAttributedString.m
+index a532986b2bf291df18392250391ac3308503b673..2efca3e46d2c6d363a0a05433c6ef1bd5c52f6bc 100644
+--- a/src/NSAttributedString.m
++++ b/src/NSAttributedString.m
+@@ -11,6 +11,11 @@
+ #import <Foundation/NSPortCoder.h>
+ #import <dispatch/dispatch.h>
+ 
++// The keys are stored in archives and AttributedString encodings, so they must match macOS.
++// Sources: swift-foundation's LanguageIdentifierAttribute.name; OpenSwiftUI's non-Darwin shim.
++NSAttributedStringKey const NSInlinePresentationIntentAttributeName = @"NSInlinePresentationIntent";
++NSAttributedStringKey const NSLanguageIdentifierAttributeName = @"NSLanguage";
++
+ @implementation NSAttributedString
+ 
+ @end
+@@ -100,7 +105,7 @@ OBJC_PROTOCOL_IMPL_POP
+     return obj;
+ }
+ 
+-- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(NSDictionary *attrs, NSRange range, BOOL *stop))block
++- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(NSDictionary<NSAttributedStringKey, id> * _Nonnull attrs, NSRange range, BOOL *stop))block
+ {
+     if ((uint64_t)enumerationRange.location + enumerationRange.length > [self length])
+     {
+diff --git a/include/Foundation/NSPersonNameComponents.h b/include/Foundation/NSPersonNameComponents.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e45c2ca19922699d9f0be28f1ce8948e3c882eb
+--- /dev/null
++++ b/include/Foundation/NSPersonNameComponents.h
+@@ -0,0 +1,47 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Team
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/NSObject.h>
++
++@class NSString;
++
++NS_ASSUME_NONNULL_BEGIN
++
++@interface NSPersonNameComponents : NSObject <NSCopying, NSSecureCoding>
++{
++    NSString *_namePrefix;
++    NSString *_givenName;
++    NSString *_middleName;
++    NSString *_familyName;
++    NSString *_nameSuffix;
++    NSString *_nickname;
++    NSPersonNameComponents *_phoneticRepresentation;
++}
++
++@property (copy, nullable) NSString *namePrefix;
++@property (copy, nullable) NSString *givenName;
++@property (copy, nullable) NSString *middleName;
++@property (copy, nullable) NSString *familyName;
++@property (copy, nullable) NSString *nameSuffix;
++@property (copy, nullable) NSString *nickname;
++@property (copy, nullable) NSPersonNameComponents *phoneticRepresentation;
++
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/src/NSPersonNameComponents.m b/src/NSPersonNameComponents.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b659fef09f4c999b4a692b8c5eff7dc75dcb22e
+--- /dev/null
++++ b/src/NSPersonNameComponents.m
+@@ -0,0 +1,203 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Team
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/NSPersonNameComponents.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSString.h>
++
++// Keyed archives store the components inside a separate holder object under the key
++// "NS.nameComponentsPrivate"; the root object itself carries no other keys. The holder writes all seven
++// values, with nil encoded as the archive's null reference.
++// Evidence: black-box observation on macOS 27 (tier 2), keyed archive dumped with plutil, probe
++// vd-upstream/mac-probes/v217-personname.m. Test: nspersonnamecomponents.m (test_quirk_archive_layout).
++@interface _NSPersonNameComponentsData : NSObject <NSSecureCoding>
++{
++    @public
++    NSString *_namePrefix;
++    NSString *_givenName;
++    NSString *_middleName;
++    NSString *_familyName;
++    NSString *_nameSuffix;
++    NSString *_nickname;
++    NSPersonNameComponents *_phoneticRepresentation;
++}
++@end
++
++@implementation _NSPersonNameComponentsData
++
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (void)dealloc
++{
++    [_namePrefix release];
++    [_givenName release];
++    [_middleName release];
++    [_familyName release];
++    [_nameSuffix release];
++    [_nickname release];
++    [_phoneticRepresentation release];
++    [super dealloc];
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    self = [super init];
++    if (self != nil)
++    {
++        _namePrefix = [[coder decodeObjectOfClass:[NSString class] forKey:@"NS.namePrefix"] copy];
++        _givenName = [[coder decodeObjectOfClass:[NSString class] forKey:@"NS.givenName"] copy];
++        _middleName = [[coder decodeObjectOfClass:[NSString class] forKey:@"NS.middleName"] copy];
++        _familyName = [[coder decodeObjectOfClass:[NSString class] forKey:@"NS.familyName"] copy];
++        _nameSuffix = [[coder decodeObjectOfClass:[NSString class] forKey:@"NS.nameSuffix"] copy];
++        _nickname = [[coder decodeObjectOfClass:[NSString class] forKey:@"NS.nickname"] copy];
++        _phoneticRepresentation = [[coder decodeObjectOfClass:[NSPersonNameComponents class] forKey:@"NS.phoneticRepresentation"] copy];
++    }
++    return self;
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeObject:_familyName forKey:@"NS.familyName"];
++    [coder encodeObject:_givenName forKey:@"NS.givenName"];
++    [coder encodeObject:_middleName forKey:@"NS.middleName"];
++    [coder encodeObject:_namePrefix forKey:@"NS.namePrefix"];
++    [coder encodeObject:_nameSuffix forKey:@"NS.nameSuffix"];
++    [coder encodeObject:_nickname forKey:@"NS.nickname"];
++    [coder encodeObject:_phoneticRepresentation forKey:@"NS.phoneticRepresentation"];
++}
++
++@end
++
++@implementation NSPersonNameComponents
++
++@synthesize namePrefix = _namePrefix;
++@synthesize givenName = _givenName;
++@synthesize middleName = _middleName;
++@synthesize familyName = _familyName;
++@synthesize nameSuffix = _nameSuffix;
++@synthesize nickname = _nickname;
++@synthesize phoneticRepresentation = _phoneticRepresentation;
++
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (void)dealloc
++{
++    [_namePrefix release];
++    [_givenName release];
++    [_middleName release];
++    [_familyName release];
++    [_nameSuffix release];
++    [_nickname release];
++    [_phoneticRepresentation release];
++    [super dealloc];
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    self = [super init];
++    if (self != nil)
++    {
++        _NSPersonNameComponentsData *data = [coder decodeObjectOfClass:[_NSPersonNameComponentsData class] forKey:@"NS.nameComponentsPrivate"];
++        if (data != nil)
++        {
++            _namePrefix = [data->_namePrefix copy];
++            _givenName = [data->_givenName copy];
++            _middleName = [data->_middleName copy];
++            _familyName = [data->_familyName copy];
++            _nameSuffix = [data->_nameSuffix copy];
++            _nickname = [data->_nickname copy];
++            _phoneticRepresentation = [data->_phoneticRepresentation copy];
++        }
++    }
++    return self;
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    _NSPersonNameComponentsData *data = [[_NSPersonNameComponentsData alloc] init];
++    data->_namePrefix = [_namePrefix retain];
++    data->_givenName = [_givenName retain];
++    data->_middleName = [_middleName retain];
++    data->_familyName = [_familyName retain];
++    data->_nameSuffix = [_nameSuffix retain];
++    data->_nickname = [_nickname retain];
++    data->_phoneticRepresentation = [_phoneticRepresentation retain];
++    [coder encodeObject:data forKey:@"NS.nameComponentsPrivate"];
++    [data release];
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    NSPersonNameComponents *copy = [[[self class] allocWithZone:zone] init];
++    copy->_namePrefix = [_namePrefix copy];
++    copy->_givenName = [_givenName copy];
++    copy->_middleName = [_middleName copy];
++    copy->_familyName = [_familyName copy];
++    copy->_nameSuffix = [_nameSuffix copy];
++    copy->_nickname = [_nickname copy];
++    copy->_phoneticRepresentation = [_phoneticRepresentation copy];
++    return copy;
++}
++
++static BOOL equalOrBothNil(id a, id b)
++{
++    return a == b || [a isEqual:b];
++}
++
++- (BOOL)isEqual:(id)other
++{
++    if (self == other)
++    {
++        return YES;
++    }
++    if (![other isKindOfClass:[NSPersonNameComponents class]])
++    {
++        return NO;
++    }
++    NSPersonNameComponents *components = other;
++    return equalOrBothNil(_namePrefix, components->_namePrefix)
++        && equalOrBothNil(_givenName, components->_givenName)
++        && equalOrBothNil(_middleName, components->_middleName)
++        && equalOrBothNil(_familyName, components->_familyName)
++        && equalOrBothNil(_nameSuffix, components->_nameSuffix)
++        && equalOrBothNil(_nickname, components->_nickname)
++        && equalOrBothNil(_phoneticRepresentation, components->_phoneticRepresentation);
++}
++
++- (NSUInteger)hash
++{
++    return [_givenName hash] ^ ([_familyName hash] << 1) ^ ([_middleName hash] << 2) ^ ([_nickname hash] << 3);
++}
++
++// QUIRK: the description lists the seven values in this order and format, with no comma before the phonetic
++// representation. Evidence: black-box observation on macOS 27 (tier 2), probe
++// vd-upstream/mac-probes/v217-personname.m. Test: nspersonnamecomponents.m (test_quirk_description_format).
++- (NSString *)description
++{
++    return [NSString stringWithFormat:@"<%@: %p> {givenName = %@, familyName = %@, middleName = %@, namePrefix = %@, nameSuffix = %@, nickname = %@ phoneticRepresentation = %@ }",
++        [self class], self, _givenName, _familyName, _middleName, _namePrefix, _nameSuffix, _nickname, _phoneticRepresentation];
++}
++
++@end
+diff --git a/include/Foundation/NSDimension.h b/include/Foundation/NSDimension.h
+index ff6e76b4a777fbc4798d91fc8c4c9902d0ea15f8..e63fbaf9cf9e9ac7b8b1e2fa2044ba3e42a19502 100644
+--- a/include/Foundation/NSDimension.h
++++ b/include/Foundation/NSDimension.h
+@@ -1,5 +1 @@
+ #import <Foundation/NSUnit.h>
+-
+-@interface NSDimension : NSUnit
+-
+-@end
+diff --git a/include/Foundation/NSMeasurement.h b/include/Foundation/NSMeasurement.h
+index e8cb7272eb3c175b1ee8eb329ed9f1d42223d3ef..cd72f33970706c071be3e248b9f68ac3fc0ae373 100644
+--- a/include/Foundation/NSMeasurement.h
++++ b/include/Foundation/NSMeasurement.h
+@@ -1,5 +1,50 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
+ #import <Foundation/NSObject.h>
++#import <Foundation/NSUnit.h>
++
++NS_ASSUME_NONNULL_BEGIN
+ 
+-@interface NSMeasurement<__covariant UnitType> : NSObject
++@interface NSMeasurement<__covariant UnitType : NSUnit *> : NSObject <NSCopying, NSSecureCoding>
++{
++    UnitType _unit;
++    double _doubleValue;
++}
++
++@property (readonly, copy) UnitType unit;
++@property (readonly) double doubleValue;
++
+++ (instancetype)new NS_UNAVAILABLE;
++- (instancetype)init NS_UNAVAILABLE;
++- (instancetype)initWithDoubleValue:(double)doubleValue unit:(UnitType)unit NS_DESIGNATED_INITIALIZER;
++
++// YES if the unit is of the same dimension as the measurement's.
++- (BOOL)canBeConvertedToUnit:(NSUnit *)unit;
++// Raises NSInvalidArgumentException if the unit cannot be converted to.
++- (NSMeasurement *)measurementByConvertingToUnit:(NSUnit *)unit;
++
++// With the same unit the result has it; otherwise both are converted to the base unit of the
++// dimension. Raises NSInvalidArgumentException for units of different dimensions.
++- (NSMeasurement<UnitType> *)measurementByAddingMeasurement:(NSMeasurement<UnitType> *)measurement;
++- (NSMeasurement<UnitType> *)measurementBySubtractingMeasurement:(NSMeasurement<UnitType> *)measurement;
+ 
+ @end
++
++NS_ASSUME_NONNULL_END
+diff --git a/include/Foundation/NSUnit.h b/include/Foundation/NSUnit.h
+index 7d884334c4df0d0bde46bf74a7e7dd0b6ec34f3f..a472e57831d6b8abd6fa79b8dc27ab915b8175d2 100644
+--- a/include/Foundation/NSUnit.h
++++ b/include/Foundation/NSUnit.h
+@@ -1,5 +1,348 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
+ #import <Foundation/NSObject.h>
++#import <Foundation/NSCoder.h>
++
++#import <Foundation/NSString.h>
++
++NS_ASSUME_NONNULL_BEGIN
++
++// How a unit's values relate to the base unit of its dimension.
++@interface NSUnitConverter : NSObject
++
++- (double)baseUnitValueFromValue:(double)value;
++- (double)valueFromBaseUnitValue:(double)baseUnitValue;
++
++@end
++
++// baseValue = value * coefficient + constant
++@interface NSUnitConverterLinear : NSUnitConverter <NSSecureCoding>
++{
++    double _coefficient;
++    double _constant;
++}
++
++@property (readonly) double coefficient;
++@property (readonly) double constant;
++
++- (instancetype)initWithCoefficient:(double)coefficient;
++- (instancetype)initWithCoefficient:(double)coefficient constant:(double)constant;
++
++@end
++
++@interface NSUnit : NSObject <NSCopying, NSSecureCoding>
++{
++    NSString *_symbol;
++}
++
++@property (readonly, copy) NSString *symbol;
+ 
+-@interface NSUnit : NSObject
+++ (instancetype)new NS_UNAVAILABLE;
++- (instancetype)init NS_UNAVAILABLE;
++- (instancetype)initWithSymbol:(NSString *)symbol NS_DESIGNATED_INITIALIZER;
+ 
+ @end
++
++// A unit of a physical dimension; the units of one dimension are the instances of one subclass.
++@interface NSDimension : NSUnit
++{
++    NSUnitConverter *_converter;
++}
++
++@property (readonly, copy) NSUnitConverter *converter;
++
++- (instancetype)initWithSymbol:(NSString *)symbol converter:(NSUnitConverter *)converter;
++
++// The unit all the others of the dimension are converted through; subclasses override it.
+++ (instancetype)baseUnit;
++
++@end
++
++@interface NSUnitAcceleration : NSDimension
++@property (class, readonly, copy) NSUnitAcceleration *metersPerSecondSquared;
++@property (class, readonly, copy) NSUnitAcceleration *gravity;
++@end
++
++@interface NSUnitAngle : NSDimension
++@property (class, readonly, copy) NSUnitAngle *degrees;
++@property (class, readonly, copy) NSUnitAngle *arcMinutes;
++@property (class, readonly, copy) NSUnitAngle *arcSeconds;
++@property (class, readonly, copy) NSUnitAngle *radians;
++@property (class, readonly, copy) NSUnitAngle *gradians;
++@property (class, readonly, copy) NSUnitAngle *revolutions;
++@end
++
++@interface NSUnitArea : NSDimension
++@property (class, readonly, copy) NSUnitArea *squareMegameters;
++@property (class, readonly, copy) NSUnitArea *squareKilometers;
++@property (class, readonly, copy) NSUnitArea *squareMeters;
++@property (class, readonly, copy) NSUnitArea *squareCentimeters;
++@property (class, readonly, copy) NSUnitArea *squareMillimeters;
++@property (class, readonly, copy) NSUnitArea *squareMicrometers;
++@property (class, readonly, copy) NSUnitArea *squareNanometers;
++@property (class, readonly, copy) NSUnitArea *squareInches;
++@property (class, readonly, copy) NSUnitArea *squareFeet;
++@property (class, readonly, copy) NSUnitArea *squareYards;
++@property (class, readonly, copy) NSUnitArea *squareMiles;
++@property (class, readonly, copy) NSUnitArea *acres;
++@property (class, readonly, copy) NSUnitArea *ares;
++@property (class, readonly, copy) NSUnitArea *hectares;
++@end
++
++@interface NSUnitConcentrationMass : NSDimension
++@property (class, readonly, copy) NSUnitConcentrationMass *gramsPerLiter;
++@property (class, readonly, copy) NSUnitConcentrationMass *milligramsPerDeciliter;
+++ (NSUnitConcentrationMass *)millimolesPerLiterWithGramsPerMole:(double)gramsPerMole;
++@end
++
++@interface NSUnitDispersion : NSDimension
++@property (class, readonly, copy) NSUnitDispersion *partsPerMillion;
++@end
++
++@interface NSUnitDuration : NSDimension
++@property (class, readonly, copy) NSUnitDuration *picoseconds;
++@property (class, readonly, copy) NSUnitDuration *nanoseconds;
++@property (class, readonly, copy) NSUnitDuration *microseconds;
++@property (class, readonly, copy) NSUnitDuration *milliseconds;
++@property (class, readonly, copy) NSUnitDuration *seconds;
++@property (class, readonly, copy) NSUnitDuration *minutes;
++@property (class, readonly, copy) NSUnitDuration *hours;
++@end
++
++@interface NSUnitElectricCharge : NSDimension
++@property (class, readonly, copy) NSUnitElectricCharge *coulombs;
++@property (class, readonly, copy) NSUnitElectricCharge *megaampereHours;
++@property (class, readonly, copy) NSUnitElectricCharge *kiloampereHours;
++@property (class, readonly, copy) NSUnitElectricCharge *ampereHours;
++@property (class, readonly, copy) NSUnitElectricCharge *milliampereHours;
++@property (class, readonly, copy) NSUnitElectricCharge *microampereHours;
++@end
++
++@interface NSUnitElectricCurrent : NSDimension
++@property (class, readonly, copy) NSUnitElectricCurrent *megaamperes;
++@property (class, readonly, copy) NSUnitElectricCurrent *kiloamperes;
++@property (class, readonly, copy) NSUnitElectricCurrent *amperes;
++@property (class, readonly, copy) NSUnitElectricCurrent *milliamperes;
++@property (class, readonly, copy) NSUnitElectricCurrent *microamperes;
++@end
++
++@interface NSUnitElectricPotentialDifference : NSDimension
++@property (class, readonly, copy) NSUnitElectricPotentialDifference *megavolts;
++@property (class, readonly, copy) NSUnitElectricPotentialDifference *kilovolts;
++@property (class, readonly, copy) NSUnitElectricPotentialDifference *volts;
++@property (class, readonly, copy) NSUnitElectricPotentialDifference *millivolts;
++@property (class, readonly, copy) NSUnitElectricPotentialDifference *microvolts;
++@end
++
++@interface NSUnitElectricResistance : NSDimension
++@property (class, readonly, copy) NSUnitElectricResistance *megaohms;
++@property (class, readonly, copy) NSUnitElectricResistance *kiloohms;
++@property (class, readonly, copy) NSUnitElectricResistance *ohms;
++@property (class, readonly, copy) NSUnitElectricResistance *milliohms;
++@property (class, readonly, copy) NSUnitElectricResistance *microohms;
++@end
++
++@interface NSUnitEnergy : NSDimension
++@property (class, readonly, copy) NSUnitEnergy *kilojoules;
++@property (class, readonly, copy) NSUnitEnergy *joules;
++@property (class, readonly, copy) NSUnitEnergy *kilocalories;
++@property (class, readonly, copy) NSUnitEnergy *calories;
++@property (class, readonly, copy) NSUnitEnergy *kilowattHours;
++@end
++
++@interface NSUnitFrequency : NSDimension
++@property (class, readonly, copy) NSUnitFrequency *terahertz;
++@property (class, readonly, copy) NSUnitFrequency *gigahertz;
++@property (class, readonly, copy) NSUnitFrequency *megahertz;
++@property (class, readonly, copy) NSUnitFrequency *kilohertz;
++@property (class, readonly, copy) NSUnitFrequency *hertz;
++@property (class, readonly, copy) NSUnitFrequency *millihertz;
++@property (class, readonly, copy) NSUnitFrequency *microhertz;
++@property (class, readonly, copy) NSUnitFrequency *nanohertz;
++@property (class, readonly, copy) NSUnitFrequency *framesPerSecond;
++@end
++
++@interface NSUnitFuelEfficiency : NSDimension
++@property (class, readonly, copy) NSUnitFuelEfficiency *litersPer100Kilometers;
++@property (class, readonly, copy) NSUnitFuelEfficiency *milesPerImperialGallon;
++@property (class, readonly, copy) NSUnitFuelEfficiency *milesPerGallon;
++@end
++
++@interface NSUnitIlluminance : NSDimension
++@property (class, readonly, copy) NSUnitIlluminance *lux;
++@end
++
++@interface NSUnitInformationStorage : NSDimension
++@property (class, readonly, copy) NSUnitInformationStorage *bits;
++@property (class, readonly, copy) NSUnitInformationStorage *bytes;
++@property (class, readonly, copy) NSUnitInformationStorage *nibbles;
++@property (class, readonly, copy) NSUnitInformationStorage *yottabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *zettabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *exabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *petabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *terabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *gigabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *megabytes;
++@property (class, readonly, copy) NSUnitInformationStorage *kilobytes;
++@property (class, readonly, copy) NSUnitInformationStorage *yottabits;
++@property (class, readonly, copy) NSUnitInformationStorage *zettabits;
++@property (class, readonly, copy) NSUnitInformationStorage *exabits;
++@property (class, readonly, copy) NSUnitInformationStorage *petabits;
++@property (class, readonly, copy) NSUnitInformationStorage *terabits;
++@property (class, readonly, copy) NSUnitInformationStorage *gigabits;
++@property (class, readonly, copy) NSUnitInformationStorage *megabits;
++@property (class, readonly, copy) NSUnitInformationStorage *kilobits;
++@property (class, readonly, copy) NSUnitInformationStorage *yobibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *zebibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *exbibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *pebibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *tebibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *gibibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *mebibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *kibibytes;
++@property (class, readonly, copy) NSUnitInformationStorage *yobibits;
++@property (class, readonly, copy) NSUnitInformationStorage *zebibits;
++@property (class, readonly, copy) NSUnitInformationStorage *exbibits;
++@property (class, readonly, copy) NSUnitInformationStorage *pebibits;
++@property (class, readonly, copy) NSUnitInformationStorage *tebibits;
++@property (class, readonly, copy) NSUnitInformationStorage *gibibits;
++@property (class, readonly, copy) NSUnitInformationStorage *mebibits;
++@property (class, readonly, copy) NSUnitInformationStorage *kibibits;
++@end
++
++@interface NSUnitLength : NSDimension
++@property (class, readonly, copy) NSUnitLength *megameters;
++@property (class, readonly, copy) NSUnitLength *kilometers;
++@property (class, readonly, copy) NSUnitLength *hectometers;
++@property (class, readonly, copy) NSUnitLength *decameters;
++@property (class, readonly, copy) NSUnitLength *meters;
++@property (class, readonly, copy) NSUnitLength *decimeters;
++@property (class, readonly, copy) NSUnitLength *centimeters;
++@property (class, readonly, copy) NSUnitLength *millimeters;
++@property (class, readonly, copy) NSUnitLength *micrometers;
++@property (class, readonly, copy) NSUnitLength *nanometers;
++@property (class, readonly, copy) NSUnitLength *picometers;
++@property (class, readonly, copy) NSUnitLength *inches;
++@property (class, readonly, copy) NSUnitLength *feet;
++@property (class, readonly, copy) NSUnitLength *yards;
++@property (class, readonly, copy) NSUnitLength *miles;
++@property (class, readonly, copy) NSUnitLength *scandinavianMiles;
++@property (class, readonly, copy) NSUnitLength *lightyears;
++@property (class, readonly, copy) NSUnitLength *nauticalMiles;
++@property (class, readonly, copy) NSUnitLength *fathoms;
++@property (class, readonly, copy) NSUnitLength *furlongs;
++@property (class, readonly, copy) NSUnitLength *astronomicalUnits;
++@property (class, readonly, copy) NSUnitLength *parsecs;
++@end
++
++@interface NSUnitMass : NSDimension
++@property (class, readonly, copy) NSUnitMass *kilograms;
++@property (class, readonly, copy) NSUnitMass *grams;
++@property (class, readonly, copy) NSUnitMass *decigrams;
++@property (class, readonly, copy) NSUnitMass *centigrams;
++@property (class, readonly, copy) NSUnitMass *milligrams;
++@property (class, readonly, copy) NSUnitMass *micrograms;
++@property (class, readonly, copy) NSUnitMass *nanograms;
++@property (class, readonly, copy) NSUnitMass *picograms;
++@property (class, readonly, copy) NSUnitMass *ounces;
++@property (class, readonly, copy) NSUnitMass *poundsMass;
++@property (class, readonly, copy) NSUnitMass *stones;
++@property (class, readonly, copy) NSUnitMass *metricTons;
++@property (class, readonly, copy) NSUnitMass *shortTons;
++@property (class, readonly, copy) NSUnitMass *carats;
++@property (class, readonly, copy) NSUnitMass *ouncesTroy;
++@property (class, readonly, copy) NSUnitMass *slugs;
++@end
++
++@interface NSUnitPower : NSDimension
++@property (class, readonly, copy) NSUnitPower *terawatts;
++@property (class, readonly, copy) NSUnitPower *gigawatts;
++@property (class, readonly, copy) NSUnitPower *megawatts;
++@property (class, readonly, copy) NSUnitPower *kilowatts;
++@property (class, readonly, copy) NSUnitPower *watts;
++@property (class, readonly, copy) NSUnitPower *milliwatts;
++@property (class, readonly, copy) NSUnitPower *microwatts;
++@property (class, readonly, copy) NSUnitPower *nanowatts;
++@property (class, readonly, copy) NSUnitPower *picowatts;
++@property (class, readonly, copy) NSUnitPower *femtowatts;
++@property (class, readonly, copy) NSUnitPower *horsepower;
++@end
++
++@interface NSUnitPressure : NSDimension
++@property (class, readonly, copy) NSUnitPressure *newtonsPerMetersSquared;
++@property (class, readonly, copy) NSUnitPressure *gigapascals;
++@property (class, readonly, copy) NSUnitPressure *megapascals;
++@property (class, readonly, copy) NSUnitPressure *kilopascals;
++@property (class, readonly, copy) NSUnitPressure *hectopascals;
++@property (class, readonly, copy) NSUnitPressure *inchesOfMercury;
++@property (class, readonly, copy) NSUnitPressure *bars;
++@property (class, readonly, copy) NSUnitPressure *millibars;
++@property (class, readonly, copy) NSUnitPressure *millimetersOfMercury;
++@property (class, readonly, copy) NSUnitPressure *poundsForcePerSquareInch;
++@end
++
++@interface NSUnitSpeed : NSDimension
++@property (class, readonly, copy) NSUnitSpeed *metersPerSecond;
++@property (class, readonly, copy) NSUnitSpeed *kilometersPerHour;
++@property (class, readonly, copy) NSUnitSpeed *milesPerHour;
++@property (class, readonly, copy) NSUnitSpeed *knots;
++@end
++
++@interface NSUnitTemperature : NSDimension
++@property (class, readonly, copy) NSUnitTemperature *kelvin;
++@property (class, readonly, copy) NSUnitTemperature *celsius;
++@property (class, readonly, copy) NSUnitTemperature *fahrenheit;
++@end
++
++@interface NSUnitVolume : NSDimension
++@property (class, readonly, copy) NSUnitVolume *megaliters;
++@property (class, readonly, copy) NSUnitVolume *kiloliters;
++@property (class, readonly, copy) NSUnitVolume *liters;
++@property (class, readonly, copy) NSUnitVolume *deciliters;
++@property (class, readonly, copy) NSUnitVolume *centiliters;
++@property (class, readonly, copy) NSUnitVolume *milliliters;
++@property (class, readonly, copy) NSUnitVolume *cubicKilometers;
++@property (class, readonly, copy) NSUnitVolume *cubicMeters;
++@property (class, readonly, copy) NSUnitVolume *cubicDecimeters;
++@property (class, readonly, copy) NSUnitVolume *cubicCentimeters;
++@property (class, readonly, copy) NSUnitVolume *cubicMillimeters;
++@property (class, readonly, copy) NSUnitVolume *cubicInches;
++@property (class, readonly, copy) NSUnitVolume *cubicFeet;
++@property (class, readonly, copy) NSUnitVolume *cubicYards;
++@property (class, readonly, copy) NSUnitVolume *cubicMiles;
++@property (class, readonly, copy) NSUnitVolume *acreFeet;
++@property (class, readonly, copy) NSUnitVolume *bushels;
++@property (class, readonly, copy) NSUnitVolume *teaspoons;
++@property (class, readonly, copy) NSUnitVolume *tablespoons;
++@property (class, readonly, copy) NSUnitVolume *fluidOunces;
++@property (class, readonly, copy) NSUnitVolume *cups;
++@property (class, readonly, copy) NSUnitVolume *pints;
++@property (class, readonly, copy) NSUnitVolume *quarts;
++@property (class, readonly, copy) NSUnitVolume *gallons;
++@property (class, readonly, copy) NSUnitVolume *imperialTeaspoons;
++@property (class, readonly, copy) NSUnitVolume *imperialTablespoons;
++@property (class, readonly, copy) NSUnitVolume *imperialFluidOunces;
++@property (class, readonly, copy) NSUnitVolume *imperialPints;
++@property (class, readonly, copy) NSUnitVolume *imperialQuarts;
++@property (class, readonly, copy) NSUnitVolume *imperialGallons;
++@property (class, readonly, copy) NSUnitVolume *metricCups;
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/include/Foundation/NSUnitConverter.h b/include/Foundation/NSUnitConverter.h
+index 393a148e79ea2fb4b393cb8f19fe855548d20aee..e63fbaf9cf9e9ac7b8b1e2fa2044ba3e42a19502 100644
+--- a/include/Foundation/NSUnitConverter.h
++++ b/include/Foundation/NSUnitConverter.h
+@@ -1,5 +1 @@
+-#import <Foundation/NSObject.h>
+-
+-@interface NSUnitConverter : NSObject
+-
+-@end
++#import <Foundation/NSUnit.h>
+diff --git a/include/Foundation/NSUnitConverterLinear.h b/include/Foundation/NSUnitConverterLinear.h
+index 390fbb67e259c03cf7693de7b308425b16baab34..e63fbaf9cf9e9ac7b8b1e2fa2044ba3e42a19502 100644
+--- a/include/Foundation/NSUnitConverterLinear.h
++++ b/include/Foundation/NSUnitConverterLinear.h
+@@ -1,5 +1 @@
+-#import <Foundation/NSUnitConverter.h>
+-
+-@interface NSUnitConverterLinear : NSUnitConverter
+-
+-@end
++#import <Foundation/NSUnit.h>
+diff --git a/include/Foundation/NSUnitDuration.h b/include/Foundation/NSUnitDuration.h
+index 24a2e7bd2a0ed3b128175bf9276751ca07c30983..e63fbaf9cf9e9ac7b8b1e2fa2044ba3e42a19502 100644
+--- a/include/Foundation/NSUnitDuration.h
++++ b/include/Foundation/NSUnitDuration.h
+@@ -1,5 +1 @@
+-#import <Foundation/NSDimension.h>
+-
+-@interface NSUnitDuration : NSDimension
+-
+-@end
++#import <Foundation/NSUnit.h>
+diff --git a/include/Foundation/NSUnitLength.h b/include/Foundation/NSUnitLength.h
+index 19e92f17837deba70be39853a59e606a309722f4..e63fbaf9cf9e9ac7b8b1e2fa2044ba3e42a19502 100644
+--- a/include/Foundation/NSUnitLength.h
++++ b/include/Foundation/NSUnitLength.h
+@@ -1,5 +1 @@
+-#import <Foundation/NSDimension.h>
+-
+-@interface NSUnitLength : NSDimension
+-
+-@end
++#import <Foundation/NSUnit.h>
+diff --git a/src/NSDimension.m b/src/NSDimension.m
+index 88520221078af9a45ffad7fe263b9fd012b4161f..73aca933121686ab87c5a6a43814195c52de8b16 100644
+--- a/src/NSDimension.m
++++ b/src/NSDimension.m
+@@ -1,15 +1,87 @@
+-#import <Foundation/NSDimension.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/NSUnit.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSKeyedArchiver.h>
++#import "NSUnitInternal.h"
+ 
+ @implementation NSDimension
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (instancetype)initWithSymbol:(NSString *)symbol converter:(NSUnitConverter *)converter
++{
++    self = [super initWithSymbol:symbol];
++    if (self != nil)
++        _converter = [converter copy];
++    return self;
++}
++
++- (void)dealloc
++{
++    [_converter release];
++    [super dealloc];
++}
++
++- (NSUnitConverter *)converter
++{
++    return _converter;
++}
++
+++ (instancetype)baseUnit
++{
++    [NSException raise:NSInternalInconsistencyException format:@"+[%@ baseUnit] is implemented by the subclasses of NSDimension", self];
++    return nil;
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    NSString *symbol = [coder decodeObjectOfClass:[NSString class] forKey:@"NS.symbol"];
++    NSUnitConverter *converter = [coder decodeObjectOfClass:[NSUnitConverter class] forKey:@"NS.converter"];
++
++    // NS.specifier is the id of a predefined unit in an archive. The symbol and the converter that
++    // are archived with it carry the same information, so decoding does not need it.
++    if (symbol == nil || converter == nil)
++    {
++        [self release];
++        [NSException raise:NSInvalidUnarchiveOperationException format:@"A dimension has no symbol or no converter"];
++    }
++    return [self initWithSymbol:symbol converter:converter];
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [super encodeWithCoder:coder];
++    [coder encodeObject:_converter forKey:@"NS.converter"];
++    [coder encodeInteger:_NSDimensionArchiveSpecifier(self) forKey:@"NS.specifier"];
++}
++
++- (BOOL)isEqual:(id)object
++{
++    if (object == self)
++        return YES;
++    return [super isEqual:object] && [((NSDimension *) object)->_converter isEqual:_converter];
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSUInteger)hash
++{
++    return [super hash] ^ [_converter hash];
+ }
+ 
+ @end
+diff --git a/src/NSMeasurement.m b/src/NSMeasurement.m
+index f89c8c5e683ef00b7887338ff8321d834e4a5c37..7beb4addf853e92ce67b9d9f5cdc6c6da73fbf9c 100644
+--- a/src/NSMeasurement.m
++++ b/src/NSMeasurement.m
+@@ -1,15 +1,181 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
+ #import <Foundation/NSMeasurement.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSKeyedArchiver.h>
++#import <Foundation/NSValue.h>
++
++// Whether the units are of the same dimension: the units of the same NSDimension subclass, or of
++// subclasses that share a base unit. Other units are only convertible to themselves.
++static BOOL unitsAreConvertible(NSUnit *from, NSUnit *to)
++{
++    if ([from isEqual:to])
++        return YES;
++    if (![from isKindOfClass:[NSDimension class]] || ![to isKindOfClass:[NSDimension class]])
++        return NO;
++
++    Class fromClass = [from class], toClass = [to class];
++    if (fromClass == toClass)
++        return YES;
++    if (fromClass == [NSDimension class] || toClass == [NSDimension class])
++        return NO;
++    return [[fromClass baseUnit] isEqual:[toClass baseUnit]];
++}
+ 
+ @implementation NSMeasurement
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (instancetype)initWithDoubleValue:(double)doubleValue unit:(NSUnit *)unit
++{
++    self = [super init];
++    if (self != nil)
++    {
++        _doubleValue = doubleValue;
++        _unit = [unit copy];
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    [_unit release];
++    [super dealloc];
++}
++
++- (NSUnit *)unit
++{
++    return _unit;
++}
++
++- (double)doubleValue
++{
++    return _doubleValue;
++}
++
++- (BOOL)canBeConvertedToUnit:(NSUnit *)unit
++{
++    return unit != nil && unitsAreConvertible(_unit, unit);
++}
++
++- (NSMeasurement *)measurementByConvertingToUnit:(NSUnit *)unit
++{
++    if (![self canBeConvertedToUnit:unit])
++    {
++        [NSException raise:NSInvalidArgumentException
++                    format:@"A measurement in %@ cannot be converted to %@", [_unit symbol], [unit symbol]];
++    }
++    if ([_unit isEqual:unit])
++        return [[[[self class] alloc] initWithDoubleValue:_doubleValue unit:unit] autorelease];
++
++    NSDimension *from = (NSDimension *) _unit;
++    NSDimension *to = (NSDimension *) unit;
++    double base = [[from converter] baseUnitValueFromValue:_doubleValue];
++    return [[[[self class] alloc] initWithDoubleValue:[[to converter] valueFromBaseUnitValue:base] unit:unit] autorelease];
++}
++
++// The measurement in the unit of the receiver if the units are equal, otherwise in the base unit
++// of their dimension.
++- (NSMeasurement *)combinedWithMeasurement:(NSMeasurement *)other subtracting:(BOOL)subtracting
++{
++    if (![self canBeConvertedToUnit:[other unit]])
++    {
++        [NSException raise:NSInvalidArgumentException
++                    format:@"Measurements in %@ and %@ cannot be combined", [_unit symbol], [[other unit] symbol]];
++    }
++
++    NSUnit *unit = _unit;
++    double left = _doubleValue, right = [other doubleValue];
++    if (![_unit isEqual:[other unit]])
++    {
++        NSDimension *dimension = (NSDimension *) _unit;
++        unit = [[dimension class] baseUnit];
++        left = [[dimension converter] baseUnitValueFromValue:left];
++        right = [[(NSDimension *) [other unit] converter] baseUnitValueFromValue:right];
++    }
++    return [[[[self class] alloc] initWithDoubleValue:subtracting ? left - right : left + right unit:unit] autorelease];
++}
++
++- (NSMeasurement *)measurementByAddingMeasurement:(NSMeasurement *)measurement
++{
++    return [self combinedWithMeasurement:measurement subtracting:NO];
++}
++
++- (NSMeasurement *)measurementBySubtractingMeasurement:(NSMeasurement *)measurement
++{
++    return [self combinedWithMeasurement:measurement subtracting:YES];
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return [self retain];
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    NSUnit *unit = [coder decodeObjectOfClass:[NSUnit class] forKey:@"NS.unit"];
++    if (unit == nil || ![coder containsValueForKey:@"NS.value"])
++    {
++        [self release];
++        [NSException raise:NSInvalidUnarchiveOperationException format:@"A measurement has no value or no unit"];
++    }
++    return [self initWithDoubleValue:[coder decodeDoubleForKey:@"NS.value"] unit:unit];
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeDouble:_doubleValue forKey:@"NS.value"];
++    [coder encodeObject:_unit forKey:@"NS.unit"];
++}
++
++// Equal if the unit is the same and so is the value, or if the units are of one dimension and the
++// values are equal in the base unit.
++- (BOOL)isEqual:(id)object
++{
++    if (object == self)
++        return YES;
++    if (![object isKindOfClass:[NSMeasurement class]])
++        return NO;
++
++    NSMeasurement *other = object;
++    if ([_unit isEqual:other->_unit])
++        return _doubleValue == other->_doubleValue;
++    if (![self canBeConvertedToUnit:other->_unit])
++        return NO;
++    return [[(NSDimension *) _unit converter] baseUnitValueFromValue:_doubleValue]
++        == [[(NSDimension *) other->_unit converter] baseUnitValueFromValue:other->_doubleValue];
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSUInteger)hash
++{
++    if ([_unit isKindOfClass:[NSDimension class]] && [(NSDimension *) _unit converter] != nil)
++    {
++        double base = [[(NSDimension *) _unit converter] baseUnitValueFromValue:_doubleValue];
++        // -0.0 is equal to 0.0
++        return [[NSNumber numberWithDouble:base == 0.0 ? 0.0 : base] hash];
++    }
++    return [[NSNumber numberWithDouble:_doubleValue == 0.0 ? 0.0 : _doubleValue] hash] ^ [_unit hash];
+ }
+ 
+ @end
+diff --git a/src/NSUnit.m b/src/NSUnit.m
+index b06457a5da8fb6171e462572d85974702e28f030..ce4cd6509f8b9d5bf52f8e6a0ebed391ff9424a6 100644
+--- a/src/NSUnit.m
++++ b/src/NSUnit.m
+@@ -1,15 +1,84 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
+ #import <Foundation/NSUnit.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSKeyedArchiver.h>
+ 
+ @implementation NSUnit
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (instancetype)initWithSymbol:(NSString *)symbol
++{
++    self = [super init];
++    if (self != nil)
++        _symbol = [symbol copy];
++    return self;
++}
++
++- (void)dealloc
++{
++    [_symbol release];
++    [super dealloc];
++}
++
++- (NSString *)symbol
++{
++    return _symbol;
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return [self retain];
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    NSString *symbol = [coder decodeObjectOfClass:[NSString class] forKey:@"NS.symbol"];
++    if (symbol == nil)
++    {
++        [self release];
++        [NSException raise:NSInvalidUnarchiveOperationException format:@"A unit has no symbol"];
++    }
++    return [self initWithSymbol:symbol];
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeObject:_symbol forKey:@"NS.symbol"];
++}
++
++- (BOOL)isEqual:(id)object
++{
++    if (object == self)
++        return YES;
++    return [object isMemberOfClass:[self class]] && [((NSUnit *) object)->_symbol isEqual:_symbol];
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSUInteger)hash
++{
++    return [_symbol hash];
+ }
+ 
+ @end
+diff --git a/src/NSUnitConverter.m b/src/NSUnitConverter.m
+index 947568abd73922b135a7aaf1fbd22322b7444f73..6e5f37a79171ce00cdbfa15f78de5eae24e3f3f4 100644
+--- a/src/NSUnitConverter.m
++++ b/src/NSUnitConverter.m
+@@ -1,15 +1,107 @@
+-#import <Foundation/NSUnitConverter.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/NSUnit.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSKeyedArchiver.h>
++#import <Foundation/NSValue.h>
++#import "NSUnitInternal.h"
+ 
+ @implementation NSUnitConverter
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (double)baseUnitValueFromValue:(double)value
++{
++    [NSException raise:NSInternalInconsistencyException format:@"-[NSUnitConverter baseUnitValueFromValue:] is implemented by subclasses"];
++    return 0;
++}
++
++- (double)valueFromBaseUnitValue:(double)baseUnitValue
++{
++    [NSException raise:NSInternalInconsistencyException format:@"-[NSUnitConverter valueFromBaseUnitValue:] is implemented by subclasses"];
++    return 0;
++}
++
++@end
++
++// For the units that are the reciprocal of a base unit's value, like distance per volume against
++// volume per distance: baseValue = coefficient / value.
++@implementation NSUnitConverterReciprocal
++
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (instancetype)initWithCoefficient:(double)coefficient
++{
++    self = [super init];
++    if (self != nil)
++        _coefficient = coefficient;
++    return self;
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    self = [super init];
++    if (self != nil)
++    {
++        if (![coder containsValueForKey:@"NS.coefficient"])
++        {
++            [self release];
++            [NSException raise:NSInvalidUnarchiveOperationException format:@"A unit converter has no coefficient"];
++        }
++        _coefficient = [coder decodeDoubleForKey:@"NS.coefficient"];
++    }
++    return self;
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeDouble:_coefficient forKey:@"NS.coefficient"];
++}
++
++- (double)baseUnitValueFromValue:(double)value
++{
++    return _coefficient / value;
++}
++
++- (double)valueFromBaseUnitValue:(double)baseUnitValue
++{
++    return _coefficient / baseUnitValue;
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return [self retain];
++}
++
++- (BOOL)isEqual:(id)object
++{
++    if (object == self)
++        return YES;
++    return [object isMemberOfClass:[self class]] && ((NSUnitConverterReciprocal *) object)->_coefficient == _coefficient;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSUInteger)hash
++{
++    return [[NSNumber numberWithDouble:_coefficient] hash];
+ }
+ 
+ @end
+diff --git a/src/NSUnitConverterLinear.m b/src/NSUnitConverterLinear.m
+index 53e0b23a4f317a7f14100530a45beca8534d0e2f..c9d90151b234f42056642dc9aa0ba2d1901789ad 100644
+--- a/src/NSUnitConverterLinear.m
++++ b/src/NSUnitConverterLinear.m
+@@ -1,15 +1,99 @@
+-#import <Foundation/NSUnitConverterLinear.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/NSUnit.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSKeyedArchiver.h>
++#import <Foundation/NSValue.h>
+ 
+ @implementation NSUnitConverterLinear
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++@synthesize coefficient = _coefficient;
++@synthesize constant = _constant;
++
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (instancetype)initWithCoefficient:(double)coefficient
++{
++    return [self initWithCoefficient:coefficient constant:0.0];
++}
++
++- (instancetype)initWithCoefficient:(double)coefficient constant:(double)constant
++{
++    self = [super init];
++    if (self != nil)
++    {
++        _coefficient = coefficient;
++        _constant = constant;
++    }
++    return self;
++}
++
++- (instancetype)initWithCoder:(NSCoder *)coder
++{
++    if (![coder containsValueForKey:@"NS.coefficient"])
++    {
++        [self release];
++        [NSException raise:NSInvalidUnarchiveOperationException format:@"A unit converter has no coefficient"];
++    }
++    return [self initWithCoefficient:[coder decodeDoubleForKey:@"NS.coefficient"]
++                            constant:[coder decodeDoubleForKey:@"NS.constant"]];
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeDouble:_coefficient forKey:@"NS.coefficient"];
++    [coder encodeDouble:_constant forKey:@"NS.constant"];
++}
++
++- (double)baseUnitValueFromValue:(double)value
++{
++    return value * _coefficient + _constant;
++}
++
++- (double)valueFromBaseUnitValue:(double)baseUnitValue
++{
++    return (baseUnitValue - _constant) / _coefficient;
++}
++
++- (id)copyWithZone:(NSZone *)zone
++{
++    return [self retain];
++}
++
++- (BOOL)isEqual:(id)object
++{
++    if (object == self)
++        return YES;
++    if (![object isMemberOfClass:[self class]])
++        return NO;
++    NSUnitConverterLinear *other = object;
++    return other->_coefficient == _coefficient && other->_constant == _constant;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (NSUInteger)hash
++{
++    return [[NSNumber numberWithDouble:_coefficient] hash] ^ [[NSNumber numberWithDouble:_constant] hash];
+ }
+ 
+ @end
+diff --git a/src/NSUnitDimensions.m b/src/NSUnitDimensions.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..eda1e2a599a2fec6ed76c4b95a274cae4e41f04b
+--- /dev/null
++++ b/src/NSUnitDimensions.m
+@@ -0,0 +1,516 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// The predefined dimensions and their units. Each unit is defined by its symbol and by how many
++// base units it is (and, for the temperature scales and the like, the offset of its zero). The
++// values are from the SI definitions and NIST Special Publication 811 (Guide for the Use of the
++// International System of Units, appendix B, conversion factors), the IEC 80000-13 prefixes for
++// information, and the notes at each dimension.
++
++#import <Foundation/NSUnit.h>
++#import <dispatch/dispatch.h>
++#import <math.h>
++#import "NSUnitInternal.h"
++
++// A predefined unit is created once and shared.
++#define UNIT_WITH_CONVERTER(Class, name, symbol, converterExpression) \
+++ (Class *)name \
++{ \
++    static Class *unit; \
++    static dispatch_once_t once; \
++    dispatch_once(&once, ^{ \
++        NSUnitConverter *converter = converterExpression; \
++        unit = [[Class alloc] initWithSymbol:symbol converter:converter]; \
++        [converter release]; \
++    }); \
++    return unit; \
++}
++
++#define UNIT_LINEAR(Class, name, symbol, coefficient) \
++    UNIT_WITH_CONVERTER(Class, name, symbol, [[NSUnitConverterLinear alloc] initWithCoefficient:(coefficient)])
++
++#define UNIT_AFFINE(Class, name, symbol, coefficient, offsetValue) \
++    UNIT_WITH_CONVERTER(Class, name, symbol, [[NSUnitConverterLinear alloc] initWithCoefficient:(coefficient) constant:(offsetValue)])
++
++#define UNIT_RECIPROCAL(Class, name, symbol, coefficient) \
++    UNIT_WITH_CONVERTER(Class, name, symbol, [[NSUnitConverterReciprocal alloc] initWithCoefficient:(coefficient)])
++
++#pragma mark - NSUnitAcceleration
++
++// Values: Standard gravity is 9.80665 m/s^2 exactly (CGPM, 1901).
++@implementation NSUnitAcceleration
++
++UNIT_LINEAR(NSUnitAcceleration, metersPerSecondSquared, @"m/s\u00b2", 1.0)
++UNIT_LINEAR(NSUnitAcceleration, gravity, @"g", 9.80665)
++
+++ (instancetype)baseUnit { return [NSUnitAcceleration metersPerSecondSquared]; }
++
++@end
++
++#pragma mark - NSUnitAngle
++
++// Values: A right angle is 100 gradians; a revolution is 360 degrees.
++@implementation NSUnitAngle
++
++UNIT_LINEAR(NSUnitAngle, degrees, @"\u00b0", 1.0)
++UNIT_LINEAR(NSUnitAngle, arcMinutes, @"'", 1.0 / 60.0)
++UNIT_LINEAR(NSUnitAngle, arcSeconds, @"\"", 1.0 / 3600.0)
++UNIT_LINEAR(NSUnitAngle, radians, @"rad", 180.0 / M_PI)
++UNIT_LINEAR(NSUnitAngle, gradians, @"grad", 0.9)
++UNIT_LINEAR(NSUnitAngle, revolutions, @"rev", 360.0)
++
+++ (instancetype)baseUnit { return [NSUnitAngle degrees]; }
++
++@end
++
++#pragma mark - NSUnitArea
++
++// Values: The inch, foot, yard and mile are the international ones (exactly 0.0254 m, 0.3048 m, 0.9144
++// m and 1609.344 m); an acre is 4046.8564224 m^2 (NIST SP 811, appendix B); an are is 100 m^2, a
++// hectare 10^4 m^2.
++@implementation NSUnitArea
++
++UNIT_LINEAR(NSUnitArea, squareMegameters, @"Mm\u00b2", 1.0e12)
++UNIT_LINEAR(NSUnitArea, squareKilometers, @"km\u00b2", 1.0e6)
++UNIT_LINEAR(NSUnitArea, squareMeters, @"m\u00b2", 1.0)
++UNIT_LINEAR(NSUnitArea, squareCentimeters, @"cm\u00b2", 1.0e-4)
++UNIT_LINEAR(NSUnitArea, squareMillimeters, @"mm\u00b2", 1.0e-6)
++UNIT_LINEAR(NSUnitArea, squareMicrometers, @"\u00b5m\u00b2", 1.0e-12)
++UNIT_LINEAR(NSUnitArea, squareNanometers, @"nm\u00b2", 1.0e-18)
++UNIT_LINEAR(NSUnitArea, squareInches, @"in\u00b2", 0.0254 * 0.0254)
++UNIT_LINEAR(NSUnitArea, squareFeet, @"ft\u00b2", 0.3048 * 0.3048)
++UNIT_LINEAR(NSUnitArea, squareYards, @"yd\u00b2", 0.9144 * 0.9144)
++UNIT_LINEAR(NSUnitArea, squareMiles, @"mi\u00b2", 1609.344 * 1609.344)
++UNIT_LINEAR(NSUnitArea, acres, @"ac", 4046.8564224)
++UNIT_LINEAR(NSUnitArea, ares, @"a", 100.0)
++UNIT_LINEAR(NSUnitArea, hectares, @"ha", 10000.0)
++
+++ (instancetype)baseUnit { return [NSUnitArea squareMeters]; }
++
++@end
++
++#pragma mark - NSUnitConcentrationMass
++
++// Values: A milligram per decilitre is 10^-3 g / 10^-1 L = 0.01 g/L.
++@implementation NSUnitConcentrationMass
++
++UNIT_LINEAR(NSUnitConcentrationMass, gramsPerLiter, @"g/L", 1.0)
++UNIT_LINEAR(NSUnitConcentrationMass, milligramsPerDeciliter, @"mg/dL", 0.01)
++// A millimole per litre of a substance of the given molar mass is gramsPerMole / 1000 g/L.
+++ (NSUnitConcentrationMass *)millimolesPerLiterWithGramsPerMole:(double)gramsPerMole
++{
++    NSUnitConverterLinear *converter = [[NSUnitConverterLinear alloc] initWithCoefficient:gramsPerMole / 1000.0];
++    NSUnitConcentrationMass *unit = [[[self alloc] initWithSymbol:@"mmol/L" converter:converter] autorelease];
++    [converter release];
++    return unit;
++}
++
+++ (instancetype)baseUnit { return [NSUnitConcentrationMass gramsPerLiter]; }
++
++@end
++
++#pragma mark - NSUnitDispersion
++
++@implementation NSUnitDispersion
++
++UNIT_LINEAR(NSUnitDispersion, partsPerMillion, @"ppm", 1.0)
++
+++ (instancetype)baseUnit { return [NSUnitDispersion partsPerMillion]; }
++
++@end
++
++#pragma mark - NSUnitDuration
++
++@implementation NSUnitDuration
++
++UNIT_LINEAR(NSUnitDuration, picoseconds, @"ps", 1.0e-12)
++UNIT_LINEAR(NSUnitDuration, nanoseconds, @"ns", 1.0e-9)
++UNIT_LINEAR(NSUnitDuration, microseconds, @"\u00b5s", 1.0e-6)
++UNIT_LINEAR(NSUnitDuration, milliseconds, @"ms", 1.0e-3)
++UNIT_LINEAR(NSUnitDuration, seconds, @"s", 1.0)
++UNIT_LINEAR(NSUnitDuration, minutes, @"min", 60.0)
++UNIT_LINEAR(NSUnitDuration, hours, @"hr", 3600.0)
++
+++ (instancetype)baseUnit { return [NSUnitDuration seconds]; }
++
++@end
++
++#pragma mark - NSUnitElectricCharge
++
++// Values: An ampere hour is 3600 coulombs.
++@implementation NSUnitElectricCharge
++
++UNIT_LINEAR(NSUnitElectricCharge, coulombs, @"C", 1.0)
++UNIT_LINEAR(NSUnitElectricCharge, megaampereHours, @"MAh", 3.6e9)
++UNIT_LINEAR(NSUnitElectricCharge, kiloampereHours, @"kAh", 3.6e6)
++UNIT_LINEAR(NSUnitElectricCharge, ampereHours, @"Ah", 3600.0)
++UNIT_LINEAR(NSUnitElectricCharge, milliampereHours, @"mAh", 3.6)
++UNIT_LINEAR(NSUnitElectricCharge, microampereHours, @"\u00b5Ah", 3.6e-3)
++
+++ (instancetype)baseUnit { return [NSUnitElectricCharge coulombs]; }
++
++@end
++
++#pragma mark - NSUnitElectricCurrent
++
++@implementation NSUnitElectricCurrent
++
++UNIT_LINEAR(NSUnitElectricCurrent, megaamperes, @"MA", 1.0e6)
++UNIT_LINEAR(NSUnitElectricCurrent, kiloamperes, @"kA", 1.0e3)
++UNIT_LINEAR(NSUnitElectricCurrent, amperes, @"A", 1.0)
++UNIT_LINEAR(NSUnitElectricCurrent, milliamperes, @"mA", 1.0e-3)
++UNIT_LINEAR(NSUnitElectricCurrent, microamperes, @"\u00b5A", 1.0e-6)
++
+++ (instancetype)baseUnit { return [NSUnitElectricCurrent amperes]; }
++
++@end
++
++#pragma mark - NSUnitElectricPotentialDifference
++
++@implementation NSUnitElectricPotentialDifference
++
++UNIT_LINEAR(NSUnitElectricPotentialDifference, megavolts, @"MV", 1.0e6)
++UNIT_LINEAR(NSUnitElectricPotentialDifference, kilovolts, @"kV", 1.0e3)
++UNIT_LINEAR(NSUnitElectricPotentialDifference, volts, @"V", 1.0)
++UNIT_LINEAR(NSUnitElectricPotentialDifference, millivolts, @"mV", 1.0e-3)
++UNIT_LINEAR(NSUnitElectricPotentialDifference, microvolts, @"\u00b5V", 1.0e-6)
++
+++ (instancetype)baseUnit { return [NSUnitElectricPotentialDifference volts]; }
++
++@end
++
++#pragma mark - NSUnitElectricResistance
++
++@implementation NSUnitElectricResistance
++
++UNIT_LINEAR(NSUnitElectricResistance, megaohms, @"M\u03a9", 1.0e6)
++UNIT_LINEAR(NSUnitElectricResistance, kiloohms, @"k\u03a9", 1.0e3)
++UNIT_LINEAR(NSUnitElectricResistance, ohms, @"\u03a9", 1.0)
++UNIT_LINEAR(NSUnitElectricResistance, milliohms, @"m\u03a9", 1.0e-3)
++UNIT_LINEAR(NSUnitElectricResistance, microohms, @"\u00b5\u03a9", 1.0e-6)
++
+++ (instancetype)baseUnit { return [NSUnitElectricResistance ohms]; }
++
++@end
++
++#pragma mark - NSUnitEnergy
++
++// Values: The calorie is the thermochemical one, 4.184 J exactly (NIST SP 811, appendix B); a kilowatt
++// hour is 3.6e6 J.
++@implementation NSUnitEnergy
++
++UNIT_LINEAR(NSUnitEnergy, kilojoules, @"kJ", 1.0e3)
++UNIT_LINEAR(NSUnitEnergy, joules, @"J", 1.0)
++UNIT_LINEAR(NSUnitEnergy, kilocalories, @"kCal", 4184.0)
++UNIT_LINEAR(NSUnitEnergy, calories, @"cal", 4.184)
++UNIT_LINEAR(NSUnitEnergy, kilowattHours, @"kWh", 3.6e6)
++
+++ (instancetype)baseUnit { return [NSUnitEnergy joules]; }
++
++@end
++
++#pragma mark - NSUnitFrequency
++
++@implementation NSUnitFrequency
++
++UNIT_LINEAR(NSUnitFrequency, terahertz, @"THz", 1.0e12)
++UNIT_LINEAR(NSUnitFrequency, gigahertz, @"GHz", 1.0e9)
++UNIT_LINEAR(NSUnitFrequency, megahertz, @"MHz", 1.0e6)
++UNIT_LINEAR(NSUnitFrequency, kilohertz, @"kHz", 1.0e3)
++UNIT_LINEAR(NSUnitFrequency, hertz, @"Hz", 1.0)
++UNIT_LINEAR(NSUnitFrequency, millihertz, @"mHz", 1.0e-3)
++UNIT_LINEAR(NSUnitFrequency, microhertz, @"\u00b5Hz", 1.0e-6)
++UNIT_LINEAR(NSUnitFrequency, nanohertz, @"nHz", 1.0e-9)
++UNIT_LINEAR(NSUnitFrequency, framesPerSecond, @"fps", 1.0)
++
+++ (instancetype)baseUnit { return [NSUnitFrequency hertz]; }
++
++@end
++
++#pragma mark - NSUnitFuelEfficiency
++
++// Values: Fuel economy in distance per volume is the reciprocal of consumption in volume per distance.
++// The base unit is litres per 100 km, so the coefficient is 100 L of the gallon in use (4.54609 L
++// imperial, 3.785411784 L US) over the mile in km.
++@implementation NSUnitFuelEfficiency
++
++UNIT_LINEAR(NSUnitFuelEfficiency, litersPer100Kilometers, @"L/100km", 1.0)
++UNIT_RECIPROCAL(NSUnitFuelEfficiency, milesPerImperialGallon, @"mpg", 100.0 * 4.54609 / 1.609344)
++UNIT_RECIPROCAL(NSUnitFuelEfficiency, milesPerGallon, @"mpg", 100.0 * 3.785411784 / 1.609344)
++
+++ (instancetype)baseUnit { return [NSUnitFuelEfficiency litersPer100Kilometers]; }
++
++@end
++
++#pragma mark - NSUnitIlluminance
++
++@implementation NSUnitIlluminance
++
++UNIT_LINEAR(NSUnitIlluminance, lux, @"lx", 1.0)
++
+++ (instancetype)baseUnit { return [NSUnitIlluminance lux]; }
++
++@end
++
++#pragma mark - NSUnitInformationStorage
++
++// Values: Decimal prefixes are powers of 1000 and binary prefixes (IEC 80000-13) powers of 1024; a
++// byte is 8 bits and a nibble 4 bits.
++@implementation NSUnitInformationStorage
++
++UNIT_LINEAR(NSUnitInformationStorage, bits, @"bit", 0.125)
++UNIT_LINEAR(NSUnitInformationStorage, bytes, @"byte", 1.0)
++UNIT_LINEAR(NSUnitInformationStorage, nibbles, @"nibble", 0.5)
++UNIT_LINEAR(NSUnitInformationStorage, yottabytes, @"YB", 1.0e24)
++UNIT_LINEAR(NSUnitInformationStorage, zettabytes, @"ZB", 1.0e21)
++UNIT_LINEAR(NSUnitInformationStorage, exabytes, @"EB", 1.0e18)
++UNIT_LINEAR(NSUnitInformationStorage, petabytes, @"PB", 1.0e15)
++UNIT_LINEAR(NSUnitInformationStorage, terabytes, @"TB", 1.0e12)
++UNIT_LINEAR(NSUnitInformationStorage, gigabytes, @"GB", 1.0e9)
++UNIT_LINEAR(NSUnitInformationStorage, megabytes, @"MB", 1.0e6)
++UNIT_LINEAR(NSUnitInformationStorage, kilobytes, @"kB", 1.0e3)
++UNIT_LINEAR(NSUnitInformationStorage, yottabits, @"Yb", 1.0e24 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, zettabits, @"Zb", 1.0e21 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, exabits, @"Eb", 1.0e18 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, petabits, @"Pb", 1.0e15 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, terabits, @"Tb", 1.0e12 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, gigabits, @"Gb", 1.0e9 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, megabits, @"Mb", 1.0e6 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, kilobits, @"kb", 1.0e3 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, yobibytes, @"YiB", 0x1p80)
++UNIT_LINEAR(NSUnitInformationStorage, zebibytes, @"ZiB", 0x1p70)
++UNIT_LINEAR(NSUnitInformationStorage, exbibytes, @"EiB", 0x1p60)
++UNIT_LINEAR(NSUnitInformationStorage, pebibytes, @"PiB", 0x1p50)
++UNIT_LINEAR(NSUnitInformationStorage, tebibytes, @"TiB", 0x1p40)
++UNIT_LINEAR(NSUnitInformationStorage, gibibytes, @"GiB", 0x1p30)
++UNIT_LINEAR(NSUnitInformationStorage, mebibytes, @"MiB", 0x1p20)
++UNIT_LINEAR(NSUnitInformationStorage, kibibytes, @"KiB", 0x1p10)
++UNIT_LINEAR(NSUnitInformationStorage, yobibits, @"Yib", 0x1p80 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, zebibits, @"Zib", 0x1p70 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, exbibits, @"Eib", 0x1p60 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, pebibits, @"Pib", 0x1p50 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, tebibits, @"Tib", 0x1p40 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, gibibits, @"Gib", 0x1p30 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, mebibits, @"Mib", 0x1p20 / 8.0)
++UNIT_LINEAR(NSUnitInformationStorage, kibibits, @"Kib", 0x1p10 / 8.0)
++
+++ (instancetype)baseUnit { return [NSUnitInformationStorage bytes]; }
++
++@end
++
++#pragma mark - NSUnitLength
++
++// Values: International inch/foot/yard/mile; a fathom is 6 ft and a furlong 660 ft; the nautical mile
++// is 1852 m (SI brochure); the astronomical unit is 149597870700 m (IAU 2012 resolution B2); the
++// light-year is the distance light travels in a Julian year, 365.25 d * 86400 s * 299792458 m/s =
++// 9460730472580800 m; the parsec is 648000/pi astronomical units; the Scandinavian mile is 10 km.
++@implementation NSUnitLength
++
++UNIT_LINEAR(NSUnitLength, megameters, @"Mm", 1.0e6)
++UNIT_LINEAR(NSUnitLength, kilometers, @"km", 1.0e3)
++UNIT_LINEAR(NSUnitLength, hectometers, @"hm", 100.0)
++UNIT_LINEAR(NSUnitLength, decameters, @"dam", 10.0)
++UNIT_LINEAR(NSUnitLength, meters, @"m", 1.0)
++UNIT_LINEAR(NSUnitLength, decimeters, @"dm", 0.1)
++UNIT_LINEAR(NSUnitLength, centimeters, @"cm", 0.01)
++UNIT_LINEAR(NSUnitLength, millimeters, @"mm", 0.001)
++UNIT_LINEAR(NSUnitLength, micrometers, @"\u00b5m", 1.0e-6)
++UNIT_LINEAR(NSUnitLength, nanometers, @"nm", 1.0e-9)
++UNIT_LINEAR(NSUnitLength, picometers, @"pm", 1.0e-12)
++UNIT_LINEAR(NSUnitLength, inches, @"in", 0.0254)
++UNIT_LINEAR(NSUnitLength, feet, @"ft", 0.3048)
++UNIT_LINEAR(NSUnitLength, yards, @"yd", 0.9144)
++UNIT_LINEAR(NSUnitLength, miles, @"mi", 1609.344)
++UNIT_LINEAR(NSUnitLength, scandinavianMiles, @"smi", 10000.0)
++UNIT_LINEAR(NSUnitLength, lightyears, @"ly", 9460730472580800.0)
++UNIT_LINEAR(NSUnitLength, nauticalMiles, @"NM", 1852.0)
++UNIT_LINEAR(NSUnitLength, fathoms, @"ftm", 6.0 * 0.3048)
++UNIT_LINEAR(NSUnitLength, furlongs, @"fur", 660.0 * 0.3048)
++UNIT_LINEAR(NSUnitLength, astronomicalUnits, @"ua", 149597870700.0)
++UNIT_LINEAR(NSUnitLength, parsecs, @"pc", 648000.0 / M_PI * 149597870700.0)
++
+++ (instancetype)baseUnit { return [NSUnitLength meters]; }
++
++@end
++
++#pragma mark - NSUnitMass
++
++// Values: The avoirdupois pound is 0.45359237 kg exactly; ounce, stone and short ton are 1/16, 14 and
++// 2000 of it; the metric carat is 200 mg; the troy ounce is 31.1034768 g; a slug is 1 lbf s^2/ft =
++// 0.45359237 kg * 9.80665 m/s^2 / 0.3048 m.
++@implementation NSUnitMass
++
++UNIT_LINEAR(NSUnitMass, kilograms, @"kg", 1.0)
++UNIT_LINEAR(NSUnitMass, grams, @"g", 1.0e-3)
++UNIT_LINEAR(NSUnitMass, decigrams, @"dg", 1.0e-4)
++UNIT_LINEAR(NSUnitMass, centigrams, @"cg", 1.0e-5)
++UNIT_LINEAR(NSUnitMass, milligrams, @"mg", 1.0e-6)
++UNIT_LINEAR(NSUnitMass, micrograms, @"\u00b5g", 1.0e-9)
++UNIT_LINEAR(NSUnitMass, nanograms, @"ng", 1.0e-12)
++UNIT_LINEAR(NSUnitMass, picograms, @"pg", 1.0e-15)
++UNIT_LINEAR(NSUnitMass, ounces, @"oz", 0.45359237 / 16.0)
++UNIT_LINEAR(NSUnitMass, poundsMass, @"lb", 0.45359237)
++UNIT_LINEAR(NSUnitMass, stones, @"st", 14.0 * 0.45359237)
++UNIT_LINEAR(NSUnitMass, metricTons, @"t", 1000.0)
++UNIT_LINEAR(NSUnitMass, shortTons, @"ton", 2000.0 * 0.45359237)
++UNIT_LINEAR(NSUnitMass, carats, @"ct", 2.0e-4)
++UNIT_LINEAR(NSUnitMass, ouncesTroy, @"oz t", 0.0311034768)
++UNIT_LINEAR(NSUnitMass, slugs, @"slug", 0.45359237 * 9.80665 / 0.3048)
++
+++ (instancetype)baseUnit { return [NSUnitMass kilograms]; }
++
++@end
++
++#pragma mark - NSUnitPower
++
++// Values: Mechanical horsepower is 550 ft lbf/s, 745.6998715822702 W (NIST SP 811, appendix B).
++@implementation NSUnitPower
++
++UNIT_LINEAR(NSUnitPower, terawatts, @"TW", 1.0e12)
++UNIT_LINEAR(NSUnitPower, gigawatts, @"GW", 1.0e9)
++UNIT_LINEAR(NSUnitPower, megawatts, @"MW", 1.0e6)
++UNIT_LINEAR(NSUnitPower, kilowatts, @"kW", 1.0e3)
++UNIT_LINEAR(NSUnitPower, watts, @"W", 1.0)
++UNIT_LINEAR(NSUnitPower, milliwatts, @"mW", 1.0e-3)
++UNIT_LINEAR(NSUnitPower, microwatts, @"\u00b5W", 1.0e-6)
++UNIT_LINEAR(NSUnitPower, nanowatts, @"nW", 1.0e-9)
++UNIT_LINEAR(NSUnitPower, picowatts, @"pW", 1.0e-12)
++UNIT_LINEAR(NSUnitPower, femtowatts, @"fW", 1.0e-15)
++UNIT_LINEAR(NSUnitPower, horsepower, @"hp", 550.0 * 0.3048 * 0.45359237 * 9.80665)
++
+++ (instancetype)baseUnit { return [NSUnitPower watts]; }
++
++@end
++
++#pragma mark - NSUnitPressure
++
++// Values: Inch of mercury at 0 degC is 3386.389 Pa and the conventional millimetre of mercury
++// 133.322387415 Pa (NIST SP 811, appendix B); psi is 1 lbf/in^2 with the pound-force 0.45359237 kg *
++// 9.80665 m/s^2.
++@implementation NSUnitPressure
++
++UNIT_LINEAR(NSUnitPressure, newtonsPerMetersSquared, @"N/m\u00b2", 1.0)
++UNIT_LINEAR(NSUnitPressure, gigapascals, @"GPa", 1.0e9)
++UNIT_LINEAR(NSUnitPressure, megapascals, @"MPa", 1.0e6)
++UNIT_LINEAR(NSUnitPressure, kilopascals, @"kPa", 1.0e3)
++UNIT_LINEAR(NSUnitPressure, hectopascals, @"hPa", 100.0)
++UNIT_LINEAR(NSUnitPressure, inchesOfMercury, @"inHg", 3386.389)
++UNIT_LINEAR(NSUnitPressure, bars, @"bar", 1.0e5)
++UNIT_LINEAR(NSUnitPressure, millibars, @"mbar", 100.0)
++UNIT_LINEAR(NSUnitPressure, millimetersOfMercury, @"mmHg", 133.322387415)
++UNIT_LINEAR(NSUnitPressure, poundsForcePerSquareInch, @"psi", 0.45359237 * 9.80665 / (0.0254 * 0.0254))
++
+++ (instancetype)baseUnit { return [NSUnitPressure newtonsPerMetersSquared]; }
++
++@end
++
++#pragma mark - NSUnitSpeed
++
++// Values: A knot is one nautical mile per hour.
++@implementation NSUnitSpeed
++
++UNIT_LINEAR(NSUnitSpeed, metersPerSecond, @"m/s", 1.0)
++UNIT_LINEAR(NSUnitSpeed, kilometersPerHour, @"km/h", 1000.0 / 3600.0)
++UNIT_LINEAR(NSUnitSpeed, milesPerHour, @"mph", 1609.344 / 3600.0)
++UNIT_LINEAR(NSUnitSpeed, knots, @"kn", 1852.0 / 3600.0)
++
+++ (instancetype)baseUnit { return [NSUnitSpeed metersPerSecond]; }
++
++@end
++
++#pragma mark - NSUnitTemperature
++
++// Values: 0 degC is 273.15 K; a Fahrenheit degree is 5/9 K and 0 degF is 459.67 R = 459.67 * 5/9 K.
++@implementation NSUnitTemperature
++
++UNIT_LINEAR(NSUnitTemperature, kelvin, @"K", 1.0)
++UNIT_AFFINE(NSUnitTemperature, celsius, @"\u00b0C", 1.0, 273.15)
++UNIT_AFFINE(NSUnitTemperature, fahrenheit, @"\u00b0F", 5.0 / 9.0, 459.67 * 5.0 / 9.0)
++
+++ (instancetype)baseUnit { return [NSUnitTemperature kelvin]; }
++
++@end
++
++#pragma mark - NSUnitVolume
++
++// Values: The litre is 1 dm^3. The US gallon is 231 in^3 = 3.785411784 L; teaspoon, tablespoon, fluid
++// ounce, cup, pint and quart are 1/768, 1/256, 1/128, 1/16, 1/8 and 1/4 of it. The imperial gallon is
++// 4.54609 L (UK Weights and Measures Act 1985), the imperial fluid ounce 1/160 of it, the tablespoon
++// 5/8 of that ounce and the teaspoon a third of a tablespoon. The US dry bushel is 2150.42 in^3, an
++// acre foot 43560 ft^3 (NIST SP 811, appendix B). A metric cup is 250 mL.
++@implementation NSUnitVolume
++
++UNIT_LINEAR(NSUnitVolume, megaliters, @"ML", 1.0e6)
++UNIT_LINEAR(NSUnitVolume, kiloliters, @"kL", 1.0e3)
++UNIT_LINEAR(NSUnitVolume, liters, @"L", 1.0)
++UNIT_LINEAR(NSUnitVolume, deciliters, @"dL", 0.1)
++UNIT_LINEAR(NSUnitVolume, centiliters, @"cL", 0.01)
++UNIT_LINEAR(NSUnitVolume, milliliters, @"mL", 0.001)
++UNIT_LINEAR(NSUnitVolume, cubicKilometers, @"km\u00b3", 1.0e12)
++UNIT_LINEAR(NSUnitVolume, cubicMeters, @"m\u00b3", 1000.0)
++UNIT_LINEAR(NSUnitVolume, cubicDecimeters, @"dm\u00b3", 1.0)
++UNIT_LINEAR(NSUnitVolume, cubicCentimeters, @"cm\u00b3", 0.001)
++UNIT_LINEAR(NSUnitVolume, cubicMillimeters, @"mm\u00b3", 1.0e-6)
++UNIT_LINEAR(NSUnitVolume, cubicInches, @"in\u00b3", 1000.0 * 0.0254 * 0.0254 * 0.0254)
++UNIT_LINEAR(NSUnitVolume, cubicFeet, @"ft\u00b3", 1000.0 * 0.3048 * 0.3048 * 0.3048)
++UNIT_LINEAR(NSUnitVolume, cubicYards, @"yd\u00b3", 1000.0 * 0.9144 * 0.9144 * 0.9144)
++UNIT_LINEAR(NSUnitVolume, cubicMiles, @"mi\u00b3", 1000.0 * 1609.344 * 1609.344 * 1609.344)
++UNIT_LINEAR(NSUnitVolume, acreFeet, @"acre ft", 43560.0 * 1000.0 * 0.3048 * 0.3048 * 0.3048)
++UNIT_LINEAR(NSUnitVolume, bushels, @"bsh", 2150.42 * 1000.0 * 0.0254 * 0.0254 * 0.0254)
++UNIT_LINEAR(NSUnitVolume, teaspoons, @"tsp", 3.785411784 / 768.0)
++UNIT_LINEAR(NSUnitVolume, tablespoons, @"tbsp", 3.785411784 / 256.0)
++UNIT_LINEAR(NSUnitVolume, fluidOunces, @"fl oz", 3.785411784 / 128.0)
++UNIT_LINEAR(NSUnitVolume, cups, @"cup", 3.785411784 / 16.0)
++UNIT_LINEAR(NSUnitVolume, pints, @"pt", 3.785411784 / 8.0)
++UNIT_LINEAR(NSUnitVolume, quarts, @"qt", 3.785411784 / 4.0)
++UNIT_LINEAR(NSUnitVolume, gallons, @"gal", 3.785411784)
++UNIT_LINEAR(NSUnitVolume, imperialTeaspoons, @"tsp", 4.54609 / 160.0 * 0.625 / 3.0)
++UNIT_LINEAR(NSUnitVolume, imperialTablespoons, @"tbsp", 4.54609 / 160.0 * 0.625)
++UNIT_LINEAR(NSUnitVolume, imperialFluidOunces, @"fl oz", 4.54609 / 160.0)
++UNIT_LINEAR(NSUnitVolume, imperialPints, @"pt", 4.54609 / 8.0)
++UNIT_LINEAR(NSUnitVolume, imperialQuarts, @"qt", 4.54609 / 4.0)
++UNIT_LINEAR(NSUnitVolume, imperialGallons, @"gal", 4.54609)
++UNIT_LINEAR(NSUnitVolume, metricCups, @"metric cup", 0.25)
++
+++ (instancetype)baseUnit { return [NSUnitVolume liters]; }
++
++@end
++
++#pragma mark - Archive identifiers
++
++// The ids with which an archive names some predefined units (the others are archived as -1 and
++// are identified by their symbol and converter).
++NSInteger _NSDimensionArchiveSpecifier(NSDimension *unit)
++{
++    struct { Class dimension; SEL selector; NSInteger specifier; } known[] = {
++        { [NSUnitLength class], @selector(meters), 1280 },
++        { [NSUnitLength class], @selector(kilometers), 1282 },
++        { [NSUnitMass class], @selector(grams), 1536 },
++        { [NSUnitDuration class], @selector(seconds), 1030 },
++        { [NSUnitSpeed class], @selector(metersPerSecond), 2304 },
++        { [NSUnitTemperature class], @selector(fahrenheit), 2561 },
++    };
++
++    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++)
++    {
++        if ([unit class] == known[i].dimension && [unit isEqual:[known[i].dimension performSelector:known[i].selector]])
++            return known[i].specifier;
++    }
++    return -1;
++}
+diff --git a/src/NSUnitDuration.m b/src/NSUnitDuration.m
+deleted file mode 100644
+index 2b63f5a83adc94ba95686ac4be62117b0ce1476e..0000000000000000000000000000000000000000
+--- a/src/NSUnitDuration.m
++++ /dev/null
+@@ -1,15 +0,0 @@
+-#import <Foundation/NSUnitDuration.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
+-
+-@implementation NSUnitDuration
+-
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+-}
+-
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+-}
+-
+-@end
+diff --git a/src/NSUnitInternal.h b/src/NSUnitInternal.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1316329314a3e95e70b3ef9b7ff6d030876445a8
+--- /dev/null
++++ b/src/NSUnitInternal.h
+@@ -0,0 +1,36 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// Private pieces of the unit classes shared between their implementation files.
++
++#import <Foundation/NSUnit.h>
++
++// The converter of the fuel efficiency units that are distance per volume.
++@interface NSUnitConverterReciprocal : NSUnitConverter <NSCopying, NSSecureCoding>
++{
++    double _coefficient;
++}
++
++- (instancetype)initWithCoefficient:(double)coefficient;
++
++@end
++
++// The id that identifies a predefined unit in an archive, or -1 for one that is not among the
++// units whose id is known.
++NSInteger _NSDimensionArchiveSpecifier(NSDimension *unit);
+diff --git a/src/NSUnitLength.m b/src/NSUnitLength.m
+deleted file mode 100644
+index f8635970115a77278937dc8edae1a34f651aeeda..0000000000000000000000000000000000000000
+--- a/src/NSUnitLength.m
++++ /dev/null
+@@ -1,15 +0,0 @@
+-#import <Foundation/NSUnitLength.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
+-
+-@implementation NSUnitLength
+-
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+-}
+-
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+-}
+-
+-@end
+diff --git a/include/Foundation/NSURL.h b/include/Foundation/NSURL.h
+index 2da3da7e62f177a305953d2f14013009d6bfd019..3ffe5956d7cc3182a09f14e13b225d54488a7bd5 100644
+--- a/include/Foundation/NSURL.h
++++ b/include/Foundation/NSURL.h
+@@ -3,44 +3,46 @@
+ 
+ @class NSNumber, NSData, NSDictionary;
+ 
++typedef NSString * NSURLResourceKey;
++
+ FOUNDATION_EXPORT NSString * const NSURLFileScheme;
+-FOUNDATION_EXPORT NSString * const NSURLKeysOfUnsetValuesKey;
+-FOUNDATION_EXPORT NSString * const NSURLNameKey;
+-FOUNDATION_EXPORT NSString * const NSURLLocalizedNameKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsRegularFileKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsDirectoryKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsSymbolicLinkKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsVolumeKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsPackageKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsSystemImmutableKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsUserImmutableKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsHiddenKey;
+-FOUNDATION_EXPORT NSString * const NSURLHasHiddenExtensionKey;
+-FOUNDATION_EXPORT NSString * const NSURLCreationDateKey;
+-FOUNDATION_EXPORT NSString * const NSURLContentAccessDateKey;
+-FOUNDATION_EXPORT NSString * const NSURLContentModificationDateKey;
+-FOUNDATION_EXPORT NSString * const NSURLAttributeModificationDateKey;
+-FOUNDATION_EXPORT NSString * const NSURLLinkCountKey;
+-FOUNDATION_EXPORT NSString * const NSURLParentDirectoryURLKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeURLKey;
+-FOUNDATION_EXPORT NSString * const NSURLTypeIdentifierKey;
+-FOUNDATION_EXPORT NSString * const NSURLLocalizedTypeDescriptionKey;
+-FOUNDATION_EXPORT NSString * const NSURLLabelNumberKey;
+-FOUNDATION_EXPORT NSString * const NSURLLabelColorKey;
+-FOUNDATION_EXPORT NSString * const NSURLLocalizedLabelKey;
+-FOUNDATION_EXPORT NSString * const NSURLEffectiveIconKey;
+-FOUNDATION_EXPORT NSString * const NSURLCustomIconKey;
+-FOUNDATION_EXPORT NSString * const NSURLFileResourceIdentifierKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIdentifierKey;
+-FOUNDATION_EXPORT NSString * const NSURLPreferredIOBlockSizeKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsReadableKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsWritableKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsExecutableKey;
+-FOUNDATION_EXPORT NSString * const NSURLFileSecurityKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsExcludedFromBackupKey;
+-FOUNDATION_EXPORT NSString * const NSURLPathKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsMountTriggerKey;
+-FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLKeysOfUnsetValuesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLNameKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedNameKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsRegularFileKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsDirectoryKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsSymbolicLinkKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsVolumeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsPackageKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsSystemImmutableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsUserImmutableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsHiddenKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLHasHiddenExtensionKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLCreationDateKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLContentAccessDateKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLContentModificationDateKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLAttributeModificationDateKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLLinkCountKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLParentDirectoryURLKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeURLKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLTypeIdentifierKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedTypeDescriptionKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLLabelNumberKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLLabelColorKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedLabelKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLEffectiveIconKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLCustomIconKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLFileResourceIdentifierKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIdentifierKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLPreferredIOBlockSizeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsReadableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsWritableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsExecutableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLFileSecurityKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsExcludedFromBackupKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLPathKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsMountTriggerKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLFileResourceTypeKey;
+ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeNamedPipe;
+ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeCharacterSpecial;
+ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeDirectory;
+@@ -49,52 +51,57 @@ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeRegular;
+ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeSymbolicLink;
+ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeSocket;
+ FOUNDATION_EXPORT NSString * const NSURLFileResourceTypeUnknown;
+-FOUNDATION_EXPORT NSString * const NSURLFileSizeKey;
+-FOUNDATION_EXPORT NSString * const NSURLFileAllocatedSizeKey;
+-FOUNDATION_EXPORT NSString * const NSURLTotalFileSizeKey;
+-FOUNDATION_EXPORT NSString * const NSURLTotalFileAllocatedSizeKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsAliasFileKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeLocalizedFormatDescriptionKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeTotalCapacityKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeAvailableCapacityKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeResourceCountKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsPersistentIDsKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsSymbolicLinksKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsHardLinksKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsJournalingKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsJournalingKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsSparseFilesKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsZeroRunsKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsCaseSensitiveNamesKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsCasePreservedNamesKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsRootDirectoryDatesKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsVolumeSizesKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsRenamingKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsAdvisoryFileLockingKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeSupportsExtendedSecurityKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsBrowsableKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeMaximumFileSizeKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsEjectableKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsRemovableKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsInternalKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsAutomountedKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsLocalKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeIsReadOnlyKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeCreationDateKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeURLForRemountingKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeUUIDStringKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeNameKey;
+-FOUNDATION_EXPORT NSString * const NSURLVolumeLocalizedNameKey;
+-FOUNDATION_EXPORT NSString * const NSURLIsUbiquitousItemKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemHasUnresolvedConflictsKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemIsDownloadedKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemIsDownloadingKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemIsUploadedKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemIsUploadingKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemPercentDownloadedKey;
+-FOUNDATION_EXPORT NSString * const NSURLUbiquitousItemPercentUploadedKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLFileSizeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLFileAllocatedSizeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLTotalFileSizeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLTotalFileAllocatedSizeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsAliasFileKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeLocalizedFormatDescriptionKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeTotalCapacityKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeAvailableCapacityKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeResourceCountKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsPersistentIDsKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsSymbolicLinksKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsHardLinksKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsCompressionKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsFileCloningKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsSwapRenamingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsExclusiveRenamingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsImmutableFilesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsAccessPermissionsKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsJournalingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsJournalingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsSparseFilesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsZeroRunsKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsCaseSensitiveNamesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsCasePreservedNamesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsRootDirectoryDatesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsVolumeSizesKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsRenamingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsAdvisoryFileLockingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsExtendedSecurityKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsBrowsableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeMaximumFileSizeKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsEjectableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsRemovableKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsInternalKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsAutomountedKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsLocalKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsReadOnlyKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeCreationDateKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeURLForRemountingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeUUIDStringKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeNameKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeLocalizedNameKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLIsUbiquitousItemKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemHasUnresolvedConflictsKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsDownloadedKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsDownloadingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsUploadedKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsUploadingKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemPercentDownloadedKey;
++FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemPercentUploadedKey;
+ 
+-typedef NSString * NSURLResourceKey;
+ typedef NSString* NSURLUbiquitousItemDownloadingStatus;
+ 
+ FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusNotDownloaded;
+@@ -124,6 +131,8 @@ typedef NSUInteger NSURLBookmarkFileCreationOptions;
+ 
+ + (id)fileURLWithPath:(NSString *)path isDirectory:(BOOL) isDir;
+ + (id)fileURLWithPath:(NSString *)path;
+++ (id)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)baseURL;
+++ (id)fileURLWithPath:(NSString *)path relativeToURL:(NSURL *)baseURL;
+ + (id)fileURLWithFileSystemRepresentation:(const char *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)baseURL;
+ + (id)URLWithString:(NSString *)URLString;
+ + (id)URLWithString:(NSString *)URLString relativeToURL:(NSURL *)baseURL;
+@@ -134,6 +143,8 @@ typedef NSUInteger NSURLBookmarkFileCreationOptions;
+ - (id)initWithScheme:(NSString *)scheme host:(NSString *)host path:(NSString *)path;
+ - (id)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
+ - (id)initFileURLWithPath:(NSString *)path;
++- (id)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)baseURL;
++- (id)initFileURLWithPath:(NSString *)path relativeToURL:(NSURL *)baseURL;
+ - (id)initWithString:(NSString *)URLString;
+ - (id)initWithString:(NSString *)URLString relativeToURL:(NSURL *)baseURL;
+ - (NSString *)absoluteString;
+@@ -153,7 +164,8 @@ typedef NSUInteger NSURLBookmarkFileCreationOptions;
+ - (NSString *)relativePath;
+ - (BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxBufferLength;
+ - (const char *)fileSystemRepresentation NS_RETURNS_INNER_POINTER;
+-- (BOOL)isFileURL;
++@property (readonly, getter=isFileURL) BOOL fileURL;
++@property (readonly) BOOL hasDirectoryPath;
+ - (NSURL *)standardizedURL;
+ - (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error;
+ - (BOOL)isFileReferenceURL;
+diff --git a/include/Foundation/NSNotification.h b/include/Foundation/NSNotification.h
+index beb3ae47dc9dda8b67dce6a8a9c171b10ff0a602..481c005a881cabd2d7b4a5b997946ab38d6cdbef 100644
+--- a/include/Foundation/NSNotification.h
++++ b/include/Foundation/NSNotification.h
+@@ -7,16 +7,16 @@ typedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;
+ 
+ @interface NSNotification : NSObject <NSCopying, NSCoding>
+ 
+-- (NSString *)name;
+-- (id)object;
+-- (NSDictionary *)userInfo;
++- (NSNotificationName _Nonnull)name;
++- (id _Nullable)object;
++- (NSDictionary * _Nullable)userInfo;
+ 
+ @end
+ 
+ @interface NSNotification (NSNotificationCreation)
+ 
+-+ (instancetype)notificationWithName:(NSString *)aName object:(id)anObject;
+-+ (instancetype)notificationWithName:(NSString *)aName object:(id)anObject userInfo:(NSDictionary *)aUserInfo;
+++ (instancetype _Nonnull)notificationWithName:(NSNotificationName _Nonnull)aName object:(id _Nullable)anObject;
+++ (instancetype _Nonnull)notificationWithName:(NSNotificationName _Nonnull)aName object:(id _Nullable)anObject userInfo:(NSDictionary * _Nullable)aUserInfo;
+ 
+ @end
+ 
+@@ -26,15 +26,15 @@ typedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;
+     pthread_mutex_t _observersLock;
+ }
+ 
+-+ (id)defaultCenter;
+-- (void)addObserver:(id)observer selector:(SEL)aSelector name:(NSString *)aName object:(id)anObject;
+-- (void)postNotification:(NSNotification *)notification;
+-- (void)postNotificationName:(NSString *)aName object:(id)anObject;
+-- (void)postNotificationName:(NSString *)aName object:(id)anObject userInfo:(NSDictionary *)aUserInfo;
+-- (void)removeObserver:(id)observer;
+-- (void)removeObserver:(id)observer name:(NSString *)aName object:(id)anObject;
++@property (class, readonly, retain) NSNotificationCenter * _Nonnull defaultCenter;
++- (void)addObserver:(id _Nonnull)observer selector:(SEL _Nonnull)aSelector name:(NSNotificationName _Nullable)aName object:(id _Nullable)anObject;
++- (void)postNotification:(NSNotification * _Nonnull)notification;
++- (void)postNotificationName:(NSNotificationName _Nonnull)aName object:(id _Nullable)anObject;
++- (void)postNotificationName:(NSNotificationName _Nonnull)aName object:(id _Nullable)anObject userInfo:(NSDictionary * _Nullable)aUserInfo;
++- (void)removeObserver:(id _Nonnull)observer;
++- (void)removeObserver:(id _Nonnull)observer name:(NSNotificationName _Nullable)aName object:(id _Nullable)anObject;
+ #if NS_BLOCKS_AVAILABLE
+-- (id)addObserverForName:(NSString *)name object:(id)obj queue:(NSOperationQueue *)queue usingBlock:(void (^)(NSNotification *note))block NS_AVAILABLE(10_6, 4_0);
++- (id <NSObject> _Nonnull)addObserverForName:(NSNotificationName _Nullable)name object:(id _Nullable)obj queue:(NSOperationQueue * _Nullable)queue usingBlock:(void (^ _Nonnull)(NSNotification * _Nonnull note))block NS_AVAILABLE(10_6, 4_0);
+ #endif
+ 
+ @end
+diff --git a/include/Foundation/NSDecimalNumber.h b/include/Foundation/NSDecimalNumber.h
+index 9c4011e59bdb2235b89385f928cb4a1cd00bb844..a43570961d1b893daec4eb876976d268c162db8b 100644
+--- a/include/Foundation/NSDecimalNumber.h
++++ b/include/Foundation/NSDecimalNumber.h
+@@ -46,7 +46,7 @@ FOUNDATION_EXPORT NSString * const NSDecimalNumberDivideByZeroException;
+ - (id)initWithString:(NSString *)numberValue;
+ - (id)initWithString:(NSString *)numberValue locale:(id)locale;
+ - (NSString *)descriptionWithLocale:(id)locale;
+-- (NSDecimal)decimalValue;
++@property (readonly) NSDecimal decimalValue;
+ - (NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)decimalNumber;
+ - (NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)decimalNumber withBehavior:(id <NSDecimalNumberBehaviors>)behavior;
+ - (NSDecimalNumber *)decimalNumberBySubtracting:(NSDecimalNumber *)decimalNumber;
+@@ -76,7 +76,7 @@ FOUNDATION_EXPORT NSString * const NSDecimalNumberDivideByZeroException;
+ 
+ @interface NSNumber (NSDecimalNumberExtensions)
+ 
+-- (NSDecimal)decimalValue;
++@property (readonly) NSDecimal decimalValue;
+ 
+ @end
+ 
+diff --git a/include/Foundation/NSTimer.h b/include/Foundation/NSTimer.h
+index 1d9c3569fccb7be0277b343d5155bc8ff1078ff7..00bbb8f2bfa9e4c5f7849894c974a82bd8ec8445 100644
+--- a/include/Foundation/NSTimer.h
++++ b/include/Foundation/NSTimer.h
+@@ -1,25 +1,27 @@
+ #import <Foundation/NSObject.h>
+ #import <Foundation/NSDate.h>
+ 
++NS_ASSUME_NONNULL_BEGIN
++
+ @interface NSTimer : NSObject
+ 
+ + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti invocation:(NSInvocation *)invocation repeats:(BOOL)yesOrNo;
+ + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti invocation:(NSInvocation *)invocation repeats:(BOOL)yesOrNo;
+-+ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti target:(id)aTarget selector:(SEL)sel userInfo:(id)userInfo repeats:(BOOL)yesOrNo;
+-+ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti target:(id)aTarget selector:(SEL)sel userInfo:(id)userInfo repeats:(BOOL)yesOrNo;
+++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti target:(id)aTarget selector:(SEL)sel userInfo:(nullable id)userInfo repeats:(BOOL)yesOrNo;
+++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti target:(id)aTarget selector:(SEL)sel userInfo:(nullable id)userInfo repeats:(BOOL)yesOrNo;
+ + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block;
+-+ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti repeats:(BOOL)yesOrNo block:(void (^)(NSTimer *))block;
+++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti repeats:(BOOL)yesOrNo block:(void (^)(NSTimer *timer))block;
+ 
+-- (id)initWithFireDate:(NSDate *)date interval:(NSTimeInterval)ti target:(id)t selector:(SEL)s userInfo:(id)ui repeats:(BOOL)rep;
+-- (instancetype)initWithFireDate:(NSDate *)date  interval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block;
++- (instancetype)initWithFireDate:(NSDate *)date interval:(NSTimeInterval)ti target:(id)t selector:(SEL)s userInfo:(nullable id)ui repeats:(BOOL)rep;
++- (instancetype)initWithFireDate:(NSDate *)date interval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block;
+ - (void)fire;
+-- (NSDate *)fireDate;
+-- (void)setFireDate:(NSDate *)date;
+-- (NSTimeInterval)timeInterval;
++@property (copy) NSDate *fireDate;
++@property (readonly) NSTimeInterval timeInterval;
++@property NSTimeInterval tolerance;
+ - (void)invalidate;
+-- (BOOL)isValid;
+-- (id)userInfo;
+-- (NSTimeInterval)tolerance;
+-- (void)setTolerance:(NSTimeInterval)tolerance;
++@property (readonly, getter=isValid) BOOL valid;
++@property (nullable, readonly, retain) id userInfo;
+ 
+ @end
++
++NS_ASSUME_NONNULL_END
+diff --git a/include/Foundation/NSData.h b/include/Foundation/NSData.h
+index aa4d4a9d4e42dafc22f08f93e2b28c0e87428703..36da09d981f530ff9432b09c4e541de0ebcb6b87 100644
+--- a/include/Foundation/NSData.h
++++ b/include/Foundation/NSData.h
+@@ -8,8 +8,12 @@ typedef NS_OPTIONS(NSUInteger, NSDataReadingOptions) {
+     NSDataReadingUncached     = 1UL << 1,
+     NSDataReadingMappedAlways = 1UL << 3,
+     NSDataReadingMapped       = NSDataReadingMappedIfSafe,
+-    NSMappedRead              = NSDataReadingMapped,
+-    NSUncachedRead            = NSDataReadingUncached
++
++    // Legacy spellings, kept for existing Objective-C callers. NS_SWIFT_UNAVAILABLE takes them out of
++    // the Clang importer's common-prefix computation, which would otherwise shrink to "NS" and import
++    // the options above as .dataReadingMappedIfSafe rather than macOS's .mappedIfSafe.
++    NSMappedRead   NS_SWIFT_UNAVAILABLE("Use NSDataReadingMappedIfSafe") = NSDataReadingMapped,
++    NSUncachedRead NS_SWIFT_UNAVAILABLE("Use NSDataReadingUncached")     = NSDataReadingUncached
+ };
+ 
+ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
+@@ -20,7 +24,9 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
+     NSDataWritingFileProtectionCompleteUnlessOpen                   = 0x30000000,
+     NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication = 0x40000000,
+     NSDataWritingFileProtectionMask                                 = 0xf0000000,
+-    NSAtomicWrite = NSDataWritingAtomic
++
++    // Legacy spelling; see the note on NSMappedRead above.
++    NSAtomicWrite NS_SWIFT_UNAVAILABLE("Use NSDataWritingAtomic") = NSDataWritingAtomic
+ };
+ 
+ typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
+@@ -42,12 +48,16 @@ typedef NS_OPTIONS(NSUInteger, NSDataBase64DecodingOptions) {
+ @interface NSData : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
+ 
+ - (NSUInteger)length;
+-- (const void *)bytes NS_RETURNS_INNER_POINTER;
+ 
+ @end
+ 
+ @interface NSData (NSExtendedData)
+ 
++// Declared here, not on the primary @interface above: NSData's real storage lives in a private
++// __NSCFData subclass and this accessor is implemented in a category (src/NSData.m), so declaring
++// the property in a category too keeps Clang from auto-synthesizing a shadowing ivar/getter on the
++// empty primary @implementation NSData in CoreFoundation's NSData.m.
++@property (readonly) const void * _Nonnull bytes NS_RETURNS_INNER_POINTER;
+ - (NSString *)description;
+ - (void)getBytes:(void *)buffer length:(NSUInteger)length;
+ - (void)getBytes:(void *)buffer range:(NSRange)range;
+diff --git a/include/Foundation/NSLocale.h b/include/Foundation/NSLocale.h
+index c85fc758a329017162fdd4942d81d58f6ce376bf..2145421f522bfc7c23ce1dabd47da0802a546339 100644
+--- a/include/Foundation/NSLocale.h
++++ b/include/Foundation/NSLocale.h
+@@ -52,8 +52,9 @@ FOUNDATION_EXPORT NSString * const NSISO8601Calendar;
+ 
+ @interface NSLocale (NSExtendedLocale)
+ 
+-- (NSString *)localeIdentifier;
++@property (readonly, copy) NSString *localeIdentifier;
+ - (NSString *)languageCode;
++- (NSString *)languageIdentifier;
+ 
+ @end
+ 
+diff --git a/include/Foundation/NSOperation.h b/include/Foundation/NSOperation.h
+index 4f9b51874315d30bf3ce14e9f74c8a214d0feb11..aba2ee0a27f06d4f61e64c3602c7dd8c6dc39759 100644
+--- a/include/Foundation/NSOperation.h
++++ b/include/Foundation/NSOperation.h
+@@ -35,7 +35,7 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
+ - (BOOL)isExecuting;
+ - (BOOL)isFinished;
+ - (BOOL)isConcurrent;
+-- (BOOL)isReady;
++@property (readonly, getter=isReady) BOOL ready;
+ - (void)addDependency:(NSOperation *)op;
+ - (void)removeDependency:(NSOperation *)op;
+ - (NSArray *)dependencies;
+@@ -59,6 +59,8 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
+ }
+ 
+ #if NS_BLOCKS_AVAILABLE
++// Implemented by NSBlockOperation; expose it to Swift as BlockOperation(block:).
++- (instancetype)initWithBlock:(void (^)(void))block;
+ + (id)blockOperationWithBlock:(void (^)(void))block;
+ - (void)addExecutionBlock:(void (^)(void))block;
+ - (NSArray *)executionBlocks;
+@@ -107,14 +109,11 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
+ #if NS_BLOCKS_AVAILABLE
+ - (void)addOperationWithBlock:(void (^)(void))block;
+ #endif
+-- (NSArray *)operations;
+-- (NSUInteger)operationCount;
+-- (NSInteger)maxConcurrentOperationCount;
+-- (void)setMaxConcurrentOperationCount:(NSInteger)cnt;
+-- (void)setSuspended:(BOOL)b;
+-- (BOOL)isSuspended;
+-- (void)setName:(NSString *)n;
+-- (NSString *)name;
++@property (readonly, copy) NSArray *operations;
++@property (readonly) NSUInteger operationCount;
++@property NSInteger maxConcurrentOperationCount;
++@property (getter=isSuspended) BOOL suspended;
++@property (copy) NSString *name;
+ - (void)cancelAllOperations;
+ - (void)waitUntilAllOperationsAreFinished;
+ 
+diff --git a/include/Foundation/NSPropertyList.h b/include/Foundation/NSPropertyList.h
+index c6e623e8a19384601168b554ab3f1cded6fda5ba..98f8faee7927ee6209254aea53adb78521a9ff33 100644
+--- a/include/Foundation/NSPropertyList.h
++++ b/include/Foundation/NSPropertyList.h
+@@ -15,7 +15,7 @@ typedef NS_ENUM(NSUInteger, NSPropertyListFormat) {
+     NSPropertyListBinaryFormat_v1_0 = kCFPropertyListBinaryFormat_v1_0
+ };
+ 
+-typedef NSUInteger NSPropertyListReadOptions;
++typedef NSPropertyListMutabilityOptions NSPropertyListReadOptions;
+ typedef NSUInteger NSPropertyListWriteOptions;
+ 
+ @interface NSPropertyListSerialization : NSObject
+diff --git a/src/NSLocale.m b/src/NSLocale.m
+index f005eecf42d0fe80a50f4ece3830cb5ae9b8bfb8..316175b12847e7377a45fa09d5716b9320e18355 100644
+--- a/src/NSLocale.m
++++ b/src/NSLocale.m
+@@ -10,6 +10,7 @@
+ #import <Foundation/NSCoder.h>
+ #import <Foundation/NSException.h>
+ #import <Foundation/NSNotification.h>
++#import <Foundation/NSString.h>
+ 
+ CF_PRIVATE
+ @interface NSAutoLocale : NSLocale
+@@ -40,6 +41,15 @@ CF_PRIVATE
+     return [self objectForKey: NSLocaleLanguageCode];
+ }
+ 
++- (NSString *)languageIdentifier {
++    NSString *identifier = [self localeIdentifier];
++    NSRange keywordStart = [identifier rangeOfString:@"@"];
++    if (keywordStart.location != NSNotFound) {
++        identifier = [identifier substringToIndex:keywordStart.location];
++    }
++    return [[self class] canonicalLanguageIdentifierFromString:identifier];
++}
++
+ @end
+ 
+ 
+diff --git a/src/NSNotificationCenter.m b/src/NSNotificationCenter.m
+index 0034834e1023052539f374d13730dc4b61620f2b..9fc27eefbde8fc84aec9b8385217bcf67d95fefe 100644
+--- a/src/NSNotificationCenter.m
++++ b/src/NSNotificationCenter.m
+@@ -91,7 +91,7 @@
+ 
+ @implementation NSNotificationCenter
+ 
+-+ (id)defaultCenter
+++ (NSNotificationCenter *)defaultCenter
+ {
+     static NSNotificationCenter *defaultCenter = nil;
+     static dispatch_once_t once = 0L;
+diff --git a/src/NSRunLoop.m b/src/NSRunLoop.m
+index 4bbd1758b0aac32c7b9d8b00670dcf32f1cdb1e6..056bc97ee34e7222848e8138ea25082c06d1b226 100644
+--- a/src/NSRunLoop.m
++++ b/src/NSRunLoop.m
+@@ -551,4 +551,16 @@ static void __NSFireDelayedPerform(CFRunLoopTimerRef timer, void *info)
+     }
+ }
+ 
++- (void)performInModes:(NSArray<NSRunLoopMode> *)modes block:(void (^)(void))block
++{
++    CFRunLoopPerformBlock(_rl, (CFArrayRef)modes, block);
++    // CFRunLoopPerformBlock does not wake a sleeping run loop, so a block queued from another thread would wait for unrelated input.
++    CFRunLoopWakeUp(_rl);
++}
++
++- (void)performBlock:(void (^)(void))block
++{
++    [self performInModes:@[NSDefaultRunLoopMode] block:block];
++}
++
+ @end
+diff --git a/src/NSURL.m b/src/NSURL.m
+index d9913ee511ff5051619bae39a72b41a540030b1d..de1acadf8a1c69f3c1034a6393da690999b46324 100644
+--- a/src/NSURL.m
++++ b/src/NSURL.m
+@@ -6,6 +6,12 @@
+ //
+ 
+ #import <Foundation/NSURL.h>
++
++NSURLResourceKey const NSURLVolumeSupportsFileCloningKey = @"NSURLVolumeSupportsFileCloningKey";
++NSURLResourceKey const NSURLVolumeSupportsSwapRenamingKey = @"NSURLVolumeSupportsSwapRenamingKey";
++NSURLResourceKey const NSURLVolumeSupportsExclusiveRenamingKey = @"NSURLVolumeSupportsExclusiveRenamingKey";
++NSURLResourceKey const NSURLVolumeSupportsImmutableFilesKey = @"NSURLVolumeSupportsImmutableFilesKey";
++NSURLResourceKey const NSURLVolumeSupportsAccessPermissionsKey = @"NSURLVolumeSupportsAccessPermissionsKey";
+ #import <Foundation/NSFileManager.h>
+ #import <Foundation/NSException.h>
+ #import "NSObjectInternal.h"
+@@ -89,6 +95,61 @@ OBJC_PROTOCOL_IMPL_PUSH
+ }
+ OBJC_PROTOCOL_IMPL_POP
+ 
++- (id)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)baseURL
++{
++    if (path == nil)
++    {
++        [self release];
++        [NSException raise:NSInvalidArgumentException format:@"path cannot be nil"];
++        return nil;
++    }
++
++    CFURLRef url = CFURLCreateWithFileSystemPathRelativeToBase(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle, isDir, (CFURLRef)baseURL);
++
++    if ([self class] == [NSURL class])
++    {
++        [self release];
++        return (NSURL *)url;
++    }
++
++    self = [super init];
++    if (self)
++    {
++        _reserved = (void *)url;
++    }
++    else if (url)
++    {
++        CFRelease(url);
++    }
++    return self;
++}
++
++- (id)initFileURLWithPath:(NSString *)path relativeToURL:(NSURL *)baseURL
++{
++    if (path == nil)
++    {
++        [self release];
++        [NSException raise:NSInvalidArgumentException format:@"path cannot be nil"];
++        return nil;
++    }
++
++    // Whether the path names a directory is decided by the file system, after
++    // resolving a relative path against the base URL (not the current directory).
++    NSString *fullPath = path;
++    if (![path isAbsolutePath] && baseURL != nil)
++    {
++        NSString *basePath = [baseURL path];
++        if (basePath != nil)
++        {
++            fullPath = [basePath stringByAppendingPathComponent:path];
++        }
++    }
++
++    BOOL isDir = NO;
++    [[NSFileManager defaultManager] fileExistsAtPath:fullPath isDirectory:&isDir];
++    return [self initFileURLWithPath:path isDirectory:isDir relativeToURL:baseURL];
++}
++
+ - (id)initFileURLWithFileSystemRepresentation:(const char *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)baseURL
+ {
+     if ([self class] == [NSURL class])
+@@ -136,6 +197,16 @@ OBJC_PROTOCOL_IMPL_PUSH
+     return [[[self alloc] initFileURLWithPath:path] autorelease];
+ }
+ 
+++ (id)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(NSURL *)baseURL
++{
++    return [[[self alloc] initFileURLWithPath:path isDirectory:isDir relativeToURL:baseURL] autorelease];
++}
++
+++ (id)fileURLWithPath:(NSString *)path relativeToURL:(NSURL *)baseURL
++{
++    return [[[self alloc] initFileURLWithPath:path relativeToURL:baseURL] autorelease];
++}
++
+ + (id)URLWithString:(NSString *)str relativeToURL:(NSURL *)url
+ {
+     if (str == nil)
+@@ -157,6 +228,11 @@ OBJC_PROTOCOL_IMPL_PUSH
+     return _CFURLIsFileURL([self _cfurl]);
+ }
+ 
++- (BOOL)hasDirectoryPath
++{
++    return CFURLHasDirectoryPath([self _cfurl]);
++}
++
+ - (NSString *)fragment
+ {
+     return [(NSString *)CFURLCopyFragment([self _cfurl], NULL) autorelease];
+diff --git a/include/Foundation/NSDateFormatter.h b/include/Foundation/NSDateFormatter.h
+index 5dce1e0deb20571e34a58bf20bf5268d5f534732..309ba80d25d572c5d94864da2c717aa17f8589e5 100644
+--- a/include/Foundation/NSDateFormatter.h
++++ b/include/Foundation/NSDateFormatter.h
+@@ -35,8 +35,7 @@ typedef NS_ENUM(NSUInteger, NSDateFormatterBehavior) {
+ - (void)setDateStyle:(NSDateFormatterStyle)style;
+ - (NSDateFormatterStyle)timeStyle;
+ - (void)setTimeStyle:(NSDateFormatterStyle)style;
+-- (NSLocale *)locale;
+-- (void)setLocale:(NSLocale *)locale;
++@property (retain) NSLocale *locale;
+ - (BOOL)generatesCalendarDates;
+ - (void)setGeneratesCalendarDates:(BOOL)generate;
+ - (NSDateFormatterBehavior)formatterBehavior;
+@@ -47,8 +46,7 @@ typedef NS_ENUM(NSUInteger, NSDateFormatterBehavior) {
+ - (void)setDateFormat:(NSString *)string;
+ - (NSTimeZone *)timeZone;
+ - (void)setTimeZone:(NSTimeZone *)tz;
+-- (NSCalendar *)calendar;
+-- (void)setCalendar:(NSCalendar *)calendar;
++@property (retain) NSCalendar *calendar;
+ - (BOOL)isLenient;
+ - (void)setLenient:(BOOL)lenient;
+ - (NSDate *)twoDigitStartDate;
+diff --git a/include/Foundation/NSKeyedArchiver.h b/include/Foundation/NSKeyedArchiver.h
+index 01132cfb940c18700be365c12552bfc2a50e1742..3bba72674bce995b1da82a1236cd820d2ce8e3de 100644
+--- a/include/Foundation/NSKeyedArchiver.h
++++ b/include/Foundation/NSKeyedArchiver.h
+@@ -1,6 +1,7 @@
+ #import <Foundation/NSError.h>
+ #import <Foundation/NSCoder.h>
+ #import <Foundation/NSPropertyList.h>
++#import <Foundation/NSSet.h>
+ #import <CoreFoundation/CFDictionary.h>
+ #import <CoreFoundation/CFNumber.h>
+ #import <CoreFoundation/CFSet.h>
+@@ -106,7 +107,10 @@ typedef struct offsetDataStruct offsetDataStruct;
+     CFMutableDictionaryRef _reservedDictionary;
+ }
+ 
+-+ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error;
+++ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error
++    NS_SWIFT_NAME(__unarchivedObject(ofClass:fromData:));
+++ (id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error
++    NS_SWIFT_NAME(__unarchivedObject(ofClasses:fromData:));
+ + (id)unarchiveObjectWithData:(NSData *)data;
+ + (id)unarchiveObjectWithFile:(NSString *)path;
+ - (id)initForReadingWithData:(NSData *)data;

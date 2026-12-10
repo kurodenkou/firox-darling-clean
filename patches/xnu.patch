@@ -2064,3 +2064,596 @@ index addc157f..fa2e579d 100644
  #define KERN_RETURN_MAX                 0x100
  /* Maximum return value allowable
   */
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c
+index d1cdd3de..50863dff 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/getfsstat.c
+@@ -69,3 +69,3 @@ long sys_getfsstat64(struct bsd_statfs64* buf, int bufsize, int flags)
+ #ifdef __NR_statfs64
+-			if (LINUX_SYSCALL2(__NR_statfs64, (char*)buf[count].f_mntonname, &lbuf) < 0)
++			if (LINUX_SYSCALL3(__NR_statfs64, (char*)buf[count].f_mntonname, sizeof(lbuf), &lbuf) < 0)
+ #else
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c
+index a6a51627..32f9768d 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c
+@@ -21,2 +21,5 @@ extern __SIZE_TYPE__ strlen(const char* str);
+ extern int strncmp(const char* s1, const char* s2, __SIZE_TYPE__ len);
++extern int strcmp(const char* s1, const char* s2);
++
++#define BSD_MNT_LOCAL 0x00001000
+ 
+@@ -27,3 +30,31 @@ long sys_statfs(const char* path, struct bsd_statfs* buf)
+ #else
+-#	warning Not implemented
++	struct bsd_statfs64 modern = {0};
++	long result = sys_statfs64(path, &modern);
++	if (result)
++		return result;
++	*buf = (struct bsd_statfs) {
++		.f_otype = modern.f_type,
++		.f_oflags = modern.f_flags,
++		.f_bsize = modern.f_bsize,
++		.f_iosize = modern.f_iosize,
++		.f_blocks = modern.f_blocks,
++		.f_bfree = modern.f_bfree,
++		.f_bavail = modern.f_bavail,
++		.f_files = modern.f_files,
++		.f_ffree = modern.f_ffree,
++		.f_fsid = modern.f_fsid,
++		.f_owner = modern.f_owner,
++		.f_type = modern.f_type,
++		.f_flags = modern.f_flags,
++	};
++	strlcpy(buf->f_fstypename, modern.f_fstypename, sizeof(buf->f_fstypename));
++	struct vchroot_unexpand_args mount;
++	strlcpy(mount.path, modern.f_mntonname, sizeof(mount.path));
++	if (mount.path[0]) {
++		int error = vchroot_unexpand(&mount);
++		if (error < 0)
++			return errno_linux_to_bsd(error);
++	}
++	strlcpy(buf->f_mntonname, mount.path, sizeof(buf->f_mntonname));
++	strlcpy(buf->f_mntfromname, modern.f_mntfromname, sizeof(buf->f_mntfromname));
+ 	return 0;
+@@ -50,3 +81,3 @@ long sys_statfs64(const char* path, struct bsd_statfs64* buf)
+ #ifdef __NR_statfs64
+-	ret = LINUX_SYSCALL2(__NR_statfs64, vc.path, &lbuf);
++	ret = LINUX_SYSCALL3(__NR_statfs64, vc.path, sizeof(lbuf), &lbuf);
+ #else
+@@ -87,3 +118,4 @@ long sys_statfs64(const char* path, struct bsd_statfs64* buf)
+ 		len = strlen(p);
+-		if (strncmp(p, vc.path, len) != 0 || len < max_len)
++		if (strncmp(p, vc.path, len) != 0 || len < max_len ||
++			(len > 1 && vc.path[len] != '/' && vc.path[len] != '\0'))
+ 			continue;
+@@ -102,2 +134,8 @@ long sys_statfs64(const char* path, struct bsd_statfs64* buf)
+ 	close_internal(fd);
++	// Linux statfs flags do not report the BSD MNT_LOCAL attribute.
++	buf->f_flags &= ~BSD_MNT_LOCAL;
++	if (!strcmp(buf->f_fstypename, "overlay") || !strcmp(buf->f_fstypename, "btrfs") ||
++		!strcmp(buf->f_fstypename, "ext4") || !strcmp(buf->f_fstypename, "xfs") ||
++		!strcmp(buf->f_fstypename, "tmpfs"))
++		buf->f_flags |= BSD_MNT_LOCAL;
+ 	return 0;
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/file_handle.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/file_handle.c
+index 08c05fd8..0e8b556f 100644
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/file_handle.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/file_handle.c
+@@ -4,2 +4,3 @@
+ #include <os/lock.h>
++#include <limits.h>
+ 
+@@ -18,13 +19,8 @@
+ 
+-extern void free(void* ptr);
+-
+-struct SavedRef
+-{
+-	char* path;
+-	int gen;
+-};
++extern void* realloc(void* ptr, __SIZE_TYPE__ size);
+ 
+ #define MOUNT_ID_SAVED (-100)
+-static struct SavedRef g_savedRefs[200];
+-static int g_nextSavedRef = 0, g_nextGen = 0;
++static char** g_savedRefs;
++static int g_savedRefCount;
++static int g_savedRefCapacity;
+ static os_unfair_lock g_savedRefLock = OS_UNFAIR_LOCK_INIT;
+@@ -34,2 +30,40 @@ void __attribute__((weak)) os_unfair_lock_lock(os_unfair_lock_t lock) {}
+ 
++static int save_ref_path(const char* path, RefData* ref)
++{
++	for (int index = 0; index < g_savedRefCount; ++index)
++	{
++		if (strcmp(g_savedRefs[index], path) == 0)
++		{
++			ref->index = index;
++			ref->gen = index;
++			ref->mount_id = MOUNT_ID_SAVED;
++			return 0;
++		}
++	}
++
++	if (g_savedRefCount == g_savedRefCapacity)
++	{
++		if (g_savedRefCapacity > INT_MAX / 2)
++			return -ENOMEM;
++		int capacity = g_savedRefCapacity ? g_savedRefCapacity * 2 : 256;
++		if ((__SIZE_TYPE__)capacity > SIZE_MAX / sizeof(*g_savedRefs))
++			return -ENOMEM;
++		char** refs = realloc(g_savedRefs, capacity * sizeof(*refs));
++		if (!refs)
++			return -ENOMEM;
++		g_savedRefs = refs;
++		g_savedRefCapacity = capacity;
++	}
++
++	char* savedPath = strdup(path);
++	if (!savedPath)
++		return -ENOMEM;
++	int index = g_savedRefCount++;
++	g_savedRefs[index] = savedPath;
++	ref->index = index;
++	ref->gen = index;
++	ref->mount_id = MOUNT_ID_SAVED;
++	return 0;
++}
++
+ VISIBLE
+@@ -52,21 +86,16 @@ int sys_name_to_handle(const char* name, RefData* ref, int follow)
+ 
+-	// This is unfortunately the case for overlayfs, which doesn't support "nfs_export" along with "metacopy"
+-	if (ret == -LINUX_EOPNOTSUPP && sys_access(name, 0) == 0)
++	// Resolving Linux file handles by name used the retired kernel module.
++	// Use the existing path-based representation for new references.
++	if (ret == 0 || (ret == -LINUX_EOPNOTSUPP && sys_access(name, 0) == 0))
+ 	{
+-		os_unfair_lock_lock(&g_savedRefLock);
+-
+-		if (g_savedRefs[g_nextSavedRef].path)
+-			free(g_savedRefs[g_nextSavedRef].path);
+-
+-		ref->gen = g_nextGen++;
+-		g_savedRefs[g_nextSavedRef].path = strdup(name);
+-		g_savedRefs[g_nextSavedRef].gen = ref->gen;
+-		ref->mount_id = MOUNT_ID_SAVED;
+-		ref->index = g_nextSavedRef;
+-
+-		g_nextSavedRef = (g_nextSavedRef + 1) % (sizeof(g_savedRefs) / sizeof(g_savedRefs[0]));
++		struct vchroot_unexpand_args saved;
++		strcpy(saved.path, vc.path);
++		ret = vchroot_unexpand(&saved);
++		if (ret < 0)
++			return errno_linux_to_bsd(ret);
+ 
++		os_unfair_lock_lock(&g_savedRefLock);
++		ret = save_ref_path(saved.path, ref);
+ 		os_unfair_lock_unlock(&g_savedRefLock);
+-
+-		ret = 0;
++		return ret;
+ 	}
+@@ -87,6 +116,6 @@ int sys_handle_to_name(RefData* ref, char name[4096])
+ 
+-		if (g_savedRefs[ref->index].gen == ref->gen)
++		if (ref->index >= 0 && ref->index < g_savedRefCount && ref->gen == ref->index)
+ 		{
+-			strlcpy(name, g_savedRefs[ref->index].path, 4096);
+-			ret = sys_access(name, 0);
++			strlcpy(name, g_savedRefs[ref->index], 4096);
++			ret = 0;
+ 		}
+@@ -94,3 +123,3 @@ int sys_handle_to_name(RefData* ref, char name[4096])
+ 		os_unfair_lock_unlock(&g_savedRefLock);
+-		return ret;
++		return ret ? ret : sys_access(name, 0);
+ 	}
+diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/stat/common.h b/darling/src/libsystem_kernel/emulation/include/conversion/stat/common.h
+index e79d4967..32879f1f 100644
+--- a/darling/src/libsystem_kernel/emulation/include/conversion/stat/common.h
++++ b/darling/src/libsystem_kernel/emulation/include/conversion/stat/common.h
+@@ -98,5 +98,5 @@ struct bsd_statfs
+ 	long f_reserved2[2];
+-	char f_fstypename[16];
+-	char f_mntonname[1024];
+-	char f_mntfromname[1024];
++	char f_fstypename[15];
++	char f_mntonname[90];
++	char f_mntfromname[90];
+ 	char f_reserved3;
+diff --git a/bsd/sys/cdefs.h b/bsd/sys/cdefs.h
+index c00ca16deff057246f91167c54764943830183cc..6e36ae19634507f82c792d782b0e3d796f9b6bab 100644
+--- a/bsd/sys/cdefs.h
++++ b/bsd/sys/cdefs.h
+@@ -599,7 +599,9 @@
+ #define __DARWIN_ONLY_UNIX_CONFORMANCE  1
+ #define __DARWIN_ONLY_VERS_1050         1
+ #endif /* PLATFORM_DriverKit */
+-#ifdef PLATFORM_MacOSX
++/* DARLING: SDK consumers don't pass -DPLATFORM_<name> like Darling's own build does; without a platform
++ * the conformance macros stayed undefined and arm64 code got i386-era $UNIX2003 aliases. Default to macOS. */
++#if defined(PLATFORM_MacOSX) || !defined(__DARWIN_ONLY_UNIX_CONFORMANCE)
+ /* Platform: MacOSX */
+ #if defined(__i386__)
+ #define __DARWIN_ONLY_64_BIT_INO_T      0
+diff --git a/libkern/os/trace.h b/libkern/os/trace.h
+index be177686649c7659a252172d4aa662e1add4660b..5814b6fcd2e30c769fc07bea6f2f3009934c6cdb 100644
+--- a/libkern/os/trace.h
++++ b/libkern/os/trace.h
+@@ -43,7 +43,9 @@ typedef void *xpc_object_t;
+ __BEGIN_DECLS
+
+ #ifndef DARLING
+-extern void *__dso_handle;
++/* DARLING: match <os/trace_base.h> so both headers can be used in one Clang module context. */
++struct mach_header;
++extern struct mach_header __dso_handle;
+ #endif
+
+ OS_ALWAYS_INLINE
+diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/xattr/getxattr.h b/darling/src/libsystem_kernel/emulation/include/conversion/xattr/getxattr.h
+index caeff7ca..ddaf3c1c 100644
+--- a/darling/src/libsystem_kernel/emulation/include/conversion/xattr/getxattr.h
++++ b/darling/src/libsystem_kernel/emulation/include/conversion/xattr/getxattr.h
+@@ -1,6 +1,72 @@
+ #ifndef DARLING_CONVERSION_XATTR_GETXATTR
+ #define DARLING_CONVERSION_XATTR_GETXATTR
+ 
+-#define XATTR_NOFOLLOW	1
++#include <sys/errno.h>
++#include <stddef.h>
++
++#define XATTR_NOFOLLOW 1
++#define DARWIN_XATTR_CREATE 2
++#define DARWIN_XATTR_REPLACE 4
++
++static inline int xattr_linux_name(const char* name, char output[256])
++{
++    if (!name || !name[0])
++        return -EINVAL;
++    const char prefix[] = "user.";
++    size_t offset = 0;
++    while (prefix[offset] && name[offset] == prefix[offset])
++        ++offset;
++    size_t at = 0;
++    if (prefix[offset])
++        for (size_t i = 0; prefix[i]; ++i)
++            output[at++] = prefix[i];
++    for (size_t i = 0; name[i]; ++i)
++    {
++        if (at >= 255)
++            return -ENAMETOOLONG;
++        output[at++] = name[i];
++    }
++    output[at] = 0;
++    return 0;
++}
++
++static inline long xattr_darwin_list(const char* linux_names, long length,
++    char* names, unsigned long capacity)
++{
++    if (length <= 0)
++        return length;
++    if (!names && capacity)
++        return -EFAULT;
++
++    unsigned long used = 0;
++    for (long start = 0; start < length;)
++    {
++        long end = start;
++        while (end < length && linux_names[end])
++            ++end;
++        if (end == length)
++            return -EIO;
++        const char user_prefix[] = "user.";
++        const long prefix_length = sizeof(user_prefix) - 1;
++        long match = 0;
++        while (match < prefix_length && start + match < end
++                && user_prefix[match] == linux_names[start + match])
++            ++match;
++        if (match == prefix_length)
++        {
++            unsigned long count = end - start - prefix_length + 1;
++            if (capacity && count > capacity - used)
++                return -ERANGE;
++            if (capacity)
++            {
++                for (unsigned long i = 0; i < count; ++i)
++                    names[used + i] = linux_names[start + prefix_length + i];
++            }
++            used += count;
++        }
++        start = end + 1;
++    }
++    return used;
++}
+ 
+ #endif // DARLING_CONVERSION_XATTR_GETXATTR
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fgetxattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fgetxattr.c
+index 6dca7387..89915e16 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fgetxattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fgetxattr.c
+@@ -4,6 +4,7 @@
+ 
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/conversion/xattr/getxattr.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
+ long sys_fgetxattr(int fd, const char* name, char* value,
+@@ -14,7 +15,11 @@ long sys_fgetxattr(int fd, const char* name, char* value,
+ 	if (pos != 0)
+ 		return -ERANGE;
+ 
+-	ret = LINUX_SYSCALL(__NR_fgetxattr, fd, name, value, size);
++	char attribute[256];
++	ret = xattr_linux_name(name, attribute);
++	if (ret < 0)
++		return ret;
++	ret = LINUX_SYSCALL(__NR_fgetxattr, fd, attribute, value, size);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/flistxattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/flistxattr.c
+index e3c303ab..6d3a26d4 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/flistxattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/flistxattr.c
+@@ -4,6 +4,7 @@
+ 
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/conversion/xattr/getxattr.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ #include <darling/emulation/conversion/stat/common.h>
+ #include <darling/emulation/xnu_syscall/bsd/helper/misc/fdpath.h>
+@@ -28,11 +29,12 @@ long sys_flistxattr(int fd, char* namebuf, unsigned long size, int options)
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 
+-	if (S_ISLNK(st.st_mode)) {
++	char path[4096];
++	const int is_link = S_ISLNK(st.st_mode);
++	if (is_link) {
+ 		// for links, we need to use `llistxattr`
+ 		// so translate the fd to a Linux path
+ 		char buf[64] = {0};
+-		char path[4096] = {0};
+ 		__simple_sprintf(buf, "/proc/self/fd/%d", fd);
+ 		#if defined(__NR_readlink)
+ 			ret = LINUX_SYSCALL(__NR_readlink, buf, path, sizeof(path) - 1);
+@@ -42,13 +44,15 @@ long sys_flistxattr(int fd, char* namebuf, unsigned long size, int options)
+ 		if (ret < 0)
+ 			return errno_linux_to_bsd(ret);
+ 		path[ret] = '\0';
+-		ret = LINUX_SYSCALL(__NR_llistxattr, path, namebuf, size);
+-	} else {
+-		ret = LINUX_SYSCALL(__NR_flistxattr, fd, namebuf, size);
+ 	}
+-
++	long length = is_link ? LINUX_SYSCALL(__NR_llistxattr, path, NULL, 0)
++		: LINUX_SYSCALL(__NR_flistxattr, fd, NULL, 0);
++	if (length <= 0)
++		return errno_linux_to_bsd(length);
++	char* linux_names = __builtin_alloca(length);
++	ret = is_link ? LINUX_SYSCALL(__NR_llistxattr, path, linux_names, length)
++		: LINUX_SYSCALL(__NR_flistxattr, fd, linux_names, length);
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+-
+-	return ret;
++	return xattr_darwin_list(linux_names, ret, namebuf, size);
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fremovexattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fremovexattr.c
+index adaff442..3465c947 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fremovexattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fremovexattr.c
+@@ -2,13 +2,18 @@
+ 
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/conversion/xattr/getxattr.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
+ long sys_fremovexattr(int fd, const char* name, int options)
+ {
+ 	int ret;
+ 
+-	ret = LINUX_SYSCALL(__NR_fremovexattr, fd, name);
++	char attribute[256];
++	ret = xattr_linux_name(name, attribute);
++	if (ret < 0)
++		return ret;
++	ret = LINUX_SYSCALL(__NR_fremovexattr, fd, attribute);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fsetxattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fsetxattr.c
+index 9aaef2c0..3529ce22 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fsetxattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/fsetxattr.c
+@@ -4,6 +4,7 @@
+ 
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/conversion/xattr/getxattr.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
+ long sys_fsetxattr(int fd, const char* name, const void* value,
+@@ -14,7 +15,12 @@ long sys_fsetxattr(int fd, const char* name, const void* value,
+ 	if (pos != 0)
+ 		return -ERANGE;
+ 
+-	ret = LINUX_SYSCALL(__NR_fsetxattr, fd, name, value, size);
++	char attribute[256];
++	ret = xattr_linux_name(name, attribute);
++	if (ret < 0)
++		return ret;
++	const int flags = (options & (DARWIN_XATTR_CREATE | DARWIN_XATTR_REPLACE)) >> 1;
++	ret = LINUX_SYSCALL(__NR_fsetxattr, fd, attribute, value, size, flags);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/getxattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/getxattr.c
+index daca8613..4988923d 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/getxattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/getxattr.c
+@@ -18,6 +18,12 @@ long sys_getxattr(const char* path, const char* name, char* value,
+ 
+ 	if (pos != 0)
+ 		return -ERANGE;
++	if (!path)
++		return -EFAULT;
++	char attribute[256];
++	ret = xattr_linux_name(name, attribute);
++	if (ret < 0)
++		return ret;
+ 
+ 	struct vchroot_expand_args vc;
+ 	vc.flags = (options & XATTR_NOFOLLOW) ? 0 : VCHROOT_FOLLOW;
+@@ -29,10 +35,13 @@ long sys_getxattr(const char* path, const char* name, char* value,
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 
+-	ret = LINUX_SYSCALL(__NR_getxattr, vc.path, name, value, size);
++	if (options & XATTR_NOFOLLOW)
++		ret = LINUX_SYSCALL(__NR_lgetxattr, vc.path, attribute, value, size);
++	else
++		ret = LINUX_SYSCALL(__NR_getxattr, vc.path, attribute, value, size);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 
+-	return 0;
++	return ret;
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/listxattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/listxattr.c
+index f4740ec6..0b53c284 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/listxattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/listxattr.c
+@@ -6,10 +6,12 @@
+ #include <darling/emulation/linux_premigration/vchroot_expand.h>
+ #include <darling/emulation/common/bsdthread/per_thread_wd.h>
+ 
+-#define XATTR_NOFOLLOW	1
++#include <darling/emulation/conversion/xattr/getxattr.h>
+ 
+ long sys_listxattr(const char* path, char* namebuf, unsigned long size, int options)
+ {
++	if (!path)
++		return -EFAULT;
+ 	int ret;
+ 	struct vchroot_expand_args vc;
+ 
+@@ -22,13 +24,13 @@ long sys_listxattr(const char* path, char* namebuf, unsigned long size, int opti
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 
+-	if (options & XATTR_NOFOLLOW)
+-		ret = LINUX_SYSCALL(__NR_llistxattr, path, namebuf, size);
+-	else
+-		ret = LINUX_SYSCALL(__NR_listxattr, path, namebuf, size);
+-
++	const int syscall_number = (options & XATTR_NOFOLLOW) ? __NR_llistxattr : __NR_listxattr;
++	long length = LINUX_SYSCALL(syscall_number, vc.path, NULL, 0);
++	if (length <= 0)
++		return errno_linux_to_bsd(length);
++	char* linux_names = __builtin_alloca(length);
++	ret = LINUX_SYSCALL(syscall_number, vc.path, linux_names, length);
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+-
+-	return ret;
++	return xattr_darwin_list(linux_names, ret, namebuf, size);
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/removexattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/removexattr.c
+index 628a4f72..7761cb49 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/removexattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/removexattr.c
+@@ -4,16 +4,32 @@
+ #include <darling/emulation/conversion/errno.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
+-#define XATTR_NOFOLLOW	1
++#include <darling/emulation/conversion/xattr/getxattr.h>
++#include <darling/emulation/linux_premigration/vchroot_expand.h>
++#include <darling/emulation/common/bsdthread/per_thread_wd.h>
++
++#include <string.h>
+ 
+ long sys_removexattr(const char* path, const char* name, int options)
+ {
+-	int ret;
++	if (!path)
++		return -EFAULT;
++	char attribute[256];
++	int ret = xattr_linux_name(name, attribute);
++	if (ret < 0)
++		return ret;
++	struct vchroot_expand_args expanded;
++	expanded.flags = (options & XATTR_NOFOLLOW) ? 0 : VCHROOT_FOLLOW;
++	expanded.dfd = get_perthread_wd();
++	strcpy(expanded.path, path);
++	ret = vchroot_expand(&expanded);
++	if (ret < 0)
++		return errno_linux_to_bsd(ret);
+ 
+ 	if (options & XATTR_NOFOLLOW)
+-		ret = LINUX_SYSCALL(__NR_lremovexattr, path, name);
++		ret = LINUX_SYSCALL(__NR_lremovexattr, expanded.path, attribute);
+ 	else
+-		ret = LINUX_SYSCALL(__NR_removexattr, path, name);
++		ret = LINUX_SYSCALL(__NR_removexattr, expanded.path, attribute);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/setxattr.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/setxattr.c
+index c1b2d50e..553c7e84 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/setxattr.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/xattr/setxattr.c
+@@ -6,7 +6,9 @@
+ #include <darling/emulation/conversion/errno.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
+-#define XATTR_NOFOLLOW	1
++#include <darling/emulation/conversion/xattr/getxattr.h>
++#include <darling/emulation/linux_premigration/vchroot_expand.h>
++#include <darling/emulation/common/bsdthread/per_thread_wd.h>
+ 
+ long sys_setxattr(const char* path, const char* name, const void* value,
+ 		unsigned long size, unsigned int pos, int options)
+@@ -16,14 +18,26 @@ long sys_setxattr(const char* path, const char* name, const void* value,
+ 	if (pos != 0)
+ 		return -ERANGE;
+ 
++	if (!path)
++		return -EFAULT;
++	char attribute[256];
++	ret = xattr_linux_name(name, attribute);
++	if (ret < 0)
++		return ret;
++
++	struct vchroot_expand_args expanded;
++	expanded.flags = (options & XATTR_NOFOLLOW) ? 0 : VCHROOT_FOLLOW;
++	expanded.dfd = get_perthread_wd();
++	strcpy(expanded.path, path);
++	ret = vchroot_expand(&expanded);
++	if (ret < 0)
++		return errno_linux_to_bsd(ret);
++
++	const int flags = (options & (DARWIN_XATTR_CREATE | DARWIN_XATTR_REPLACE)) >> 1;
+ 	if (options & XATTR_NOFOLLOW)
+-	{
+-		ret = LINUX_SYSCALL(__NR_lsetxattr, path, name, value, size);
+-	}
++		ret = LINUX_SYSCALL(__NR_lsetxattr, expanded.path, attribute, value, size, flags);
+ 	else
+-	{
+-		ret = LINUX_SYSCALL(__NR_setxattr, path, name, value, size);
+-	}
++		ret = LINUX_SYSCALL(__NR_setxattr, expanded.path, attribute, value, size, flags);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);

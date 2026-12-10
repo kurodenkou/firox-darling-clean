@@ -21,12 +21,28 @@
 
 @implementation CIColorControls
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize inputImage = _inputImage;
+@synthesize inputBrightness = _inputBrightness;
+@synthesize inputContrast = _inputContrast;
+@synthesize inputSaturation = _inputSaturation;
+
+- (instancetype)init
+{
+    if ((self = [super init])) {
+        _inputBrightness = [@(0) retain];
+        _inputContrast = [@(1) retain];
+        _inputSaturation = [@(1) retain];
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)dealloc
+{
+    [_inputImage release];
+    [_inputBrightness release];
+    [_inputContrast release];
+    [_inputSaturation release];
+    [super dealloc];
 }
 
 @end

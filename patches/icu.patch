@@ -26,3 +26,59 @@ index 0fd84e9bb6a5d9ca3b088a2d35c98f15484f99fe..9bc82e4c8c5f1ff98042fd5b01500456
  add_darling_library(icucore SHARED ${icucore_SRCS})
  make_fat(icucore)
  set_target_properties(icucore PROPERTIES OUTPUT_NAME "icucore.A")
+diff --git a/icuSources/common/uloc.cpp b/icuSources/common/uloc.cpp
+index d473899a7df99d55df16e6a12c357ec62d7967d5..81ddff78cf6c9751a8090a4b0edaf077ed663a52 100644
+--- a/icuSources/common/uloc.cpp
++++ b/icuSources/common/uloc.cpp
+@@ -31,6 +31,7 @@
+ */
+ 
+ #include "unicode/utypes.h"
++#include "unicode/locid.h"
+ #include "unicode/ustring.h"
+ #include "unicode/uloc.h"
+ 
+@@ -1957,6 +1958,27 @@ uloc_canonicalize(const char* localeID,
+     return _canonicalize(localeID, name, nameCapacity, _ULOC_CANONICALIZE, err);
+ }
+ 
++U_CAPI int32_t U_EXPORT2
++ualoc_canonicalForm(const char* localeID, char* name, int32_t nameCapacity,
++                    UErrorCode* err)
++{
++    if (err == NULL || U_FAILURE(*err)) {
++        return 0;
++    }
++    if (nameCapacity < 0 || (name == NULL && nameCapacity != 0)) {
++        *err = U_ILLEGAL_ARGUMENT_ERROR;
++        return 0;
++    }
++
++    Locale locale = Locale::createCanonical(localeID);
++    const char* canonicalName = locale.getName();
++    int32_t nameLength = static_cast<int32_t>(uprv_strlen(canonicalName));
++    if (nameCapacity > 0) {
++        uprv_memcpy(name, canonicalName, uprv_min(nameLength, nameCapacity));
++    }
++    return u_terminateChars(name, nameCapacity, nameLength, err);
++}
++
+ U_CAPI const char*  U_EXPORT2
+ uloc_getISO3Language(const char* localeID)
+ {
+diff --git a/icuSources/common/unicode/uloc.h b/icuSources/common/unicode/uloc.h
+index 46e37ead7bbc2a8357603ffd24ea1a017d266448..b0aa623fc65a2fefb76c9469775a3a2d4ff7dbec 100644
+--- a/icuSources/common/unicode/uloc.h
++++ b/icuSources/common/unicode/uloc.h
+@@ -514,6 +514,11 @@ uloc_canonicalize(const char*    localeID,
+          int32_t nameCapacity,
+          UErrorCode* err);
+ 
++/** Returns the canonical locale name produced by Locale::createCanonical. */
++U_STABLE int32_t U_EXPORT2
++ualoc_canonicalForm(const char* localeID, char* name, int32_t nameCapacity,
++                   UErrorCode* err);
++
+ /**
+  * Gets the ISO language code for the specified locale.
+  *

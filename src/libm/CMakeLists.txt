@@ -25,6 +25,9 @@ set(libm_sources
 	#Source/nanl.c
 	#Source/version_info.c
 )
+set_source_files_properties(Source/sincos.c PROPERTIES COMPILE_FLAGS "-fno-builtin")
+# pow(10, x) is otherwise folded into __exp10, the very function being defined
+set_source_files_properties(Source/exp10.c PROPERTIES COMPILE_FLAGS "-fno-builtin")
 
 if (TARGET_i386 OR TARGET_x86_64)
 	set(libm_sources ${libm_sources}
@@ -207,16 +210,52 @@ if (BUILD_TARGET_ARM64)
 		set(mlib_guest_stubs Source/ARM/jit_libm_legacy.c)
 	endif ()
 	add_darling_arm64_library(system_m_arm64_firstpass
+		Source/exp10.c
+		Source/sincos.c
 		Source/ARM/acos_freeBSD.c
+		Source/ARM/acosh_freeBSD.c
+		Source/ARM/acoshf_freeBSD.c
 		Source/ARM/asin_freeBSD.c
+		Source/ARM/asinf_freeBSD.c
+		Source/ARM/asinh_freeBSD.c
+		Source/ARM/asinhf_freeBSD.c
+		Source/ARM/atanh_freeBSD.c
+		Source/ARM/atanhf_freeBSD.c
+		Source/ARM/coshf_freeBSD.c
+		Source/ARM/erfc.c
+		Source/ARM/erfcf.c
+		Source/ARM/erf.c
+		Source/ARM/erff.c
+		Source/ARM/expm1f_freeBSD.c
+		Source/ARM/fdim.c
+		Source/ARM/fdimf.c
 		Source/ARM/fmod.c
 		Source/ARM/fpclassify.c
 		Source/ARM/log.c
 		Source/ARM/fpclassifyf.c
 		Source/ARM/jit_libm.c ${mlib_guest_stubs}
+		Source/ARM/j0y0_freeBSD.c
+		Source/ARM/j1y1_freeBSD.c
+		Source/ARM/jnyn_freeBSD.c
+		Source/ARM/k_expf.c
+		Source/ARM/lgamma.c
+		Source/ARM/lgammaf.c
+		Source/ARM/log1pf_freeBSD.c
+		Source/ARM/logb.c
+		Source/ARM/logbf.c
 		Source/ARM/modf_IncrediblySkanky.c
 		Source/ARM/nan.c
+		Source/ARM/nextafter.c
+		Source/ARM/nextafterf.c
+		Source/ARM/remainder.c
+		Source/ARM/remainderf.c
+		Source/ARM/remquo.c
+		Source/ARM/remquof.c
+		Source/ARM/signgam.c
+		Source/ARM/sinhf_freeBSD.c
 		Source/ARM/sqrt.c
+		Source/ARM/tgamma.c
+		Source/ARM/tgammaf.c
 	)
 	if (TARGET mldr_libm_stubs)
 		add_dependencies(system_m_arm64_firstpass mldr_libm_stubs)

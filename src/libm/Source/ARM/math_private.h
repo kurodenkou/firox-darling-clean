@@ -213,4 +213,11 @@ do {								\
 #define	__ieee754_remainderf remainderf
 #define	__ieee754_scalbf scalbf
 
+/* ARM evaluates floating-point expressions without excess precision. */
+#ifndef STRICT_ASSIGN
+#define STRICT_ASSIGN(type, lval, rval) ((lval) = (rval))
+#endif
+
+extern float __ldexp_expf(float, int);
+
 #endif /* !_MATH_PRIVATE_H_ */

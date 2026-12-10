@@ -1,0 +1,27 @@
+execute_process(COMMAND "${LIPO}" "${SOURCE}" -verify_arch arm64 RESULT_VARIABLE invalid)
+if (invalid)
+	message(FATAL_ERROR "${SOURCE} has no arm64 Mach-O slice")
+endif ()
+
+get_filename_component(directory "${DESTINATION}" DIRECTORY)
+get_filename_component(file "${DESTINATION}" NAME)
+file(MAKE_DIRECTORY "${directory}")
+set(SLICE "${directory}/.${file}.arm64")
+execute_process(COMMAND "${LIPO}" "${SOURCE}" -thin arm64 -output "${SLICE}"
+	RESULT_VARIABLE not_fat ERROR_QUIET)
+if (not_fat)
+	execute_process(COMMAND "${LIPO}" "${SOURCE}" -archs OUTPUT_VARIABLE archs
+		OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE invalid)
+	if (invalid OR NOT archs STREQUAL "arm64")
+		message(FATAL_ERROR "Could not extract arm64 from ${SOURCE}")
+	endif ()
+	configure_file("${SOURCE}" "${SLICE}" COPYONLY)
+endif ()
+
+if (EXISTS "${DESTINATION}")
+	set(INSTALLED "${DESTINATION}")
+	include("${CMAKE_CURRENT_LIST_DIR}/merge_arm64_slice.cmake")
+	file(REMOVE "${SLICE}")
+else ()
+	file(RENAME "${SLICE}" "${DESTINATION}")
+endif ()

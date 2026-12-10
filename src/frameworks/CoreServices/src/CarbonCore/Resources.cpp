@@ -23,6 +23,8 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <limits>
 #include <set>
 #include <algorithm>
+#include <sys/xattr.h>
+#include <sys/stat.h>
 #include "ResourcesImpl.h"
 
 // Documentation:
@@ -43,32 +45,82 @@ static OSErr g_lastError = noErr;
 
 static void clearCaches();
 
+static bool isResourceForkName(UniCharCount length, const UniChar* name)
+{
+	HFSUniStr255 resourceFork;
+	FSGetResourceForkName(&resourceFork);
+	return name && resourceFork.length == length
+		&& memcmp(name, resourceFork.unicode, length * sizeof(UniChar)) == 0;
+}
+
+OSErr FSCreateResourceFork(const FSRef* ref, UniCharCount length, const UniChar* name, UInt32 flags)
+{
+	if (flags || (length && !isResourceForkName(length, name)))
+		return paramErr;
+
+	char path[4096];
+	OSErr error = FSRefMakePath(ref, reinterpret_cast<UInt8*>(path), sizeof(path));
+	if (error != noErr)
+		return error;
+	struct stat info;
+	if (stat(path, &info))
+		return fnfErr;
+	if (!S_ISREG(info.st_mode))
+		return notAFileErr;
+	if (!length && info.st_size != 0)
+		return errFSForkExists;
+	Resources resources(path, fsWrPerm, length != 0);
+	return resources.save(length ? XATTR_CREATE : 0);
+}
+
+OSErr FSCreateResourceFile(const FSRef* parentDir, UniCharCount nameLength, const UniChar* name,
+	FSCatalogInfoBitmap whichInfo, const FSCatalogInfo* catalogInfo,
+	UniCharCount forkNameLength, const UniChar* forkName, FSRef* newRef, FSSpecPtr newSpec)
+{
+	FSRef created;
+	OSErr error = FSCreateFileUnicode(parentDir, nameLength, name, whichInfo, catalogInfo,
+		&created, newSpec);
+	if (error != noErr)
+		return error;
+	error = FSCreateResourceFork(&created, forkNameLength, forkName, 0);
+	if (error != noErr)
+	{
+		FSDeleteObject(&created);
+		return error;
+	}
+	if (newRef)
+		*newRef = created;
+	return noErr;
+}
+
+void FSCreateResFile(const FSRef* parentDir, UniCharCount nameLength, const UniChar* name,
+	FSCatalogInfoBitmap whichInfo, const FSCatalogInfo* catalogInfo, FSRef* newRef,
+	FSSpecPtr newSpec)
+{
+	HFSUniStr255 forkName;
+	FSGetResourceForkName(&forkName);
+	g_lastError = FSCreateResourceFile(parentDir, nameLength, name, whichInfo, catalogInfo,
+		forkName.length, forkName.unicode, newRef, newSpec);
+}
+
 ResFileRefNum FSOpenResFile(const FSRef* ref, SInt8 permissions)
 {
 	HFSUniStr255 forkName;
-	FSGetDataForkName(&forkName);
-
-	ResFileRefNum refNum;
-	OSErr err = FSOpenResourceFile(ref, forkName.length, forkName.unicode, permissions, &refNum);
-
-	if (err != noErr)
-		return kResFileNotOpened;
+	FSGetResourceForkName(&forkName);
+	ResFileRefNum refNum = kResFileNotOpened;
+	g_lastError = FSOpenResourceFile(ref, forkName.length, forkName.unicode, permissions, &refNum);
 	return refNum;
 }
 
-// Should return eofErr if given fork doesn't exist / is empty
-OSErr FSOpenResourceFile(const FSRef* ref, UniCharCount forkNameLength, const UniChar* forkName, SInt8 permissions, ResFileRefNum* refNum)
+OSErr FSOpenResourceFile(const FSRef* ref, UniCharCount forkNameLength, const UniChar* forkName,
+	SInt8 permissions, ResFileRefNum* refNum)
 {
-	bool resourceFork = false;
-
-	if (forkNameLength != 0)
-	{
-		HFSUniStr255 rsrcForkName;
-		FSGetResourceForkName(&rsrcForkName);
-
-		if (rsrcForkName.length == forkNameLength && memcmp(forkName, rsrcForkName.unicode, 2 * forkNameLength) == 0)
-			resourceFork = true;
-	}
+	if (!refNum)
+		return paramErr;
+	*refNum = kResFileNotOpened;
+	const bool resourceFork = forkNameLength != 0;
+	if (resourceFork && !isResourceForkName(forkNameLength, forkName))
+		return paramErr;
 
 	try
 	{
@@ -148,9 +200,9 @@ void CloseResFile(ResFileRefNum refNum)
 
 	if (it != g_resources.end())
 	{
+		g_lastError = it->second->flush();
 		delete it->second;
 		g_resources.erase(it);
-		g_lastError = noErr;
 		clearCaches();
 	}
 	else
@@ -525,6 +577,7 @@ Handle Get1Resource(ResType type, ResID resId)
 		return nullptr;
 	}
 
+	g_lastError = noErr;
 	return it->second->getHandle();
 }
 
@@ -602,13 +655,19 @@ void SetResFileAttrs(ResFileRefNum refNum, ResFileAttributes attrs)
 
 	g_lastError = noErr;
 	it->second->setAttributes(attrs);
+	it->second->markDirty();
 }
 
 void ChangedResource(Handle res)
 {
 	std::unique_lock<std::mutex> l(g_resourcesLock);
-	auto data = findResourceDataByHandle(res);
+	Resources* resources;
+	auto data = findResourceDataByHandle(res, &resources);
+	if (!data)
+		return;
 	data->dataChanged();
+	resources->markDirty();
+	g_lastError = noErr;
 }
 
 void SetResourceSize(Handle res, long size)
@@ -639,8 +698,8 @@ void WriteResource(Handle res)
 		return;
 	}
 
-	g_lastError = noErr;
-	resources->save();
+	data->dataChanged();
+	g_lastError = resources->save();
 }
 
 void UpdateResFile(ResFileRefNum refNum)
@@ -654,8 +713,7 @@ void UpdateResFile(ResFileRefNum refNum)
 		return;
 	}
 
-	g_lastError = noErr;
-	it->second->save();
+	g_lastError = it->second->flush();
 }
 
 void DetachResource(Handle res)
@@ -664,7 +722,11 @@ void DetachResource(Handle res)
 	Resources* resources;
 	auto data = findResourceDataByHandle(res, &resources);
 
-	data->releaseHandle(false);
+	if (data)
+	{
+		data->releaseHandle(false);
+		g_lastError = noErr;
+	}
 }
 
 void RemoveResource(Handle res)
@@ -725,6 +787,8 @@ void AddResource(Handle data, ResType type, ResID resId, ConstStr255Param name)
 
 	std::string cname((char*) &name[1], name[0]);
 	g_currentResources->add(type, resId, cname.c_str(), data);
+	g_lastError = noErr;
+	clearCaches();
 }
 
 void ReadPartialResource(Handle res, long offset, void* buffer, long count)
@@ -770,7 +834,10 @@ void WritePartialResource(Handle res, long offset, const void* buffer, long coun
 	}
 
 	memcpy(*res + offset, buffer, count);
-	rr->save();
+	existingData->dataChanged();
+	OSErr error = rr->save();
+	if (error != noErr)
+		g_lastError = error;
 }
 
 ResID UniqueID(ResType type)

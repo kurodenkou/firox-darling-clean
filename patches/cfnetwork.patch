@@ -52,10 +52,19 @@ index e2326a32714ec9df9dd5c4c8f6ef66171935bf60..31c4548a20ba026f3fd07e010a2331ce
  - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromFile:(NSURL *)fileURL completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
  - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData;
 diff --git a/private_include/CFNetwork/CFURLRequest.h b/private_include/CFNetwork/CFURLRequest.h
-index d5beba9bbc0d69f65c28988c4ace14047f5f4726..0d5ce2c014f89b199c787f294a4b272a93f5db44 100644
+index d5beba9bbc0d69f65c28988c4ace14047f5f4726..3ee2bdd0cedf7a26f3183c27b35a49e973bfe98e 100644
 --- a/private_include/CFNetwork/CFURLRequest.h
 +++ b/private_include/CFNetwork/CFURLRequest.h
-@@ -57,6 +57,8 @@ CFDictionaryRef CFURLRequestCopyAllHTTPFields(CFURLRequestRef request);
+@@ -48,6 +48,8 @@ CFTimeInterval CFURLRequestGetTimeout(CFURLRequestRef request);
+ CFURLRef CFURLRequestCopyMainDocumentURL(CFURLRequestRef request);
+ CFURLRequestNetworkServiceType CFURLRequestGetServiceType(CFURLRequestRef request);
+ Boolean CFURLRequestAllowsCellularAccess(CFURLRequestRef request);
++Boolean CFURLRequestAllowsExpensiveNetworkAccess(CFURLRequestRef request);
++Boolean CFURLRequestAllowsConstrainedNetworkAccess(CFURLRequestRef request);
+ CFStringRef CFURLRequestCopyHTTPMethod(CFURLRequestRef request);
+ CFStringRef CFURLRequestCopyHTTPVersion(CFURLRequestRef request);
+ CFStringRef CFURLRequestCopyValueForHTTPField(CFURLRequestRef request, CFStringRef field);
+@@ -57,6 +59,8 @@ CFDictionaryRef CFURLRequestCopyAllHTTPFields(CFURLRequestRef request);
  CFDataRef CFURLRequestGetHTTPBody(CFURLRequestRef request);
  CFReadStreamRef CFURLRequestGetHTTPBodyStream(CFURLRequestRef request);
  Boolean CFURLRequestShouldHandleCookes(CFURLRequestRef request);
@@ -64,6 +73,15 @@ index d5beba9bbc0d69f65c28988c4ace14047f5f4726..0d5ce2c014f89b199c787f294a4b272a
  Boolean CFURLRequestShouldUseHTTPPipelining(CFURLRequestRef request);
  CFIndex CFURLRequestFirstFieldIndex(CFURLRequestRef request, CFStringRef key, CFIndex start);
  CFStringRef CFURLRequestGetHeaderFieldValue(CFURLRequestRef request, CFStringRef key);
+@@ -70,6 +74,8 @@ Boolean CFURLRequestSetTimeout(CFMutableURLRequestRef request, CFTimeInterval ti
+ Boolean CFURLRequestSetMainDocumentURL(CFMutableURLRequestRef request, CFURLRef url);
+ Boolean CFURLRequestSetNetworkServiceType(CFMutableURLRequestRef request, CFURLRequestNetworkServiceType type);
+ Boolean CFURLRequestSetAllowsCellularAccess(CFMutableURLRequestRef request, Boolean allowed);
++Boolean CFURLRequestSetAllowsExpensiveNetworkAccess(CFMutableURLRequestRef request, Boolean allowed);
++Boolean CFURLRequestSetAllowsConstrainedNetworkAccess(CFMutableURLRequestRef request, Boolean allowed);
+ Boolean CFURLRequestSetHTTPMethod(CFMutableURLRequestRef request, CFStringRef method);
+ CFIndex CFURLRequestAddValueForHTTPField(CFMutableURLRequestRef request, CFStringRef field, CFStringRef value);
+ Boolean CFURLRequestSetHTTPFields(CFMutableURLRequestRef request, CFArrayRef keys, CFArrayRef values);
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index f4ec97fbf06a3421afe92d066ed22fecde2d1f28..220f698dcab4c07f72c4010caffb0f67a6f197bf 100644
 --- a/src/CMakeLists.txt
@@ -554,18 +572,45 @@ index fdc7bc73f831236f01b1ab41d764e162b28902e4..03106fd45900a213869f90b5e86789c1
  
      CFCachedURLResponseRef cachedResponse = NULL;
 diff --git a/src/URL/CFURLRequest.c b/src/URL/CFURLRequest.c
-index 637a67d729434e4fd9fdb45283d9413652bb2dc3..fa6778f63e7c9de1eba312a19ff6ff66fa26101e 100644
+index 637a67d729434e4fd9fdb45283d9413652bb2dc3..a8a4b999f7dac0ab0ad169ba174dd8fc43395c75 100644
 --- a/src/URL/CFURLRequest.c
 +++ b/src/URL/CFURLRequest.c
-@@ -43,6 +43,7 @@ struct _CFURLRequest {
+@@ -42,7 +42,10 @@ struct _CFURLRequest {
+     CFTimeInterval _timeout;
  
      Boolean _allowCellularAccess;
++    Boolean _allowsExpensiveNetworkAccess;
++    Boolean _allowsConstrainedNetworkAccess;
      Boolean _shouldHandleCookies;
 +    Boolean _ephemeralStorage;
      Boolean _shouldUseHTTPPipelining;
  
      Boolean _mutable;
-@@ -353,6 +354,14 @@ Boolean CFURLRequestShouldHandleCookes(CFURLRequestRef request) {
+@@ -231,6 +234,8 @@ CFURLRequestRef CFURLRequestCreate(CFAllocatorRef allocator, CFURLRef url, CFURL
+     request->_mutable = false;
+     request->_serviceType = CFURLNetworkServiceTypeDefault;
+     request->_allowCellularAccess = true;
++    request->_allowsExpensiveNetworkAccess = true;
++    request->_allowsConstrainedNetworkAccess = true;
+     request->_shouldHandleCookies = true;
+     request->_keys = CFArrayCreateMutable(allocator, 0, &kCFTypeArrayCallBacks);
+     request->_values = CFArrayCreateMutable(allocator, 0, &kCFTypeArrayCallBacks);
+@@ -278,6 +283,14 @@ Boolean CFURLRequestAllowsCellularAccess(CFURLRequestRef request) {
+     return request->_allowCellularAccess;
+ }
+ 
++Boolean CFURLRequestAllowsExpensiveNetworkAccess(CFURLRequestRef request) {
++    return request->_allowsExpensiveNetworkAccess;
++}
++
++Boolean CFURLRequestAllowsConstrainedNetworkAccess(CFURLRequestRef request) {
++    return request->_allowsConstrainedNetworkAccess;
++}
++
+ CFStringRef CFURLRequestCopyHTTPMethod(CFURLRequestRef request) {
+     return CFStringCreateCopy(kCFAllocatorDefault, request->_method);
+ }
+@@ -353,6 +366,14 @@ Boolean CFURLRequestShouldHandleCookes(CFURLRequestRef request) {
      return request->_shouldHandleCookies;
  }
  
@@ -580,14 +625,61 @@ index 637a67d729434e4fd9fdb45283d9413652bb2dc3..fa6778f63e7c9de1eba312a19ff6ff66
  Boolean CFURLRequestShouldUseHTTPPipelining(CFURLRequestRef request) {
      return request->_shouldUseHTTPPipelining;
  }
-@@ -414,6 +423,7 @@ CFMutableURLRequestRef CFURLRequestCreateMutableCopy(CFAllocatorRef allocator, C
+@@ -413,7 +434,10 @@ CFMutableURLRequestRef CFURLRequestCreateMutableCopy(CFAllocatorRef allocator, C
+     newReq->_timeout = request->_timeout;
  
      newReq->_allowCellularAccess = request->_allowCellularAccess;
++    newReq->_allowsExpensiveNetworkAccess = request->_allowsExpensiveNetworkAccess;
++    newReq->_allowsConstrainedNetworkAccess = request->_allowsConstrainedNetworkAccess;
      newReq->_shouldHandleCookies = request->_shouldHandleCookies;
 +    newReq->_ephemeralStorage = request->_ephemeralStorage;
      newReq->_shouldUseHTTPPipelining = request->_shouldUseHTTPPipelining;
  
      newReq->_mutable = true;
+@@ -486,6 +510,22 @@ Boolean CFURLRequestSetAllowsCellularAccess(CFMutableURLRequestRef request, Bool
+     return true;
+ }
+ 
++Boolean CFURLRequestSetAllowsExpensiveNetworkAccess(CFMutableURLRequestRef request, Boolean allowed) {
++    if (request->_mutable == false) {
++        return false;
++    }
++    request->_allowsExpensiveNetworkAccess = allowed;
++    return true;
++}
++
++Boolean CFURLRequestSetAllowsConstrainedNetworkAccess(CFMutableURLRequestRef request, Boolean allowed) {
++    if (request->_mutable == false) {
++        return false;
++    }
++    request->_allowsConstrainedNetworkAccess = allowed;
++    return true;
++}
++
+ Boolean CFURLRequestSetHTTPMethod(CFMutableURLRequestRef request, CFStringRef method) {
+     if (request->_mutable == false) {
+         return false;
+@@ -705,6 +745,11 @@ CFURLRequestRef _CFURLRequestCreateFromParcel(CFAllocatorRef allocator, CFProper
+     PARCEL_GET_RETAINED_OBJECT(parcel, CFString, request->_method, "method");
+     PARCEL_GET_RETAINED_OBJECT(parcel, CFData, request->_body, "body");
+     PARCEL_GET_BOOL(parcel, request->_allowCellularAccess, "allowCellularAccess");
++    // Parcels written before these flags existed lack them; both default to allowed.
++    request->_allowsExpensiveNetworkAccess = true;
++    request->_allowsConstrainedNetworkAccess = true;
++    PARCEL_GET_BOOL(parcel, request->_allowsExpensiveNetworkAccess, "allowsExpensiveNetworkAccess");
++    PARCEL_GET_BOOL(parcel, request->_allowsConstrainedNetworkAccess, "allowsConstrainedNetworkAccess");
+     PARCEL_GET_BOOL(parcel, request->_shouldHandleCookies, "shouldHandleCookies");
+     PARCEL_GET_BOOL(parcel, request->_shouldUseHTTPPipelining, "shouldUseHTTPPipelining");
+     PARCEL_GET_NUMBER(parcel, Double, double, request->_timeout, "timeout");
+@@ -746,6 +791,8 @@ CFPropertyListRef _CFURLRequestCreateParcel(CFURLRequestRef request) {
+     PARCEL_SET_OBJECT(parcel, request->_values, "values");
+     PARCEL_SET_OBJECT(parcel, request->_body, "body");
+     PARCEL_SET_BOOL(parcel, request->_allowCellularAccess, "allowCellularAccess");
++    PARCEL_SET_BOOL(parcel, request->_allowsExpensiveNetworkAccess, "allowsExpensiveNetworkAccess");
++    PARCEL_SET_BOOL(parcel, request->_allowsConstrainedNetworkAccess, "allowsConstrainedNetworkAccess");
+     PARCEL_SET_BOOL(parcel, request->_shouldHandleCookies, "shouldHandleCookies");
+     PARCEL_SET_BOOL(parcel, request->_shouldUseHTTPPipelining, "shouldUseHTTPPipelining");
+     PARCEL_SET_NUMBER(parcel, Double, double, request->_timeout, "timeout");
 diff --git a/src/URL/NSCFURLSession.m b/src/URL/NSCFURLSession.m
 index 95a726b4b1513e84ff220aea2aa1711c75f3aed7..cabae9ea090cd06de25946b7c014e0eac2face33 100644
 --- a/src/URL/NSCFURLSession.m
@@ -1084,10 +1176,27 @@ index 95a726b4b1513e84ff220aea2aa1711c75f3aed7..cabae9ea090cd06de25946b7c014e0ea
  
  - (NSURLSessionDataTask *)dataTaskWithHTTPGetRequest:(NSURL *)url
 diff --git a/src/URL/NSURLRequest.m b/src/URL/NSURLRequest.m
-index 571435d8bf0a860a50d61b8f614b719187be9fd7..95e1c70f1e54510b084f6b460a0df0cbb99912ba 100644
+index 571435d8bf0a860a50d61b8f614b719187be9fd7..efc348a2c5511ef54aa7d7a789d40403300d6e6d 100644
 --- a/src/URL/NSURLRequest.m
 +++ b/src/URL/NSURLRequest.m
-@@ -118,19 +118,7 @@ static NSTimeInterval defaultTimeout = 60.0;
+@@ -111,6 +111,16 @@ static NSTimeInterval defaultTimeout = 60.0;
+     return CFURLRequestAllowsCellularAccess(_internal->request);
+ }
+ 
++- (BOOL)allowsExpensiveNetworkAccess
++{
++    return CFURLRequestAllowsExpensiveNetworkAccess(_internal->request);
++}
++
++- (BOOL)allowsConstrainedNetworkAccess
++{
++    return CFURLRequestAllowsConstrainedNetworkAccess(_internal->request);
++}
++
+ - (CFURLRequestRef)_CFURLRequest
+ {
+     return _internal->request;
+@@ -118,19 +128,7 @@ static NSTimeInterval defaultTimeout = 60.0;
  
  static CFURLRequestRef _CFURLRequestMutableCopyFromNSURLRequest(NSURLRequest *self)
  {
@@ -1108,10 +1217,12 @@ index 571435d8bf0a860a50d61b8f614b719187be9fd7..95e1c70f1e54510b084f6b460a0df0cb
  }
  
  - (id)copyWithZone:(NSZone *)zone
-@@ -203,10 +191,18 @@ static CFURLRequestRef _CFURLRequestMutableCopyFromNSURLRequest(NSURLRequest *se
+@@ -203,10 +201,20 @@ static CFURLRequestRef _CFURLRequestMutableCopyFromNSURLRequest(NSURLRequest *se
  
  @implementation NSMutableURLRequest
  
++@dynamic allowsCellularAccess, allowsExpensiveNetworkAccess, allowsConstrainedNetworkAccess;
++
 +- (id)copyWithZone:(NSZone *)zone
 +{
 +    // The Swift Foundation URLRequest bridge copies its backing request
@@ -1126,6 +1237,22 @@ index 571435d8bf0a860a50d61b8f614b719187be9fd7..95e1c70f1e54510b084f6b460a0df0cb
 +    CFRelease(request);
      return self;
  }
+ 
+@@ -239,6 +247,15 @@ static CFURLRequestRef _CFURLRequestMutableCopyFromNSURLRequest(NSURLRequest *se
+ {
+     CFURLRequestSetAllowsCellularAccess((CFMutableURLRequestRef)[self _CFURLRequest], allow);
+ }
++- (void)setAllowsExpensiveNetworkAccess:(BOOL)allow
++{
++    CFURLRequestSetAllowsExpensiveNetworkAccess((CFMutableURLRequestRef)[self _CFURLRequest], allow);
++}
++
++- (void)setAllowsConstrainedNetworkAccess:(BOOL)allow
++{
++    CFURLRequestSetAllowsConstrainedNetworkAccess((CFMutableURLRequestRef)[self _CFURLRequest], allow);
++}
+ 
+ @end
  
 diff --git a/src/URL/NSURLSession.m b/src/URL/NSURLSession.m
 index 39367a5e6da392f3cbbb1beba9247d873e34701d..8a41a1cada1f35d31cd0368140649e8cb6a512df 100644

@@ -69,7 +69,9 @@ private:
 	ResourceData* dataByHandle(Handle h);
 	std::unordered_map<Handle, ResourceData*>& handleMap() { return m_handleMap; }
 
-	void save();
+	OSErr save(int xattrFlags = 0);
+	OSErr flush() { return m_dirty ? save() : noErr; }
+	void markDirty() { m_dirty = true; }
 	void add(ResType type, ResID id, const char* name, Handle data);
 	void remove(Handle data);
 
@@ -82,7 +84,8 @@ protected:
 	const bool m_resourceFork;
 	const SInt8 m_openMode;
 
-	ResFileAttributes m_attributes;
+	ResFileAttributes m_attributes = 0;
+	bool m_dirty = false;
 	
 	std::unordered_map<ResType, ResourceTypeData> m_resourceTypes;
 	std::unordered_map<Handle, ResourceData*> m_handleMap;

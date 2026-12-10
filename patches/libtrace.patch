@@ -3,12 +3,20 @@ Upstream: https://github.com/darlinghq/darling-libtrace.git @ 8cf07f02b15f7dca64
 Apply inside src/external/libtrace (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a272b00e973ae5fa7e2c4ceafb22a8e82b309a70..836c9fc780c743008a58635d0a26b1bf3d80befa 100644
+index a272b00e973ae5fa7e2c4ceafb22a8e82b309a70..638649898c7640a145a36a241e77af5c615f9bc4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -19,6 +19,14 @@ set(system_trace_sources
+@@ -12,6 +12,7 @@ set(system_trace_sources
+ 	libsystem_trace/os_log.c
+ 	libsystem_trace/os_activity.m
+ 	libsystem_trace/stubs.c
++	libsystem_trace/os_signpost.c
+ 	libsystem_trace/unpack_buffer.m
+ 	libsystem_trace/classes.m
+ 	libsystem_trace/init.c
+@@ -19,6 +20,14 @@ set(system_trace_sources
  )
- 
+
  set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_trace.dylib")
 +if (BUILD_TARGET_ARM64)
 +	add_darling_arm64_library(system_trace_arm64_firstpass ${system_trace_sources})
@@ -21,16 +29,111 @@ index a272b00e973ae5fa7e2c4ceafb22a8e82b309a70..836c9fc780c743008a58635d0a26b1bf
  add_circular(system_trace FAT
  	SOURCES
  		${system_trace_sources}
-@@ -29,6 +37,9 @@ add_circular(system_trace FAT
+@@ -29,6 +38,9 @@ add_circular(system_trace FAT
  )
- 
+
  add_darling_static_library(system_trace_static FAT SOURCES $<TARGET_OBJECTS:system_trace_obj>)
 +if (BUILD_TARGET_ARM64)
 +	add_darling_static_library(system_trace_static_arm64 ARM64_ONLY SOURCES ${system_trace_sources})
 +endif ()
- 
+
  install(TARGETS system_trace DESTINATION libexec/darling/usr/lib/system)
  install(FILES libsystem_trace/org.puredarwin.os_log.asl DESTINATION libexec/darling/private/etc/asl)
+diff --git a/libsystem_trace/stubs.c b/libsystem_trace/stubs.c
+index 053147647e18b865dbd315b029c6c5ccc29ac198..5bfcd834f7dff532e6f7836b2b7ec5f95e9bb615 100644
+--- a/libsystem_trace/stubs.c
++++ b/libsystem_trace/stubs.c
+@@ -485,21 +485,6 @@ void os_log_with_args(os_log_t oslog, os_log_type_t type, const char *format, va
+ 	_libtrace_assert_fail("os_log_with_args: Function unimplemented");
+ }
+
+-void
+-os_signpost_enabled(void) {
+-	_libtrace_assert_fail("os_signpost_enabled: Function unimplemented");
+-}
+-
+-void
+-os_signpost_id_generate(void) {
+-	_libtrace_assert_fail("os_signpost_id_generate: Function unimplemented");
+-}
+-
+-void
+-os_signpost_id_make_with_pointer(void) {
+-	_libtrace_assert_fail("os_signpost_id_make_with_pointer: Function unimplemented");
+-}
+-
+ void
+ os_signpost_set_introspection_hook_4Perf(void) {
+ 	_libtrace_assert_fail("os_signpost_set_introspection_hook_4Perf: Function unimplemented");
+diff --git a/libsystem_trace/os_signpost.c b/libsystem_trace/os_signpost.c
+new file mode 100644
+index 0000000..37ad434
+--- /dev/null
++++ b/libsystem_trace/os_signpost.c
+@@ -0,0 +1,63 @@
++/*
++ * This file is part of Darling.
++ *
++ * Copyright (C) 2026 Darling Developers
++ *
++ * Darling is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * Darling is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <os/signpost.h>
++#include <stdatomic.h>
++#include <stdbool.h>
++
++// Signposts are not recorded, so no log handle has them enabled. Callers still
++// get valid identifiers, because they may pass them around or compare them
++// regardless of whether the signposts are emitted.
++
++bool
++os_signpost_enabled(os_log_t log)
++{
++	(void)log;
++	return false;
++}
++
++static bool
++is_reserved(os_signpost_id_t spid)
++{
++	return spid == OS_SIGNPOST_ID_NULL || spid == OS_SIGNPOST_ID_INVALID || spid == OS_SIGNPOST_ID_EXCLUSIVE;
++}
++
++os_signpost_id_t
++os_signpost_id_generate(os_log_t log)
++{
++	static _Atomic os_signpost_id_t next = 1;
++	os_signpost_id_t spid;
++
++	(void)log;
++	do {
++		spid = atomic_fetch_add_explicit(&next, 1, memory_order_relaxed);
++	} while (is_reserved(spid));
++	return spid;
++}
++
++// The identifier depends only on the pointer, so that the code that begins an
++// interval and the code that ends it can both derive it from the same object.
++os_signpost_id_t
++os_signpost_id_make_with_pointer(os_log_t log, const void *ptr)
++{
++	os_signpost_id_t spid = (os_signpost_id_t)(uintptr_t)ptr;
++
++	(void)log;
++	return is_reserved(spid) ? OS_SIGNPOST_ID_INVALID : spid;
++}
 diff --git a/libsystem_trace/os_log.c b/libsystem_trace/os_log.c
 index 7239f3ce67349208f91f409871d326fc5b3c1803..44cae086b61dee9ccdae1aaa3e9c806648886c99 100644
 --- a/libsystem_trace/os_log.c

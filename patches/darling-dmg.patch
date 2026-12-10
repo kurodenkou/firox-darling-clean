@@ -3,7 +3,7 @@ Upstream: https://github.com/darlinghq/darling-dmg.git @ 1a6de10c5886c40a4140907
 Apply inside src/external/darling-dmg (tools/firox-patches apply does it for every patch).
 
 diff --git a/src/HFSHighLevelVolume.cpp b/src/HFSHighLevelVolume.cpp
-index b73944d602e92964b46cd9fa37f4427337930994..e8fb87dc18684fa1b3382b6eaf1d65ffa2dd382c 100644
+index b73944d..df2a99f 100644
 --- a/src/HFSHighLevelVolume.cpp
 +++ b/src/HFSHighLevelVolume.cpp
 @@ -1,5 +1,6 @@
@@ -13,10 +13,11 @@ index b73944d602e92964b46cd9fa37f4427337930994..e8fb87dc18684fa1b3382b6eaf1d65ff
  #include <cstring>
  #include "HFSAttributeBTree.h"
  #include "HFSZlibReader.h"
-@@ -9,6 +10,120 @@
+@@ -9,7 +10,121 @@
  #include "decmpfs.h"
  #include <assert.h>
  
+-static const char* RESOURCE_FORK_SUFFIX = "#..namedfork#rsrc";
 +#ifdef COMPILE_WITH_LZFSE
 +#include <lzfse.h>
 +
@@ -131,9 +132,10 @@ index b73944d602e92964b46cd9fa37f4427337930994..e8fb87dc18684fa1b3382b6eaf1d65ff
 +}
 +#endif
 +
- static const char* RESOURCE_FORK_SUFFIX = "#..namedfork#rsrc";
++static constexpr char RESOURCE_FORK_SUFFIX[] = "#..namedfork#rsrc";
  static const char* XATTR_RESOURCE_FORK = "com.apple.ResourceFork";
  static const char* XATTR_FINDER_INFO = "com.apple.FinderInfo";
+ 
 @@ -168,6 +283,23 @@ std::shared_ptr<Reader> HFSHighLevelVolume::openFile(const std::string& path)
  				}
  				break;
@@ -158,27 +160,19 @@ index b73944d602e92964b46cd9fa37f4427337930994..e8fb87dc18684fa1b3382b6eaf1d65ff
  			default:
  				throw function_not_implemented_error("Unknown compression type");
  		}
-diff --git a/src/decmpfs.h b/src/decmpfs.h
-index 61def3bc104040ed8c7f059791e3be41491f5f53..584d3e50900e8a03476f2f9f984653c0fc5c1922 100644
---- a/src/decmpfs.h
-+++ b/src/decmpfs.h
-@@ -11,7 +11,9 @@ enum class DecmpfsCompressionType : uint32_t
- {
- 	UncompressedInline = 1, // inline = after the header in xattr
- 	CompressedInline = 3,
--	CompressedResourceFork = 4
-+	CompressedResourceFork = 4,
-+	LzvnInline = 7,
-+	LzvnResourceFork = 8
- };
- 
- #pragma pack(1)
 diff --git a/src/main-fuse.cpp b/src/main-fuse.cpp
-index 99cb304ed0edf39345d3b34bbb6be54c55ef768e..c80dc75b6fd00a6fca54565056a635f39b5e3fc2 100644
+index 99cb304..1937f41 100644
 --- a/src/main-fuse.cpp
 +++ b/src/main-fuse.cpp
-@@ -292,13 +292,14 @@ int hfs_getxattr(const char* path, const char* name, char* value, size_t vlen)
+@@ -290,15 +290,21 @@ int hfs_getxattr(const char* path, const char* name, char* value, size_t vlen)
+ 	return handle_exceptions([&]() -> int {
+ 		std::vector<uint8_t> data;
  
++		#if !defined(__APPLE__) || defined(DARLING)
++		// Linux requires a namespace on names passed through the xattr syscalls.
++		if (strncmp(name, "user.", 5) == 0)
++			name += 5;
++#endif
  		data = g_volume->getXattr(path, name);
  
 -		if (value == nullptr)
@@ -194,9 +188,17 @@ index 99cb304ed0edf39345d3b34bbb6be54c55ef768e..c80dc75b6fd00a6fca54565056a635f3
  		return data.size();
  	});
  }
-@@ -314,13 +315,14 @@ int hfs_listxattr(const char* path, char* buffer, size_t size)
+@@ -312,15 +318,22 @@ int hfs_listxattr(const char* path, char* buffer, size_t size)
+ 		attrs = g_volume->listXattr(path);
+ 
  		for (const std::string& str : attrs)
++		{
++#if !defined(__APPLE__) || defined(DARLING)
++			constexpr char userNamespace[] = "user.";
++			output.insert(output.end(), userNamespace, userNamespace + sizeof(userNamespace) - 1);
++#endif
  			output.insert(output.end(), str.c_str(), str.c_str() + str.length() + 1);
++		}
  
 -		if (buffer == nullptr)
 +		if (size == 0)
@@ -211,3 +213,138 @@ index 99cb304ed0edf39345d3b34bbb6be54c55ef768e..c80dc75b6fd00a6fca54565056a635f3
  		return output.size();
  	});
  }
+diff --git a/src/decmpfs.h b/src/decmpfs.h
+index 61def3bc104040ed8c7f059791e3be41491f5f53..584d3e50900e8a03476f2f9f984653c0fc5c1922 100644
+--- a/src/decmpfs.h
++++ b/src/decmpfs.h
+@@ -11,7 +11,9 @@ enum class DecmpfsCompressionType : uint32_t
+ {
+ 	UncompressedInline = 1, // inline = after the header in xattr
+ 	CompressedInline = 3,
+-	CompressedResourceFork = 4
++	CompressedResourceFork = 4,
++	LzvnInline = 7,
++	LzvnResourceFork = 8
+ };
+ 
+ #pragma pack(1)
+diff --git a/src/main-hdiutil.cpp b/src/main-hdiutil.cpp
+index 42c1647..dd92929 100644
+--- a/src/main-hdiutil.cpp
++++ b/src/main-hdiutil.cpp
+@@ -8,16 +8,35 @@
+ #include <sys/wait.h>
+ #include <spawn.h>
+ #include <getopt.h>
++#include <fcntl.h>
+ 
+ static void printMount();
++static int mountReadyFD = -1;
++
++static void* notifyMountReady(struct fuse_conn_info*)
++{
++	int nullfd = open("/dev/null", O_WRONLY);
++	if (nullfd >= 0)
++	{
++		dup2(nullfd, STDERR_FILENO);
++		close(nullfd);
++	}
++	const char ready = 1;
++	ssize_t result;
++	do {
++		result = write(mountReadyFD, &ready, sizeof(ready));
++	} while (result < 0 && errno == EINTR);
++	close(mountReadyFD);
++	mountReadyFD = -1;
++	return nullptr;
++}
+ 
+ #define main main_fuse
+-#define BEFORE_MOUNT_EXTRA printMount(); daemon(false, false)
++#define BEFORE_MOUNT_EXTRA ops.init = notifyMountReady
+ #include "main-fuse.cpp"
+ #undef main
+ 
+ static void printHelp();
+-static void doFork(void);
+ static int doAttach(int argc, char** argv);
+ static int doDetach(int argc, char** argv);
+ static void addFusermountIntoPath();
+@@ -70,6 +89,8 @@ static int doAttach(int argc, char** argv)
+ 		{ "plist", no_argument, NULL, 7 },
+ 		{ "readonly", no_argument, NULL, 8 },
+ 		{ "noidme", no_argument, NULL, 9 },
++		{ "noautofsck", no_argument, NULL, 10 },
++		{ "noverify", no_argument, NULL, 10 },
+ 		{ NULL, 0, NULL, 0 }
+ 	};
+ 
+@@ -135,6 +156,9 @@ static int doAttach(int argc, char** argv)
+ 			case 9:
+ 				// IDME (download post-processing) is not supported anyways, so this option does nothing
+ 				break;
++			case 10:
++				// Read-only FUSE mounts do not run fsck or image verification.
++				break;
+ 			case 0:
+ 				break;
+ 			default:
+@@ -207,11 +231,49 @@ static int doAttach(int argc, char** argv)
+ 
+ 	addFusermountIntoPath();
+ 
+-	if (main_fuse(4, args) != 0)
++	int readyPipe[2];
++	if (pipe(readyPipe) != 0)
++	{
++		close(fd);
++		unlink(output);
++		dup2(255, 2);
++		std::cerr << "Cannot create mount readiness pipe" << std::endl;
++		return 1;
++	}
++
++	fcntl(readyPipe[1], F_SETFD, FD_CLOEXEC);
++	pid_t child = fork();
++	if (child == 0)
++	{
++		close(readyPipe[0]);
++		mountReadyFD = readyPipe[1];
++		close(255);
++		setsid();
++		int nullfd = open("/dev/null", O_RDWR);
++		if (nullfd == -1)
++			_exit(1);
++		dup2(nullfd, STDIN_FILENO);
++		dup2(nullfd, STDOUT_FILENO);
++		close(nullfd);
++		_exit(main_fuse(4, args));
++	}
++
++	close(readyPipe[1]);
++	char ready;
++	ssize_t rd;
++	do {
++		rd = read(readyPipe[0], &ready, sizeof(ready));
++	} while (rd < 0 && errno == EINTR);
++	close(readyPipe[0]);
++
++	if (child < 0 || rd != 1)
+ 	{
+ 		char buf[512];
+ 		int rd;
+ 
++		if (child > 0)
++			while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
++
+ 		// redirect stderr back
+ 		close(2);
+ 		dup2(255, 2);
+@@ -228,5 +290,7 @@ static int doAttach(int argc, char** argv)
+ 		return 1;
+ 	}
+ 
++	if (!quiet || plist || puppetstrings)
++		printMount();
+ 	close(fd);
+ 	unlink(output);

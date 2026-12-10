@@ -191,15 +191,18 @@ set_source_files_properties(${TCL_SRC}/generic/tclPkgConfig.c PROPERTIES
 	COMPILE_DEFINITIONS "CFG_INSTALL_LIBDIR=\"/usr/lib\";CFG_INSTALL_BINDIR=\"/usr/bin\";CFG_INSTALL_SCRDIR=\"${TCL_SCRIPTS_DIR}\";CFG_INSTALL_INCDIR=\"${TCL_FRAMEWORK_DIR}/Headers\";CFG_INSTALL_DOCDIR=\"/usr/share/man\";CFG_RUNTIME_LIBDIR=\"/usr/lib\";CFG_RUNTIME_BINDIR=\"/usr/bin\";CFG_RUNTIME_SCRDIR=\"${TCL_SCRIPTS_DIR}\";CFG_RUNTIME_INCDIR=\"${TCL_FRAMEWORK_DIR}/Headers\";CFG_RUNTIME_DOCDIR=\"/usr/share/man\""
 )
 
+set(tcl_sources
+	${tcl_generic_sources}
+	${tcl_tommath_sources}
+	${tcl_unix_sources}
+)
+
 add_framework(Tcl
 	FAT
 	CURRENT_VERSION
 	VERSION ${FRAMEWORK_VERSION}
 
-	SOURCES
-		${tcl_generic_sources}
-		${tcl_tommath_sources}
-		${tcl_unix_sources}
+	SOURCES ${tcl_sources}
 
 	DEPENDENCIES
 		system
@@ -208,12 +211,20 @@ add_framework(Tcl
 
 # Tcl's generic/tommath.h must precede the standalone LibTomMath header
 # so the implementations use the TclBN_* names referenced by Tcl's stubs.
-target_include_directories(Tcl BEFORE PRIVATE
+set(tcl_include_dirs
 	${CMAKE_CURRENT_SOURCE_DIR}/darling
 	${TCL_SRC}/generic
 	${TCL_SRC}/unix
 	${TCL_SRC}/libtommath
 )
+target_include_directories(Tcl BEFORE PRIVATE ${tcl_include_dirs})
+
+if (BUILD_TARGET_ARM64)
+	set(DYLIB_INSTALL_NAME "${TCL_FRAMEWORK_DIR}/Tcl")
+	add_darling_arm64_library(Tcl_arm64 ${tcl_sources})
+	target_include_directories(Tcl_arm64 BEFORE PRIVATE ${tcl_include_dirs})
+	target_link_libraries(Tcl_arm64 PRIVATE system_arm64 CoreFoundation_arm64_firstpass)
+endif ()
 
 # Tcl's script library (init.tcl and friends), which Tcl_Init needs.
 install(DIRECTORY ${TCL_SRC}/library/
