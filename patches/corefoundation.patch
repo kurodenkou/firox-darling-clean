@@ -1456,3 +1456,578 @@ index da382ea8c790484f2fa0503c497cb79ba0e82d5d..2615f00d97c71a2db127cc6dc9b38b68
          if (!stringTable) stringTable = CFDictionaryCreate(CFGetAllocator(bundle), NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
          
          if ((!CFStringHasSuffix(tableName, CFSTR(".nocache")) || !_CFExecutableLinkedOnOrAfter(CFSystemVersionLeopard)) && localizationName == NULL) {
+diff --git a/NSURL.m b/NSURL.m
+index 1a020deffb12dad207d6377494cde3599b89009c..39c2c524249231ab66c97eec5b40bb45de2b1901 100644
+--- a/NSURL.m
++++ b/NSURL.m
+@@ -11,6 +11,7 @@
+ #import <CoreFoundation/CFString.h>
+ #import <CoreFoundation/CFURL.h>
+ #import <CoreFoundation/CFDictionary.h>
++#import <CoreFoundation/CFByteOrder.h>
+ #import "CFInternal.h"
+ #import "CFPriv.h"
+ #import "NSURLInternal.h"
+@@ -18,6 +19,7 @@
+ #include <sys/statvfs.h>
+ #include <sys/stat.h>
+ #include <dlfcn.h>
++#include <dirent.h>
+ 
+ #define STACK_BUFFER_SIZE 100 // pretty safe bet this will be quite unlikely to use more than this since there are only 94 properties
+ 
+@@ -974,28 +976,545 @@ Boolean CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CF
+     return false;
+ }
+ 
+-CFTypeRef CFURLCreateResourcePropertyForKeyFromBookmarkData(CFAllocatorRef allocator, CFStringRef resourcePropertyToReturn, CFDataRef bookmark)
++// URL bookmark data uses little-endian records with offsets relative to the
++// end of the header. See https://mac-alias.readthedocs.io/en/stable/bookmark_fmt/
++enum {
++    BookmarkHeaderSize = 48,
++    BookmarkTOCHeaderSize = 20,
++    BookmarkTOCEntrySize = 12,
++    BookmarkString = 0x0101,
++    BookmarkData = 0x0201,
++    BookmarkInt64 = 0x0304,
++    BookmarkFloat64 = 0x0306,
++    BookmarkDate = 0x0400,
++    BookmarkFalse = 0x0500,
++    BookmarkTrue = 0x0501,
++    BookmarkArray = 0x0601,
++    BookmarkURL = 0x0901,
++    BookmarkRelativeURL = 0x0902,
++    BookmarkTargetURL = 0x1003,
++    BookmarkPath = 0x1004,
++    BookmarkFileID = 0x1030,
++    BookmarkVolumePath = 0x2002,
++    BookmarkCreationOptions = 0xd010,
++};
++
++static const uint32_t bookmarkStringKey = UINT32_C(0x80000000);
++
++static void bookmarkAppendWord(CFMutableDataRef data, uint32_t value)
+ {
+-#warning TODO: FIXME
++    value = CFSwapInt32HostToLittle(value);
++    CFDataAppendBytes(data, (const UInt8 *)&value, sizeof(value));
++}
++
++static uint32_t bookmarkWord(const UInt8 *bytes)
++{
++    uint32_t value;
++    memcpy(&value, bytes, sizeof(value));
++    return CFSwapInt32LittleToHost(value);
++}
++
++static uint32_t bookmarkAppendRecord(CFMutableDataRef data, uint32_t type, const void *bytes, uint32_t length)
++{
++    uint32_t offset = (uint32_t)CFDataGetLength(data) - BookmarkHeaderSize;
++    static const UInt8 padding[3] = {0};
++    bookmarkAppendWord(data, length);
++    bookmarkAppendWord(data, type);
++    if (length)
++        CFDataAppendBytes(data, bytes, length);
++    CFDataAppendBytes(data, padding, (4 - length % 4) % 4);
++    return offset;
++}
++
++static uint32_t bookmarkAppendString(CFMutableDataRef data, uint32_t type, CFStringRef string)
++{
++    if (!string)
++        return 0;
++    CFDataRef utf8 = CFStringCreateExternalRepresentation(NULL, string, kCFStringEncodingUTF8, 0);
++    if (!utf8)
++        return 0;
++    uint32_t offset = 0;
++    if (CFDataGetLength(utf8) <= PATH_MAX * 3)
++        offset = bookmarkAppendRecord(data, type, CFDataGetBytePtr(utf8), (uint32_t)CFDataGetLength(utf8));
++    CFRelease(utf8);
++    return offset;
++}
++
++static uint32_t bookmarkAppendInteger(CFMutableDataRef data, uint64_t value)
++{
++    value = CFSwapInt64HostToLittle(value);
++    return bookmarkAppendRecord(data, BookmarkInt64, &value, sizeof(value));
++}
++
++static uint32_t bookmarkAppendProperty(CFMutableDataRef data, CFTypeRef value)
++{
++    CFTypeID type = CFGetTypeID(value);
++    if (type == CFStringGetTypeID())
++        return bookmarkAppendString(data, BookmarkString, value);
++    if (type == CFURLGetTypeID())
++        return bookmarkAppendString(data, BookmarkURL, CFURLGetString(value));
++    if (type == CFBooleanGetTypeID())
++        return bookmarkAppendRecord(data, CFBooleanGetValue(value) ? BookmarkTrue : BookmarkFalse, NULL, 0);
++    if (type == CFDataGetTypeID() && CFDataGetLength(value) <= PATH_MAX * 3)
++        return bookmarkAppendRecord(data, BookmarkData, CFDataGetBytePtr(value), (uint32_t)CFDataGetLength(value));
++    if (type == CFDateGetTypeID()) {
++        CFSwappedFloat64 date = CFConvertFloat64HostToSwapped(CFDateGetAbsoluteTime(value));
++        return bookmarkAppendRecord(data, BookmarkDate, &date, sizeof(date));
++    }
++    if (type == CFNumberGetTypeID()) {
++        if (CFNumberIsFloatType(value)) {
++            double number;
++            if (!CFNumberGetValue(value, kCFNumberFloat64Type, &number))
++                return 0;
++            uint64_t bits;
++            memcpy(&bits, &number, sizeof(bits));
++            bits = CFSwapInt64HostToLittle(bits);
++            return bookmarkAppendRecord(data, BookmarkFloat64, &bits, sizeof(bits));
++        }
++        int64_t number;
++        if (CFNumberGetValue(value, kCFNumberSInt64Type, &number))
++            return bookmarkAppendInteger(data, number);
++    }
++    return 0;
++}
++
++static void bookmarkSetError(CFErrorRef *error, int code, CFURLRef url)
++{
++    if (!error)
++        return;
++    const void *key = kCFErrorURLKey;
++    const void *value = url;
++    *error = CFErrorCreateWithUserInfoKeysAndValues(NULL, kCFErrorDomainPOSIX, code,
++                                                   &key, &value, url ? 1 : 0);
++}
++
++typedef struct {
++    const UInt8 *body;
++    uint32_t toc;
++    uint32_t count;
++} BookmarkReader;
++
++static Boolean bookmarkOpen(CFDataRef data, BookmarkReader *reader)
++{
++    if (!data || CFDataGetLength(data) < BookmarkHeaderSize + 4)
++        return false;
++    const UInt8 *bytes = CFDataGetBytePtr(data);
++    if (memcmp(bytes, "book", 4) && memcmp(bytes, "alis", 4))
++        return false;
++    uint32_t size = bookmarkWord(bytes + 4);
++    uint32_t header = bookmarkWord(bytes + 12);
++    if (size > CFDataGetLength(data) || header < 16 || header > size || size - header < 4)
++        return false;
++    const UInt8 *body = bytes + header;
++    uint32_t toc = bookmarkWord(body);
++    if (toc < 4 || toc > size - header || size - header - toc < BookmarkTOCHeaderSize)
++        return false;
++    const UInt8 *table = body + toc;
++    uint32_t count = bookmarkWord(table + 16);
++    if (bookmarkWord(table + 4) != 0xfffffffe ||
++        count > (size - header - toc - BookmarkTOCHeaderSize) / BookmarkTOCEntrySize)
++        return false;
++    *reader = (BookmarkReader){body, toc, count};
++    return true;
++}
++
++static uint32_t bookmarkFind(const BookmarkReader *reader, uint32_t key)
++{
++    const UInt8 *entry = reader->body + reader->toc + BookmarkTOCHeaderSize;
++    for (uint32_t i = 0; i < reader->count; ++i, entry += BookmarkTOCEntrySize)
++        if (bookmarkWord(entry) == key)
++            return bookmarkWord(entry + 4);
++    return 0;
++}
++
++static const UInt8 *bookmarkRead(const BookmarkReader *reader, uint32_t offset, uint32_t type, uint32_t *length)
++{
++    if (offset < 4 || offset > reader->toc || reader->toc - offset < 8)
++        return NULL;
++    const UInt8 *record = reader->body + offset;
++    uint32_t size = bookmarkWord(record);
++    if (bookmarkWord(record + 4) != type || size > reader->toc - offset - 8)
++        return NULL;
++    *length = size;
++    return record + 8;
++}
++
++static CFStringRef bookmarkCopyString(const BookmarkReader *reader, uint32_t offset, uint32_t type)
++{
++    uint32_t length;
++    const UInt8 *bytes = bookmarkRead(reader, offset, type, &length);
++    if (!bytes || length > PATH_MAX * 3 || memchr(bytes, 0, length))
++        return NULL;
++    return CFStringCreateWithBytes(NULL, bytes, length, kCFStringEncodingUTF8, false);
++}
++
++static CFTypeRef bookmarkCopyProperty(CFAllocatorRef allocator, const BookmarkReader *reader, uint32_t offset)
++{
++    if (offset < 4 || offset > reader->toc || reader->toc - offset < 8)
++        return NULL;
++    uint32_t type = bookmarkWord(reader->body + offset + 4);
++    uint32_t length;
++    const UInt8 *bytes = bookmarkRead(reader, offset, type, &length);
++    if (!bytes)
++        return NULL;
++    switch (type) {
++        case BookmarkString:
++            return CFStringCreateWithBytes(allocator, bytes, length, kCFStringEncodingUTF8, false);
++        case BookmarkURL: {
++            CFStringRef string = bookmarkCopyString(reader, offset, type);
++            CFURLRef url = string ? CFURLCreateWithString(allocator, string, NULL) : NULL;
++            if (string)
++                CFRelease(string);
++            return url;
++        }
++        case BookmarkData:
++            return CFDataCreate(allocator, bytes, length);
++        case BookmarkFalse:
++        case BookmarkTrue:
++            return length ? NULL : CFRetain(type == BookmarkTrue ? kCFBooleanTrue : kCFBooleanFalse);
++        case BookmarkDate: {
++            CFSwappedFloat64 date;
++            if (length != sizeof(date))
++                return NULL;
++            memcpy(&date, bytes, sizeof(date));
++            return CFDateCreate(allocator, CFConvertFloat64SwappedToHost(date));
++        }
++        case BookmarkInt64:
++        case BookmarkFloat64: {
++            uint64_t bits;
++            if (length != sizeof(bits))
++                return NULL;
++            memcpy(&bits, bytes, sizeof(bits));
++            bits = CFSwapInt64LittleToHost(bits);
++            if (type == BookmarkInt64)
++                return CFNumberCreate(allocator, kCFNumberSInt64Type, &bits);
++            double number;
++            memcpy(&number, &bits, sizeof(number));
++            return CFNumberCreate(allocator, kCFNumberFloat64Type, &number);
++        }
++        default:
++            return NULL;
++    }
++}
++
++static CFTypeRef bookmarkCopyPropertyForKey(CFAllocatorRef allocator, const BookmarkReader *reader, CFStringRef key)
++{
++    const UInt8 *entry = reader->body + reader->toc + BookmarkTOCHeaderSize;
++    for (uint32_t i = 0; i < reader->count; ++i, entry += BookmarkTOCEntrySize) {
++        uint32_t keyOffset = bookmarkWord(entry);
++        if (!(keyOffset & bookmarkStringKey))
++            continue;
++        CFStringRef name = bookmarkCopyString(reader, keyOffset & ~bookmarkStringKey, BookmarkString);
++        if (!name)
++            continue;
++        Boolean matches = CFEqual(name, key);
++        CFRelease(name);
++        if (matches)
++            return bookmarkCopyProperty(allocator, reader, bookmarkWord(entry + 4));
++    }
+     return NULL;
+ }
+ 
++CFTypeRef CFURLCreateResourcePropertyForKeyFromBookmarkData(CFAllocatorRef allocator, CFStringRef resourcePropertyToReturn, CFDataRef bookmark)
++{
++    BookmarkReader reader;
++    if (!resourcePropertyToReturn || !bookmarkOpen(bookmark, &reader))
++        return NULL;
++    return bookmarkCopyPropertyForKey(allocator, &reader, resourcePropertyToReturn);
++}
++
+ CFDictionaryRef CFURLCreateResourcePropertiesForKeysFromBookmarkData(CFAllocatorRef allocator, CFArrayRef resourcePropertiesToReturn, CFDataRef bookmark)
+ {
+-#warning TODO: FIXME
+-    return NULL;
++    BookmarkReader reader;
++    if (!resourcePropertiesToReturn || !bookmarkOpen(bookmark, &reader))
++        return NULL;
++    CFMutableDictionaryRef properties = CFDictionaryCreateMutable(allocator, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    if (!properties)
++        return NULL;
++    for (CFIndex i = 0; i < CFArrayGetCount(resourcePropertiesToReturn); ++i) {
++        CFStringRef key = CFArrayGetValueAtIndex(resourcePropertiesToReturn, i);
++        CFTypeRef value = bookmarkCopyPropertyForKey(allocator, &reader, key);
++        if (value) {
++            CFDictionarySetValue(properties, key, value);
++            CFRelease(value);
++        }
++    }
++    CFDictionaryRef result = CFDictionaryCreateCopy(allocator, properties);
++    CFRelease(properties);
++    return result;
+ }
+ 
+-CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef allocator, CFDataRef bookmark, CFURLBookmarkResolutionOptions options, CFURLRef relativeToURL, CFArrayRef resourcePropertiesToInclude, Boolean* isStale, CFErrorRef* error)
++static CFStringRef bookmarkCopyPath(const BookmarkReader *reader)
+ {
+-#warning TODO: FIXME
+-    return NULL;
++    uint32_t length;
++    const UInt8 *offsets = bookmarkRead(reader, bookmarkFind(reader, BookmarkPath), BookmarkArray, &length);
++    if (!offsets || length % 4 || length > PATH_MAX * 2)
++        return NULL;
++    uint32_t volumeOffset = bookmarkFind(reader, BookmarkVolumePath);
++    CFStringRef volume = volumeOffset ? bookmarkCopyString(reader, volumeOffset, BookmarkString) : CFRetain(CFSTR("/"));
++    if (!volume || !CFStringHasPrefix(volume, CFSTR("/"))) {
++        if (volume)
++            CFRelease(volume);
++        return NULL;
++    }
++    CFMutableStringRef path = CFStringCreateMutableCopy(NULL, 0, volume);
++    CFRelease(volume);
++    if (CFStringHasSuffix(path, CFSTR("/")))
++        CFStringDelete(path, CFRangeMake(CFStringGetLength(path) - 1, 1));
++    for (uint32_t i = 0; i < length; i += 4) {
++        CFStringRef component = bookmarkCopyString(reader, bookmarkWord(offsets + i), BookmarkString);
++        Boolean valid = component && CFStringGetLength(component) &&
++            CFStringFind(component, CFSTR("/"), 0).location == kCFNotFound &&
++            !CFEqual(component, CFSTR(".")) && !CFEqual(component, CFSTR(".."));
++        if (valid) {
++            CFStringAppend(path, CFSTR("/"));
++            CFStringAppend(path, component);
++        }
++        if (component)
++            CFRelease(component);
++        if (!valid) {
++            CFRelease(path);
++            return NULL;
++        }
++    }
++    if (!CFStringGetLength(path))
++        CFStringAppend(path, CFSTR("/"));
++    return path;
++}
++
++static Boolean bookmarkFindSibling(char path[PATH_MAX], ino_t inode, struct stat *info)
++{
++    char *name = strrchr(path, '/');
++    if (!name || !name[1])
++        return false;
++    char parent[PATH_MAX];
++    size_t parentLength = (size_t)(name - path) + 1;
++    memcpy(parent, path, parentLength);
++    parent[parentLength] = 0;
++    DIR *directory = opendir(parent);
++    if (!directory)
++        return false;
++    Boolean found = false;
++    struct dirent *entry;
++    while ((entry = readdir(directory))) {
++        if (entry->d_ino != inode || !strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
++            continue;
++        size_t nameLength = strlen(entry->d_name);
++        if (nameLength >= sizeof(parent) - parentLength)
++            continue;
++        memcpy(parent + parentLength, entry->d_name, nameLength + 1);
++        if (stat(parent, info) == 0 && info->st_ino == inode) {
++            memcpy(path, parent, parentLength + nameLength + 1);
++            found = true;
++            break;
++        }
++    }
++    closedir(directory);
++    return found;
++}
++
++CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef allocator, CFDataRef bookmark, CFURLBookmarkResolutionOptions options, CFURLRef relativeToURL, CFArrayRef resourcePropertiesToInclude, Boolean *isStale, CFErrorRef *error)
++{
++    if (isStale)
++        *isStale = false;
++    if (options & kCFURLBookmarkResolutionWithSecurityScope) {
++        bookmarkSetError(error, ENOTSUP, NULL);
++        return NULL;
++    }
++    BookmarkReader reader;
++    if (!bookmarkOpen(bookmark, &reader)) {
++        bookmarkSetError(error, EINVAL, NULL);
++        return NULL;
++    }
++
++    uint32_t length;
++    uint32_t target = bookmarkFind(&reader, BookmarkTargetURL);
++    CFURLRef targetURL = NULL;
++    const UInt8 *relative = bookmarkRead(&reader, target, BookmarkRelativeURL, &length);
++    if (relativeToURL && relative && length == 8) {
++        CFStringRef reference = bookmarkCopyString(&reader, bookmarkWord(relative + 4), BookmarkString);
++        if (reference) {
++            targetURL = CFURLCreateWithString(NULL, reference, relativeToURL);
++            CFRelease(reference);
++        }
++    }
++    if (!targetURL) {
++        CFStringRef path = bookmarkCopyPath(&reader);
++        if (path) {
++            targetURL = CFURLCreateWithFileSystemPath(NULL, path, kCFURLPOSIXPathStyle, false);
++            CFRelease(path);
++        }
++    }
++    if (!targetURL) {
++        CFStringRef reference = bookmarkCopyString(&reader, target, BookmarkURL);
++        if (reference) {
++            targetURL = CFURLCreateWithString(NULL, reference, NULL);
++            CFRelease(reference);
++        }
++    }
++    char path[PATH_MAX];
++    if (!targetURL || !CFURLGetFileSystemRepresentation(targetURL, true, (UInt8 *)path, sizeof(path)) || path[0] != '/') {
++        bookmarkSetError(error, EINVAL, targetURL);
++        if (targetURL)
++            CFRelease(targetURL);
++        return NULL;
++    }
++
++    struct stat info;
++    uint64_t inode = 0;
++    const UInt8 *fileID = bookmarkRead(&reader, bookmarkFind(&reader, BookmarkFileID), BookmarkInt64, &length);
++    if (fileID && length == sizeof(inode)) {
++        memcpy(&inode, fileID, sizeof(inode));
++        inode = CFSwapInt64LittleToHost(inode);
++    }
++    if (stat(path, &info) != 0 || (inode && info.st_ino != inode)) {
++        if (isStale)
++            *isStale = true;
++        if (!inode || !bookmarkFindSibling(path, inode, &info)) {
++            bookmarkSetError(error, ENOENT, targetURL);
++            CFRelease(targetURL);
++            return NULL;
++        }
++    }
++    CFRelease(targetURL);
++    CFURLRef result = CFURLCreateFromFileSystemRepresentation(allocator, (const UInt8 *)path, strlen(path), S_ISDIR(info.st_mode));
++    if (!result) {
++        bookmarkSetError(error, ENOMEM, NULL);
++        return NULL;
++    }
++    if (resourcePropertiesToInclude) {
++        CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(result);
++        for (CFIndex i = 0; i < CFArrayGetCount(resourcePropertiesToInclude); ++i) {
++            CFStringRef key = CFArrayGetValueAtIndex(resourcePropertiesToInclude, i);
++            CFTypeRef value = bookmarkCopyPropertyForKey(allocator, &reader, key);
++            if (value) {
++                CFURLResourceInfoUpdate(resourceInfo, key, value);
++                CFRelease(value);
++            }
++        }
++        CFURLResourceInfoRelease(resourceInfo);
++    }
++    return result;
+ }
+ 
+ CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLBookmarkCreationOptions options, CFArrayRef resourcePropertiesToInclude, CFURLRef relativeToURL, CFErrorRef *error)
+ {
+-#warning TODO: FIXME
+-    return NULL;
++    if (options & (kCFURLBookmarkCreationWithSecurityScope | kCFURLBookmarkCreationSecurityScopeAllowOnlyReadAccess |
++                   kCFURLBookmarkCreationSuitableForBookmarkFile)) {
++        bookmarkSetError(error, ENOTSUP, url);
++        return NULL;
++    }
++    char path[PATH_MAX];
++    if (!url || !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)) || path[0] != '/') {
++        bookmarkSetError(error, EINVAL, url);
++        return NULL;
++    }
++    struct stat info;
++    if (stat(path, &info) != 0) {
++        bookmarkSetError(error, errno, url);
++        return NULL;
++    }
++
++    CFMutableDataRef data = CFDataCreateMutable(allocator, 0);
++    if (!data) {
++        bookmarkSetError(error, ENOMEM, url);
++        return NULL;
++    }
++    CFDataSetLength(data, BookmarkHeaderSize + 4);
++    uint32_t entries[][2] = {
++        {BookmarkTargetURL, 0},
++        {BookmarkPath, 0},
++        {BookmarkFileID, 0},
++        {BookmarkVolumePath, 0},
++        {BookmarkCreationOptions, 0},
++    };
++    CFURLRef absoluteURL = CFURLCopyAbsoluteURL(url);
++    entries[0][1] = bookmarkAppendString(data, BookmarkURL, CFURLGetString(absoluteURL));
++    CFRelease(absoluteURL);
++    CFURLRef baseURL = CFURLGetBaseURL(url);
++    if (relativeToURL && baseURL && CFEqual(baseURL, relativeToURL)) {
++        uint32_t base = bookmarkAppendString(data, BookmarkURL, CFURLGetString(baseURL));
++        uint32_t reference = bookmarkAppendString(data, BookmarkString, CFURLGetString(url));
++        if (base && reference) {
++            uint32_t offsets[] = {CFSwapInt32HostToLittle(base), CFSwapInt32HostToLittle(reference)};
++            entries[0][1] = bookmarkAppendRecord(data, BookmarkRelativeURL, offsets, sizeof(offsets));
++        }
++    }
++    uint32_t components[PATH_MAX / 2];
++    uint32_t count = 0;
++    char *last = NULL;
++    for (char *name = strtok_r(path, "/", &last); name; name = strtok_r(NULL, "/", &last)) {
++        CFStringRef component = CFStringCreateWithFileSystemRepresentation(NULL, name);
++        uint32_t offset = bookmarkAppendString(data, BookmarkString, component);
++        if (component)
++            CFRelease(component);
++        if (!offset || count == sizeof(components) / sizeof(components[0])) {
++            CFRelease(data);
++            bookmarkSetError(error, EINVAL, url);
++            return NULL;
++        }
++        components[count++] = CFSwapInt32HostToLittle(offset);
++    }
++    entries[1][1] = bookmarkAppendRecord(data, BookmarkArray, components, count * sizeof(components[0]));
++    entries[2][1] = bookmarkAppendInteger(data, info.st_ino);
++    entries[3][1] = bookmarkAppendString(data, BookmarkString, CFSTR("/"));
++    entries[4][1] = bookmarkAppendInteger(data, options);
++
++    CFMutableDataRef properties = CFDataCreateMutable(NULL, 0);
++    if (!properties) {
++        CFRelease(data);
++        bookmarkSetError(error, ENOMEM, url);
++        return NULL;
++    }
++    for (CFIndex i = 0, count = resourcePropertiesToInclude ? CFArrayGetCount(resourcePropertiesToInclude) : 0; i < count; ++i) {
++        CFStringRef key = CFArrayGetValueAtIndex(resourcePropertiesToInclude, i);
++        if (CFGetTypeID(key) != CFStringGetTypeID())
++            continue;
++        CFTypeRef value = CFURLCreatePropertyForKey(url, key, NULL);
++        if (!value)
++            continue;
++        uint32_t offset = bookmarkAppendProperty(data, value);
++        CFRelease(value);
++        if (!offset)
++            continue;
++        uint32_t keyOffset = bookmarkAppendString(data, BookmarkString, key);
++        if (keyOffset) {
++            bookmarkAppendWord(properties, keyOffset | bookmarkStringKey);
++            bookmarkAppendWord(properties, offset);
++            bookmarkAppendWord(properties, 0);
++        }
++    }
++    uint32_t toc = (uint32_t)CFDataGetLength(data) - BookmarkHeaderSize;
++    uint32_t coreEntryCount = sizeof(entries) / sizeof(entries[0]);
++    uint32_t entryCount = coreEntryCount + (uint32_t)CFDataGetLength(properties) / BookmarkTOCEntrySize;
++    bookmarkAppendWord(data, entryCount * BookmarkTOCEntrySize - 8);
++    bookmarkAppendWord(data, 0xfffffffe);
++    bookmarkAppendWord(data, 1);
++    bookmarkAppendWord(data, 0);
++    bookmarkAppendWord(data, entryCount);
++    for (uint32_t i = 0; i < coreEntryCount; ++i) {
++        bookmarkAppendWord(data, entries[i][0]);
++        bookmarkAppendWord(data, entries[i][1]);
++        bookmarkAppendWord(data, 0);
++    }
++    if (CFDataGetLength(properties))
++        CFDataAppendBytes(data, CFDataGetBytePtr(properties), CFDataGetLength(properties));
++    CFRelease(properties);
++    UInt8 *header = CFDataGetMutableBytePtr(data);
++    memcpy(header, "book", 4);
++    uint32_t words[] = {
++        CFSwapInt32HostToLittle((uint32_t)CFDataGetLength(data)),
++        CFSwapInt32HostToLittle(0x10040000),
++        CFSwapInt32HostToLittle(BookmarkHeaderSize),
++    };
++    memcpy(header + 4, words, sizeof(words));
++    toc = CFSwapInt32HostToLittle(toc);
++    memcpy(header + BookmarkHeaderSize, &toc, sizeof(toc));
++    CFDataRef result = CFDataCreateCopy(allocator, data);
++    if (!result)
++        bookmarkSetError(error, ENOMEM, url);
++    CFRelease(data);
++    return result;
+ }
+ 
+ Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)

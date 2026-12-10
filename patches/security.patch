@@ -136,3 +136,372 @@ index 00000000..39c8c3d6
 @@ -0,0 +1 @@
 +../../../../OSX/libsecurity_asn1/lib/SecAsn1Templates.h
 \ No newline at end of file
+diff --git a/OSX/libsecurity_authorization/lib/Authorization.c b/OSX/libsecurity_authorization/lib/Authorization.c
+index c5a3a66daa31cef37b18f141099cfd0cb98c1f71..5f1778f511f3be238a9c81fbfb6d97a44745a7e8 100644
+--- a/OSX/libsecurity_authorization/lib/Authorization.c
++++ b/OSX/libsecurity_authorization/lib/Authorization.c
+@@ -23,6 +23,8 @@ typedef uint32_t CGWindowID;
+ #endif
+ #include <dlfcn.h>
+ #include <os/log.h>
++#include <pthread.h>
++#include <unistd.h>
+ 
+ static os_log_t AUTH_LOG_DEFAULT() {
+     static dispatch_once_t once;
+@@ -105,48 +107,81 @@ setItemSet(xpc_object_t message, const char * key, const AuthorizationItemSet *
+     }
+ }
+ 
+-OSStatus AuthorizationCreate(const AuthorizationRights *rights,
++struct AuthorizationOpaqueRef {
++    pthread_mutex_t lock;
++    bool hasServerBlob;
++    bool hasAuditToken;
++    audit_token_t auditToken;
++    pid_t pid;
++    uid_t uid, effectiveUID;
++    gid_t gid, effectiveGID;
++    AuthorizationBlob blob;
++};
++
++static bool copyCurrentAuditToken(audit_token_t *token)
++{
++    mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;
++    return task_info(mach_task_self(), TASK_AUDIT_TOKEN, (task_info_t)token, &count) == KERN_SUCCESS;
++}
++
++static OSStatus createAuthorizationReference(const AuthorizationBlob *blob, AuthorizationRef *authorization)
++{
++    struct AuthorizationOpaqueRef *ref = calloc(1u, sizeof(*ref));
++    if (!ref)
++        return errAuthorizationInternal;
++    if (pthread_mutex_init(&ref->lock, NULL)) {
++        free(ref);
++        return errAuthorizationInternal;
++    }
++    if (blob) {
++        ref->blob = *blob;
++        ref->hasServerBlob = true;
++    } else {
++        ref->pid = getpid();
++        ref->uid = getuid();
++        ref->effectiveUID = geteuid();
++        ref->gid = getgid();
++        ref->effectiveGID = getegid();
++        ref->hasAuditToken = copyCurrentAuditToken(&ref->auditToken);
++    }
++    *authorization = ref;
++    return errAuthorizationSuccess;
++}
++
++static void destroyAuthorizationReference(struct AuthorizationOpaqueRef *ref)
++{
++    pthread_mutex_destroy(&ref->lock);
++    free(ref);
++}
++
++static OSStatus authorizationCreateServerBlob(const AuthorizationRights *rights,
+                     const AuthorizationEnvironment *environment,
+                     AuthorizationFlags flags,
+-                    AuthorizationRef *authorization)
++                    AuthorizationBlob *blob)
+ {
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+ 
+-//    require_action(!(rights == NULL && authorization == NULL), done, status = errAuthorizationInvalidSet);
+-    
+-    // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+-    
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_CREATE);
+     setItemSet(message, AUTH_XPC_RIGHTS, rights);
+     setItemSet(message, AUTH_XPC_ENVIRONMENT, environment);
+-    xpc_dictionary_set_uint64(message, AUTH_XPC_FLAGS, flags | (authorization ? 0 : kAuthorizationFlagNoData));
+-    
+-    // Reply
++    xpc_dictionary_set_uint64(message, AUTH_XPC_FLAGS, flags | (blob ? 0 : kAuthorizationFlagNoData));
++
+     xpc_connection_t conn = get_authorization_connection();
+     require_action(conn != NULL, done, status = errAuthorizationInternal);
+     reply = xpc_connection_send_message_with_reply_sync(conn, message);
+     require_action_quiet(reply != NULL, done, status = errAuthorizationInternal);
+-    require_action_quiet(xpc_get_type(reply) != XPC_TYPE_ERROR, done, status = errAuthorizationInternal;);
++    require_action_quiet(xpc_get_type(reply) != XPC_TYPE_ERROR, done, status = errAuthorizationInternal);
+ 
+-    // Status
+     status = (OSStatus)xpc_dictionary_get_int64(reply, AUTH_XPC_STATUS);
+-    
+-    // Out
+-    if (authorization && status == errAuthorizationSuccess) {
++    if (blob && status == errAuthorizationSuccess) {
+         size_t len;
+-        const void * data = xpc_dictionary_get_data(reply, AUTH_XPC_BLOB, &len);
+-        require_action(data != NULL, done, status = errAuthorizationInternal);
+-        require_action(len == sizeof(AuthorizationBlob), done, status = errAuthorizationInternal);
+-        
+-        AuthorizationBlob * blob = (AuthorizationBlob*)calloc(1u, sizeof(AuthorizationBlob));
+-        require_action(blob != NULL, done, status = errAuthorizationInternal);
+-        *blob = *(AuthorizationBlob*)data;
+-        
+-        *authorization = (AuthorizationRef)blob;
++        const void *data = xpc_dictionary_get_data(reply, AUTH_XPC_BLOB, &len);
++        require_action(data != NULL && len == sizeof(*blob), done, status = errAuthorizationInternal);
++        memcpy(blob, data, sizeof(*blob));
+     }
+ 
+ done:
+@@ -155,6 +190,49 @@ done:
+     return status;
+ }
+ 
++static OSStatus copyAuthorizationServerBlob(AuthorizationRef authorization, AuthorizationBlob *blob)
++{
++    if (!authorization)
++        return errAuthorizationInvalidRef;
++    struct AuthorizationOpaqueRef *ref = (struct AuthorizationOpaqueRef *)authorization;
++    OSStatus status = errAuthorizationSuccess;
++    pthread_mutex_lock(&ref->lock);
++    if (!ref->hasServerBlob) {
++        audit_token_t currentAuditToken;
++        if (ref->pid != getpid() || ref->uid != getuid() || ref->effectiveUID != geteuid() ||
++            ref->gid != getgid() || ref->effectiveGID != getegid() ||
++            !ref->hasAuditToken || !copyCurrentAuditToken(&currentAuditToken) ||
++            memcmp(&ref->auditToken, &currentAuditToken, sizeof(currentAuditToken))) {
++            status = errAuthorizationInvalidRef;
++        } else {
++            status = authorizationCreateServerBlob(NULL, NULL, kAuthorizationFlagDefaults, &ref->blob);
++            ref->hasServerBlob = status == errAuthorizationSuccess;
++        }
++    }
++    if (ref->hasServerBlob)
++        *blob = ref->blob;
++    pthread_mutex_unlock(&ref->lock);
++    return status;
++}
++
++OSStatus AuthorizationCreate(const AuthorizationRights *rights,
++                    const AuthorizationEnvironment *environment,
++                    AuthorizationFlags flags,
++                    AuthorizationRef *authorization)
++{
++#ifdef DARLING
++    // An empty authorization reference grants no rights. Allocate it locally
++    // and ask authd for a token only when an operation needs server state.
++    if (authorization && !rights && !environment && flags == kAuthorizationFlagDefaults)
++        return createAuthorizationReference(NULL, authorization);
++#endif
++    AuthorizationBlob blob;
++    OSStatus status = authorizationCreateServerBlob(rights, environment, flags, authorization ? &blob : NULL);
++    if (status == errAuthorizationSuccess && authorization)
++        status = createAuthorizationReference(&blob, authorization);
++    return status;
++}
++
+ OSStatus AuthorizationCreateWithAuditToken(audit_token_t token,
+                                  const AuthorizationEnvironment *environment,
+                                  AuthorizationFlags flags,
+@@ -192,11 +270,9 @@ OSStatus AuthorizationCreateWithAuditToken(audit_token_t token,
+         require_action(data != NULL, done, status = errAuthorizationInternal);
+         require_action(len == sizeof(AuthorizationBlob), done, status = errAuthorizationInternal);
+ 
+-        AuthorizationBlob * blob = (AuthorizationBlob*)calloc(1u, sizeof(AuthorizationBlob));
+-        require_action(blob != NULL, done, status = errAuthorizationInternal);
+-        *blob = *(AuthorizationBlob*)data;
+-        
+-        *authorization = (AuthorizationRef)blob;
++        AuthorizationBlob blob;
++        memcpy(&blob, data, sizeof(blob));
++        status = createAuthorizationReference(&blob, authorization);
+     }
+     
+ done:
+@@ -210,17 +286,20 @@ OSStatus AuthorizationFree(AuthorizationRef authorization, AuthorizationFlags fl
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+-    AuthorizationBlob *blob = NULL;
++    struct AuthorizationOpaqueRef *ref = (struct AuthorizationOpaqueRef *)authorization;
+ 
+     require_action(authorization != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authorization;
++    if (!ref->hasServerBlob) {
++        destroyAuthorizationReference(ref);
++        return errAuthorizationSuccess;
++    }
+     
+     // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+     
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_FREE);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &ref->blob, sizeof(ref->blob));
+     xpc_dictionary_set_uint64(message, AUTH_XPC_FLAGS, flags);
+ 
+     // Reply
+@@ -234,7 +313,7 @@ OSStatus AuthorizationFree(AuthorizationRef authorization, AuthorizationFlags fl
+     status = (OSStatus)xpc_dictionary_get_int64(reply, AUTH_XPC_STATUS);
+     
+     // Free
+-    free(blob);
++    destroyAuthorizationReference(ref);
+     
+ done:
+     xpc_release_safe(message);
+@@ -316,15 +395,15 @@ static OSStatus
+ _AuthorizationCopyRights_prepare_message(AuthorizationRef authorization, const AuthorizationRights *rights, const AuthorizationEnvironment *environment, AuthorizationFlags flags, xpc_object_t *message_out)
+ {
+     OSStatus status = errAuthorizationInternal;
+-    AuthorizationBlob *blob = NULL;
++    AuthorizationBlob blob;
+     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+ 
+     require_action(authorization != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authorization;
++    require_noerr(status = copyAuthorizationServerBlob(authorization, &blob), done);
+ 
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_COPY_RIGHTS);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &blob, sizeof(blob));
+     setItemSet(message, AUTH_XPC_RIGHTS, rights);
+     setItemSet(message, AUTH_XPC_ENVIRONMENT, environment);
+     xpc_dictionary_set_uint64(message, AUTH_XPC_FLAGS, flags);
+@@ -411,6 +490,7 @@ void AuthorizationCopyRightsAsync(AuthorizationRef authorization,
+     prepare_status = _AuthorizationCopyRights_prepare_message(authorization, rights, environment, flags, &message);
+     if (prepare_status != errAuthorizationSuccess) {
+         callbackBlock(prepare_status, NULL);
++        return;
+     }
+ 
+     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+@@ -456,18 +536,18 @@ OSStatus AuthorizationCopyInfo(AuthorizationRef authorization,
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+-    AuthorizationBlob *blob = NULL;
++    AuthorizationBlob blob;
+     
+     require_action(info != NULL, done, status = errAuthorizationInvalidSet);
+     require_action(authorization != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authorization;
++    require_noerr(status = copyAuthorizationServerBlob(authorization, &blob), done);
+     
+     // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+     
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_COPY_INFO);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &blob, sizeof(blob));
+     if (tag) {
+         xpc_dictionary_set_string(message, AUTH_XPC_TAG, tag);
+     }
+@@ -503,18 +583,18 @@ OSStatus AuthorizationMakeExternalForm(AuthorizationRef authorization,
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+-    AuthorizationBlob *blob = NULL;
++    AuthorizationBlob blob;
+     
+     require_action(extForm != NULL, done, status = errAuthorizationInvalidPointer);
+     require_action(authorization != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authorization;
++    require_noerr(status = copyAuthorizationServerBlob(authorization, &blob), done);
+     
+     // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+     
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_MAKE_EXTERNAL_FORM);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &blob, sizeof(blob));
+     
+     // Reply
+     xpc_connection_t conn = get_authorization_connection();
+@@ -576,11 +656,9 @@ OSStatus AuthorizationCreateFromExternalForm(const AuthorizationExternalForm *ex
+         require_action(data != NULL, done, status = errAuthorizationInternal);
+         require_action(len == sizeof(AuthorizationBlob), done, status = errAuthorizationInternal);
+ 
+-        AuthorizationBlob * blob = (AuthorizationBlob*)calloc(1u, sizeof(AuthorizationBlob));
+-        require_action(blob != NULL, done, status = errAuthorizationInternal);
+-        *blob = *(AuthorizationBlob*)data;
+-        
+-        *authorization = (AuthorizationRef)blob;
++        AuthorizationBlob blob;
++        memcpy(&blob, data, sizeof(blob));
++        status = createAuthorizationReference(&blob, authorization);
+     }
+     
+ done:
+@@ -600,15 +678,15 @@ OSStatus AuthorizationEnableSmartCard(AuthorizationRef authRef, Boolean enable)
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+-    AuthorizationBlob *blob = NULL;
++    AuthorizationBlob blob;
+ 
+     // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+     require_action(authRef != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authRef;
++    require_noerr(status = copyAuthorizationServerBlob(authRef, &blob), done);
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_ENABLE_SMARTCARD);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &blob, sizeof(blob));
+     xpc_dictionary_set_bool(message, AUTH_XPC_DATA, enable);
+     
+     // Reply
+@@ -681,7 +759,7 @@ OSStatus AuthorizationRightSet(AuthorizationRef authRef,
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+-    AuthorizationBlob *blob = NULL;
++    AuthorizationBlob blob;
+     CFMutableDictionaryRef rightDict = NULL;
+     CFBundleRef clientBundle = bundle;
+     
+@@ -692,14 +770,14 @@ OSStatus AuthorizationRightSet(AuthorizationRef authRef,
+     require_action(rightDefinition != NULL, done, status = errAuthorizationInvalidPointer);
+     require_action(rightName != NULL, done, status = errAuthorizationInvalidPointer);
+     require_action(authRef != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authRef;
++    require_noerr(status = copyAuthorizationServerBlob(authRef, &blob), done);
+     
+     // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+     
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_RIGHT_SET);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &blob, sizeof(blob));
+     xpc_dictionary_set_string(message, AUTH_XPC_RIGHT_NAME, rightName);
+     
+     // Create rightDict
+@@ -813,18 +891,18 @@ OSStatus AuthorizationRightRemove(AuthorizationRef authorization,
+     OSStatus status = errAuthorizationInternal;
+     xpc_object_t message = NULL;
+     xpc_object_t reply = NULL;
+-    AuthorizationBlob *blob = NULL;
++    AuthorizationBlob blob;
+     
+     require_action(rightName != NULL, done, status = errAuthorizationInvalidPointer);
+     require_action(authorization != NULL, done, status = errAuthorizationInvalidRef);
+-    blob = (AuthorizationBlob *)authorization;
++    require_noerr(status = copyAuthorizationServerBlob(authorization, &blob), done);
+     
+     // Send
+     message = xpc_dictionary_create(NULL, NULL, 0);
+     require_action(message != NULL, done, status = errAuthorizationInternal);
+     
+     xpc_dictionary_set_uint64(message, AUTH_XPC_TYPE, AUTHORIZATION_RIGHT_REMOVE);
+-    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, blob, sizeof(AuthorizationBlob));
++    xpc_dictionary_set_data(message, AUTH_XPC_BLOB, &blob, sizeof(blob));
+     xpc_dictionary_set_string(message, AUTH_XPC_RIGHT_NAME, rightName);
+     
+     // Reply

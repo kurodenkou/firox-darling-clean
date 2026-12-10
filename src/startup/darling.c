@@ -25,6 +25,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <alloca.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -53,6 +54,73 @@ char g_workingDirectory[4096];
 
 static unsigned debug_mask;
 static const char *debug_log;
+
+static bool ensurePrefixTrustdAccount(void)
+{
+	// Preserve the Darwin trust service UID used by its file permissions.
+	static const struct { const char *file, *record; } records[] = {
+		{"passwd", "_trustd:*:282:282:trustd:/var/empty:/usr/bin/false\n"},
+		{"master.passwd", "_trustd:*:282:282::0:0:trustd:/var/empty:/usr/bin/false\n"},
+		{"group", "_trustd:*:282:_trustd\n"},
+	};
+	bool ok = true;
+
+	if (setegid(g_originalGid) || seteuid(g_originalUid)) {
+		perror("drop effective credentials for prefix account setup");
+		return false;
+	}
+
+	for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++) {
+		char path[4096];
+		if (snprintf(path, sizeof(path), "%s/private/etc/%s", prefix, records[i].file) >= sizeof(path)) {
+			fprintf(stderr, "Prefix account path is too long\n");
+			ok = false;
+			break;
+		}
+
+		int fd = open(path, O_RDWR | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+		FILE *file = fd < 0 ? NULL : fdopen(fd, "a+");
+		if (!file || flock(fd, LOCK_EX) != 0) {
+			perror(path);
+			if (file)
+				fclose(file);
+			else if (fd >= 0)
+				close(fd);
+			ok = false;
+			break;
+		}
+
+		rewind(file);
+		char *line = NULL;
+		size_t capacity = 0;
+		ssize_t length;
+		bool found = false;
+		bool newline = true;
+		while ((length = getline(&line, &capacity, file)) >= 0) {
+			if (strncmp(line, "_trustd:", sizeof("_trustd:") - 1) == 0) {
+				found = true;
+				break;
+			}
+			newline = line[length - 1] == '\n';
+		}
+		free(line);
+		if (ferror(file) || (!found && fprintf(file, "%s%s", newline ? "" : "\n", records[i].record) < 0))
+			ok = false;
+		if (fclose(file) != 0)
+			ok = false;
+		if (!ok) {
+			perror(path);
+			break;
+		}
+	}
+
+	if (seteuid(0) || setegid(0)) {
+		perror("restore effective credentials after prefix account setup");
+		return false;
+	}
+	return ok;
+}
+
 enum { DBG_LOADER=1, DBG_DYLD=2, DBG_OBJC=4, DBG_STUBS=8,
        DBG_GRAPHICS=16, DBG_CRASH=32, DBG_STARTUP=64 };
 static int parseDebug(const char *arg)
@@ -239,6 +307,8 @@ int main(int argc, char ** argv)
 	// If prefix's init is not running, start it up
 	if (pidInit == 0)
 	{
+		if (!ensurePrefixTrustdAccount())
+			return 1;
 		char socketPath[4096];
 		
 		snprintf(socketPath, sizeof(socketPath), "%s"  SHELLSPAWN_SOCKPATH, prefix);
