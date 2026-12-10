@@ -415,11 +415,19 @@ ipc_readmsg2(launch_data_t data, const char *cmd, void *context)
 				}
 				resp = launch_data_new_errno(errno);
 			} else if (!strcmp(cmd, LAUNCH_KEY_REMOVEJOB)) {
-				if ((j = job_find(NULL, launch_data_get_string(data))) != NULL) {
+				j = job_find(NULL, launch_data_get_string(data));
+				if (j) {
+#if TARGET_OS_EMBEDDED
 					errno = 0;
 					job_remove(j);
+					resp = launch_data_new_errno(errno);
+#else
+					job_remove(j);
+					resp = launch_data_new_errno(0);
+#endif
+				} else {
+					resp = launch_data_new_errno(errno);
 				}
-				resp = launch_data_new_errno(errno);
 			} else if (!strcmp(cmd, LAUNCH_KEY_SUBMITJOB)) {
 				if (launch_data_get_type(data) == LAUNCH_DATA_ARRAY) {
 					resp = job_import_bulk(data);

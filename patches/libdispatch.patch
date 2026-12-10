@@ -41,9 +41,20 @@ index 9bdb9e890543f50aa01cb4084aa1905f8b8ec67f..ca7e903dbf8e80b8c5866907099c26f1
  #include "shims.h"
  #include "event/event_internal.h"
 diff --git a/src/queue.c b/src/queue.c
-index 336c657e37a9620ff33ea8583ae446c5e74d878a..94844b5ec6c7b9d11e5dc0a34c940dd144980139 100644
+index 336c657e37a9620ff33ea8583ae446c5e74d878a..3f94b57f90d031fc6985ebb036b92eed612c4d6f 100644
 --- a/src/queue.c
 +++ b/src/queue.c
+@@ -3667,8 +3667,8 @@ _dispatch_lane_drain(dispatch_lane_t dq, dispatch_invoke_context_t dic,
+ 			break;
+ 		}
+ 		if (likely(flags & DISPATCH_INVOKE_WORKLOOP_DRAIN)) {
+-			dispatch_workloop_t dwl = (dispatch_workloop_t)_dispatch_get_wlh();
+-			if (unlikely(_dispatch_queue_max_qos(dwl) > dwl->dwl_drained_qos)) {
++			dispatch_workloop_t dwl = _dispatch_wlh_to_workloop(_dispatch_get_wlh());
++			if (dwl && unlikely(_dispatch_queue_max_qos(dwl) > dwl->dwl_drained_qos)) {
+ 				break;
+ 			}
+ 		}
 @@ -4178,7 +4178,11 @@ _dispatch_workloop_activate_attributes(dispatch_workloop_t dwl)
  #endif // HAVE_PTHREAD_ATTR_SETCPUPERCENT_NP
  #if TARGET_OS_MAC
@@ -65,3 +76,14 @@ index 336c657e37a9620ff33ea8583ae446c5e74d878a..94844b5ec6c7b9d11e5dc0a34c940dd1
  	if (dwl->dwl_attr && (dwl->dwl_attr->dwla_flags &
  			DISPATCH_WORKLOOP_ATTR_NEEDS_DESTROY)) {
  		(void)dispatch_assume_zero(_pthread_workloop_destroy((uint64_t)dwl));
+@@ -5355,8 +5359,8 @@ _dispatch_channel_invoke_checks(dispatch_channel_t dch,
+ 		_dispatch_return_to_kernel();
+ 	}
+ 	if (likely(dcic->dcic_flags & DISPATCH_INVOKE_WORKLOOP_DRAIN)) {
+-		dispatch_workloop_t dwl = (dispatch_workloop_t)_dispatch_get_wlh();
+-		if (unlikely(_dispatch_queue_max_qos(dwl) > dwl->dwl_drained_qos)) {
++		dispatch_workloop_t dwl = _dispatch_wlh_to_workloop(_dispatch_get_wlh());
++		if (dwl && unlikely(_dispatch_queue_max_qos(dwl) > dwl->dwl_drained_qos)) {
+ 			dcic->dcic_tq = dch->do_targetq;
+ 			return false;
+ 		}

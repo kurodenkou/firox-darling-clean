@@ -32,10 +32,23 @@ index a272b00e973ae5fa7e2c4ceafb22a8e82b309a70..836c9fc780c743008a58635d0a26b1bf
  install(TARGETS system_trace DESTINATION libexec/darling/usr/lib/system)
  install(FILES libsystem_trace/org.puredarwin.os_log.asl DESTINATION libexec/darling/private/etc/asl)
 diff --git a/libsystem_trace/os_log.c b/libsystem_trace/os_log.c
-index 7239f3ce67349208f91f409871d326fc5b3c1803..740f4c94743960a6816e01d7058f7713f2e4dd91 100644
+index 7239f3ce67349208f91f409871d326fc5b3c1803..44cae086b61dee9ccdae1aaa3e9c806648886c99 100644
 --- a/libsystem_trace/os_log.c
 +++ b/libsystem_trace/os_log.c
-@@ -153,3 +153,20 @@ bool os_log_is_enabled(os_log_t log) {
+@@ -61,7 +61,11 @@ static asl_object_t get_client() {
+ 	static asl_object_t client = NULL;
+ 	static dispatch_once_t token;
+ 	dispatch_once(&token, ^{
+-		client = asl_open(NULL, "org.puredarwin.os_log", 0);
++		const char *activityMode = getenv("OS_ACTIVITY_DT_MODE");
++		bool stderrEnabled = activityMode && (!strcmp(activityMode, "YES") || !strcmp(activityMode, "1"));
++		client = asl_open(NULL, "org.puredarwin.os_log", stderrEnabled ? ASL_OPT_STDERR : 0);
++		if (client && stderrEnabled)
++			asl_set_filter(client, ASL_FILTER_MASK_UPTO(ASL_LEVEL_DEBUG));
+ 	});
+ 	return client;
+ };
+@@ -153,3 +157,20 @@ bool os_log_is_enabled(os_log_t log) {
  bool os_log_is_debug_enabled(os_log_t log) {
  	return os_log_type_enabled(log, OS_LOG_TYPE_DEBUG);
  }
@@ -56,3 +69,19 @@ index 7239f3ce67349208f91f409871d326fc5b3c1803..740f4c94743960a6816e01d7058f7713
 +_os_log_fault_impl(void *dso, os_log_t log, os_log_type_t type, const char *format, uint8_t *buf, uint32_t size) {
 +	_os_log_impl(dso, log, type, format, buf, size);
 +}
+diff --git a/libsystem_trace/unpack_buffer.m b/libsystem_trace/unpack_buffer.m
+index 6ad078578d8d084ce66073eb38b63c78855ccc7b..7f5b408370d8fcc6a27a74e43908d8c6d55b622f 100644
+--- a/libsystem_trace/unpack_buffer.m
++++ b/libsystem_trace/unpack_buffer.m
+@@ -126,7 +126,10 @@ char *os_log_decode_buffer(const char *formatString, uint8_t *buffer, uint32_t b
+ 
+ 		if (formatString[formatIndex] == '{') {
+ 			// just skip it; the buffer will tell us if it's public or private or unspecified
+-			formatString = strchr(formatString + formatIndex, '}') + 1;
++			const char *annotationEnd = strchr(formatString + formatIndex, '}');
++			if (!annotationEnd || !annotationEnd[1])
++				break;
++			formatIndex = annotationEnd - formatString + 1;
+ 		}
+ 
+ 		// skip these, for now

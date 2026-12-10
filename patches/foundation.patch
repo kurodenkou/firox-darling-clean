@@ -3028,7 +3028,7 @@ index ad8048ad4323b95a56c239157af6b81a258d0c6d..3baee3229351be535ef47f1ecc6149d2
  - (instancetype)_initWithContainerClass:(NSKeyValueContainerClass *)containerClass keyPath:(NSString *)key propertiesBeingInitialized:(CFMutableSetRef)propertiesBeingInitialized
  {
 diff --git a/src/NSXMLNode.m b/src/NSXMLNode.m
-index 824f8a1d3db19a08487dba105feea732600fbe35..ed10ee956e1e48819ba2b4697060d9d295a3dfb1 100644
+index 824f8a1d3db19a08487dba105feea732600fbe35..1af163cd8af9f3915defddbcb30d9acb29be007a 100644
 --- a/src/NSXMLNode.m
 +++ b/src/NSXMLNode.m
 @@ -18,6 +18,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
@@ -3042,7 +3042,96 @@ index 824f8a1d3db19a08487dba105feea732600fbe35..ed10ee956e1e48819ba2b4697060d9d2
  #import <Foundation/NSRaise.h>
  #import <Foundation/NSXMLDTDNode.h>
  #import <Foundation/NSXMLDocument.h>
-@@ -301,17 +305,113 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -116,13 +120,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ + (NSString *) prefixForName: (NSString *) name {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (!name)
++        return nil;
++    NSRange separator = [name rangeOfString: @":"];
++    return separator.location == NSNotFound ? @"" : [name substringToIndex: separator.location];
+ }
+ 
+ + (NSString *) localNameForName: (NSString *) name {
+-    NSUnimplementedMethod();
+-    return nil;
++    if (!name)
++        return nil;
++    NSRange separator = [name rangeOfString: @":"];
++    return separator.location == NSNotFound ? name : [name substringFromIndex: NSMaxRange(separator)];
+ }
+ 
+ - initWithKind: (NSXMLNodeKind) kind {
+@@ -171,8 +179,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ - (NSString *) localName {
+-    NSUnimplementedMethod();
+-    return nil;
++    return [NSXMLNode localNameForName: _name];
+ }
+ 
+ - (NSString *) name {
+@@ -185,8 +192,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ - (NSXMLNode *) nextSibling {
+-    NSUnimplementedMethod();
+-    return nil;
++    NSArray *siblings = [_parent children];
++    NSUInteger index = [siblings indexOfObjectIdenticalTo: self];
++    if (index == NSNotFound || index + 1 >= [siblings count])
++        return nil;
++    return [siblings objectAtIndex: index + 1];
+ }
+ 
+ - (NSString *) stringValue {
+@@ -194,7 +204,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ - (NSString *) URI {
+-    NSUnimplementedMethod();
++    if (_kind != NSXMLElementKind && _kind != NSXMLAttributeKind)
++        return nil;
++    NSString *prefix = [self prefix];
++    if (_kind == NSXMLAttributeKind && ![prefix length])
++        return nil;
++    if ([prefix isEqualToString: @"xml"])
++        return @"http://www.w3.org/XML/1998/namespace";
++
++    NSString *declaration = [prefix length] ? [@"xmlns:" stringByAppendingString: prefix] : @"xmlns";
++    NSXMLNode *node = _kind == NSXMLElementKind ? self : _parent;
++    for (; [node kind] == NSXMLElementKind; node = [node parent]) {
++        NSString *uri = [[(NSXMLElement *)node attributeForName: declaration] stringValue];
++        if (uri)
++            return [uri length] ? uri : nil;
++    }
+     return nil;
+ }
+ 
+@@ -207,8 +231,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ - (NSString *) prefix {
+-    NSUnimplementedMethod();
+-    return nil;
++    return [NSXMLNode prefixForName: _name];
+ }
+ 
+ - (NSXMLNode *) previousNode {
+@@ -268,6 +291,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ }
+ 
+ - (NSArray *) nodesForXPath: (NSString *) xpath error: (NSError **) error {
++    if ([xpath hasPrefix: @"/"])
++        return [self objectsForXQuery: xpath constants: nil error: error];
++
+     NSMutableArray *result = [NSMutableArray array];
+     NSRange range = [xpath rangeOfString: @"/"];
+ 
+@@ -301,17 +327,113 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
      return result;
  }
  
@@ -4245,3 +4334,53 @@ index 000000000..ad8ed0e20
 +}
 +
 +@end
+diff --git a/include/Foundation/NSDictionary.h b/include/Foundation/NSDictionary.h
+index 69e8bc5af077305ac37969c7a70b13735a73fccf..cd6ef2743e9a3207f6c8a0711474c72a6f7dd588 100644
+--- a/include/Foundation/NSDictionary.h
++++ b/include/Foundation/NSDictionary.h
+@@ -26,6 +26,7 @@
+ - (NSArray<ObjectType> *)objectsForKeys:(NSArray<KeyType> *)keys notFoundMarker:(id)marker;
+ - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
+ - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
++- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
+ - (NSArray<KeyType> *)keysSortedByValueUsingSelector:(SEL)comparator;
+ - (void)getObjects:(ObjectType __unsafe_unretained [])objects andKeys:(KeyType __unsafe_unretained [])keys;
+ - (ObjectType)objectForKeyedSubscript:(id)key;
+diff --git a/src/NSDictionary.m b/src/NSDictionary.m
+index f85e090b047cf42521191a9a7ae00a91248a97db..50c892165d0f9d485edeb23993ef30767a1ca782 100644
+--- a/src/NSDictionary.m
++++ b/src/NSDictionary.m
+@@ -17,6 +17,7 @@
+ #import "NSSharedKeyDictionary.h"
+ #import <Foundation/NSKeyedArchiver.h>
+ #import <Foundation/NSPortCoder.h>
++#import <Foundation/NSPropertyList.h>
+ 
+ #import <CoreFoundation/CFData.h>
+ #import <CoreFoundation/CFBase.h>
+@@ -28,6 +29,13 @@
+ 
+ @implementation NSDictionary (NSDictionary)
+ 
++- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error
++{
++    NSData *data = [NSPropertyListSerialization dataWithPropertyList:self
++        format:NSPropertyListXMLFormat_v1_0 options:0 error:error];
++    return data && [data writeToURL:url options:NSDataWritingAtomic error:error];
++}
++
+ + (id)newWithContentsOf:(id)source immutable:(BOOL)immutable
+ {
+     CFDataRef data = NULL;
+diff --git a/src/NSXMLElement.m b/src/NSXMLElement.m
+index 18dfb184ad058787b19b5fd67245b238fc470188..ab20ba9b22b711df00f7ebf870dc458fc9e84051 100644
+--- a/src/NSXMLElement.m
++++ b/src/NSXMLElement.m
+@@ -118,6 +118,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+         NSXMLNode *node = [NSXMLNode attributeWithName: name
+                                            stringValue: value];
+ 
++        node->_parent = self;
+         [_attributes setObject: node forKey: name];
+     }
+ }

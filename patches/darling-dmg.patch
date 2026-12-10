@@ -1,0 +1,213 @@
+Firox changes to src/external/darling-dmg
+Upstream: https://github.com/darlinghq/darling-dmg.git @ 1a6de10c5886c40a414090701b2520bd0417ce29
+Apply inside src/external/darling-dmg (tools/firox-patches apply does it for every patch).
+
+diff --git a/src/HFSHighLevelVolume.cpp b/src/HFSHighLevelVolume.cpp
+index b73944d602e92964b46cd9fa37f4427337930994..e8fb87dc18684fa1b3382b6eaf1d65ffa2dd382c 100644
+--- a/src/HFSHighLevelVolume.cpp
++++ b/src/HFSHighLevelVolume.cpp
+@@ -1,5 +1,6 @@
+ #include "HFSHighLevelVolume.h"
+ #include <stdint.h>
++#include <algorithm>
+ #include <cstring>
+ #include "HFSAttributeBTree.h"
+ #include "HFSZlibReader.h"
+@@ -9,6 +10,120 @@
+ #include "decmpfs.h"
+ #include <assert.h>
+ 
++#ifdef COMPILE_WITH_LZFSE
++#include <lzfse.h>
++
++namespace
++{
++constexpr uint64_t lzvnBlockSize = 65536;
++
++uint32_t readLE32(const uint8_t* bytes)
++{
++	return uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) |
++		(uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
++}
++
++void decodeLzvn(const uint8_t* data, size_t size, uint8_t* output, size_t outputSize)
++{
++	if (size == 0 || outputSize > lzvnBlockSize || size > lzvnBlockSize + 1)
++		throw io_error("Invalid decmpfs LZVN block size");
++
++	if (data[0] == 0x06)
++	{
++		if (size - 1 != outputSize)
++			throw io_error("Invalid decmpfs literal block size");
++		memcpy(output, data + 1, outputSize);
++		return;
++	}
++
++	// The public LZFSE decoder accepts LZVN blocks with an LZFSE header.
++	std::vector<uint8_t> framed = {'b', 'v', 'x', 'n'};
++	for (uint32_t field : {uint32_t(outputSize), uint32_t(size)})
++		for (unsigned shift = 0; shift < 32; shift += 8)
++			framed.push_back(uint8_t(field >> shift));
++	framed.insert(framed.end(), data, data + size);
++	framed.insert(framed.end(), {'b', 'v', 'x', '$'});
++
++	// An extra byte forces the decoder to reach the end marker instead
++	// of returning early because its output buffer filled up.
++	std::vector<uint8_t> decoded(outputSize + 1);
++	if (lzfse_decode_buffer(decoded.data(), decoded.size(), framed.data(),
++			framed.size(), nullptr) != outputSize)
++		throw io_error("Invalid decmpfs LZVN stream");
++	memcpy(output, decoded.data(), outputSize);
++}
++
++class HFSLzvnReader : public Reader
++{
++public:
++	HFSLzvnReader(std::shared_ptr<Reader> fork, uint64_t size)
++		: m_fork(fork), m_size(size),
++		  m_tableSize((size / lzvnBlockSize + (size % lzvnBlockSize != 0) + 1) * 4)
++	{
++		if (m_tableSize > m_fork->length() || m_fork->length() > UINT32_MAX ||
++			readOffset(0) != m_tableSize ||
++			readOffset(m_tableSize - 4) != m_fork->length())
++			throw io_error("Invalid decmpfs LZVN resource fork");
++	}
++
++	uint64_t length() override { return m_size; }
++
++	void adviseOptimalBlock(uint64_t offset, uint64_t& start, uint64_t& end) override
++	{
++		start = offset - offset % lzvnBlockSize;
++		end = start + std::min(lzvnBlockSize, m_size - start);
++	}
++
++	int32_t read(void* buffer, int32_t count, uint64_t offset) override
++	{
++		if (count <= 0 || offset >= m_size)
++			return 0;
++
++		int32_t remaining = std::min<uint64_t>(count, m_size - offset);
++		int32_t total = remaining;
++		auto* output = static_cast<uint8_t*>(buffer);
++		while (remaining > 0)
++		{
++			uint64_t start, end;
++			adviseOptimalBlock(offset, start, end);
++			uint64_t index = (start / lzvnBlockSize) * 4;
++			uint32_t first = readOffset(index);
++			uint32_t last = readOffset(index + 4);
++			if (first < m_tableSize || last <= first || last > m_fork->length() ||
++				last - first > lzvnBlockSize + 1)
++				throw io_error("Invalid decmpfs LZVN block offsets");
++
++			std::vector<uint8_t> packed(last - first);
++			if (m_fork->read(packed.data(), packed.size(), first) != int32_t(packed.size()))
++				throw io_error("Short read from decmpfs LZVN resource fork");
++
++			std::vector<uint8_t> decoded(end - start);
++			decodeLzvn(packed.data(), packed.size(), decoded.data(), decoded.size());
++			int32_t copied = std::min<uint64_t>(remaining, end - offset);
++			memcpy(output, decoded.data() + (offset - start), copied);
++			output += copied;
++			offset += copied;
++			remaining -= copied;
++		}
++		return total;
++	}
++
++private:
++	uint32_t readOffset(uint64_t offset)
++	{
++		uint8_t bytes[4];
++		if (m_fork->read(bytes, sizeof(bytes), offset) != sizeof(bytes))
++			throw io_error("Short read from decmpfs LZVN offset table");
++		return readLE32(bytes);
++	}
++
++	std::shared_ptr<Reader> m_fork;
++	uint64_t m_size;
++	uint64_t m_tableSize;
++};
++}
++#endif
++
+ static const char* RESOURCE_FORK_SUFFIX = "#..namedfork#rsrc";
+ static const char* XATTR_RESOURCE_FORK = "com.apple.ResourceFork";
+ static const char* XATTR_FINDER_INFO = "com.apple.FinderInfo";
+@@ -168,6 +283,23 @@ std::shared_ptr<Reader> HFSHighLevelVolume::openFile(const std::string& path)
+ 				}
+ 				break;
+ 			}
++#ifdef COMPILE_WITH_LZFSE
++			case DecmpfsCompressionType::LzvnInline:
++			{
++				if (hdr->uncompressed_size > lzvnBlockSize)
++					throw io_error("Invalid decmpfs inline LZVN size");
++				std::vector<uint8_t> decoded(hdr->uncompressed_size + 1);
++				decodeLzvn(hdr->attr_bytes, holder.size() - sizeof(*hdr),
++					decoded.data(), hdr->uncompressed_size);
++				file.reset(new MemoryReader(decoded.data(), hdr->uncompressed_size));
++				break;
++			}
++			case DecmpfsCompressionType::LzvnResourceFork:
++				if (m_tree->openFile(spath.c_str(), file, true) != 0 || !file)
++					throw io_error("Missing decmpfs LZVN resource fork");
++				file.reset(new HFSLzvnReader(file, hdr->uncompressed_size));
++				break;
++#endif
+ 			default:
+ 				throw function_not_implemented_error("Unknown compression type");
+ 		}
+diff --git a/src/decmpfs.h b/src/decmpfs.h
+index 61def3bc104040ed8c7f059791e3be41491f5f53..584d3e50900e8a03476f2f9f984653c0fc5c1922 100644
+--- a/src/decmpfs.h
++++ b/src/decmpfs.h
+@@ -11,7 +11,9 @@ enum class DecmpfsCompressionType : uint32_t
+ {
+ 	UncompressedInline = 1, // inline = after the header in xattr
+ 	CompressedInline = 3,
+-	CompressedResourceFork = 4
++	CompressedResourceFork = 4,
++	LzvnInline = 7,
++	LzvnResourceFork = 8
+ };
+ 
+ #pragma pack(1)
+diff --git a/src/main-fuse.cpp b/src/main-fuse.cpp
+index 99cb304ed0edf39345d3b34bbb6be54c55ef768e..c80dc75b6fd00a6fca54565056a635f39b5e3fc2 100644
+--- a/src/main-fuse.cpp
++++ b/src/main-fuse.cpp
+@@ -292,13 +292,14 @@ int hfs_getxattr(const char* path, const char* name, char* value, size_t vlen)
+ 
+ 		data = g_volume->getXattr(path, name);
+ 
+-		if (value == nullptr)
++		if (vlen == 0)
+ 			return data.size();
+ 
+ 		if (vlen < data.size())
+ 			return -ERANGE;
+ 
+-		memcpy(value, &data[0], data.size());
++		if (!data.empty())
++			memcpy(value, data.data(), data.size());
+ 		return data.size();
+ 	});
+ }
+@@ -314,13 +315,14 @@ int hfs_listxattr(const char* path, char* buffer, size_t size)
+ 		for (const std::string& str : attrs)
+ 			output.insert(output.end(), str.c_str(), str.c_str() + str.length() + 1);
+ 
+-		if (buffer == nullptr)
++		if (size == 0)
+ 			return output.size();
+ 
+ 		if (size < output.size())
+ 			return -ERANGE;
+ 
+-		memcpy(buffer, &output[0], output.size());
++		if (!output.empty())
++			memcpy(buffer, output.data(), output.size());
+ 		return output.size();
+ 	});
+ }

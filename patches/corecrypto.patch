@@ -48,3 +48,35 @@ index 12428cf50bb7720f418e2e31af5ff070d69a93b7..0b490dfc616b7a47b6e9eeecc5ddcde4
  #_cczp_inv
  _cczp_power
  #_cczp_power_fast
+diff --git a/src/cccbc.c b/src/cccbc.c
+index 8348544f6d0fe6f9016e7e9a8b16a9fdda222853..0471a25cf208d7c0ae5cacd88cd83fb31d9dd769 100644
+--- a/src/cccbc.c
++++ b/src/cccbc.c
+@@ -54,9 +54,10 @@ int ccmode_cbc_decrypt(const cccbc_ctx* _ctx, cccbc_iv* _iv, size_t nblocks, con
+ 		if ((status = ctx->ecb->ecb(ecb_ctx, 1, input, scratch_space)) != CCERR_OK)
+ 			goto out;
+ 
+-		cc_xor(ctx->ecb->block_size, output, scratch_space, iv);
+-
++		cc_xor(ctx->ecb->block_size, scratch_space, scratch_space, iv);
++		// Preserve the ciphertext as the next IV before writing in-place.
+ 		cc_copy(ctx->ecb->block_size, iv, input);
++		cc_copy(ctx->ecb->block_size, output, scratch_space);
+ 
+ 		input += ctx->ecb->block_size;
+ 		output += ctx->ecb->block_size;
+diff --git a/tests/ccaes_tests.c b/tests/ccaes_tests.c
+index 5740a41e9f9d8ae3e9ad141215125f58721949dc..e045766234d011381277649e6066870399034971 100644
+--- a/tests/ccaes_tests.c
++++ b/tests/ccaes_tests.c
+@@ -47,6 +47,10 @@ ECB_TESTS(256);
+ 		ASSERT_EQUAL(CCERR_OK, cccbc_set_iv(cbc, iv, ccaes_ ## key_bits ## _cbc_iv)); \
+ 		ASSERT_EQUAL(CCERR_OK, cccbc_update(cbc, ctx, iv, sizeof(ccaes_ ## key_bits ## _cbc_ciphertext) / cbc->block_size, ccaes_ ## key_bits ## _cbc_ciphertext, plaintext)); \
+ 		ASSERT_DATA(ccaes_plaintext_block, sizeof(ccaes_plaintext_block), plaintext, sizeof(plaintext)); \
++		memcpy(plaintext, ccaes_ ## key_bits ## _cbc_ciphertext, sizeof(plaintext)); \
++		ASSERT_EQUAL(CCERR_OK, cccbc_set_iv(cbc, iv, ccaes_ ## key_bits ## _cbc_iv)); \
++		ASSERT_EQUAL(CCERR_OK, cccbc_update(cbc, ctx, iv, sizeof(plaintext) / cbc->block_size, plaintext, plaintext)); \
++		ASSERT_DATA(ccaes_plaintext_block, sizeof(ccaes_plaintext_block), plaintext, sizeof(plaintext)); \
+ 	};
+ 
+ CBC_TESTS(128);

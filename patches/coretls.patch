@@ -95,3 +95,37 @@ index b9a01c57bc6a8c4e61f1412e21774378f8dddc19..21beef3ee02e8b145a0bee22eaaaa35f
 +	add_darling_arm64_library(system_coretls_arm64_firstpass ${system_coretls_sources})
 +	target_link_options(system_coretls_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
+diff --git a/coretls_cfhelpers/tls_helpers.c b/coretls_cfhelpers/tls_helpers.c
+index aff54a287a25ef1e1c3df05e7081226011e7fab2..3144f3b49982b16a2d91320d8c5f3d9eef2cf6a9 100644
+--- a/coretls_cfhelpers/tls_helpers.c
++++ b/coretls_cfhelpers/tls_helpers.c
+@@ -183,17 +183,16 @@ tls_helper_set_peer_pubkey(tls_handshake_t hdsk)
+     CFDataRef modulus = NULL;
+     CFDataRef exponent = NULL;
+     CFDataRef ecpubdata = NULL;
+-    SecTrustRef trustRef = NULL;
+-
+     CFArrayRef certChain = tls_helper_create_cfarray_from_certificates(tls_handshake_get_peer_certificates(hdsk));
+ 
+     /* We should really set the coreTLS key to "NULL", but coreTLS API needs to be fixed to allow it */
+     if(certChain == NULL)
+         return 0;
+ 
+-    require_noerr(err = SecTrustCreateWithCertificates(certChain, NULL, &trustRef), errOut);
+-
+-    require_action((pubkey = SecTrustCopyPublicKey(trustRef)), errOut, err=-9808); // errSSLBadCert
++    // Import the leaf key directly. Peer trust is evaluated separately by
++    // Secure Transport, and the legacy CDSA key path requires trust services.
++    SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(certChain, 0);
++    require_action((pubkey = SecCertificateCopyKey(leaf)), errOut, err=errSSLBadCert);
+ 
+ 	algId = SecKeyGetAlgorithmId(pubkey);
+ 
+@@ -239,7 +238,6 @@ errOut:
+     CFReleaseSafe(modulus);
+     CFReleaseSafe(exponent);
+     CFReleaseSafe(ecpubdata);
+-    CFReleaseSafe(trustRef);
+     CFReleaseSafe(certChain);
+ 
+     return err;
