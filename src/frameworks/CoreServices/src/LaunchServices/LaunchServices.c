@@ -29,6 +29,22 @@
 
 static void get_main_executable_info(CFURLRef appURL, CFStringRef *exec, CFStringRef *bundleName);
 
+OSStatus LSRegisterFSRef(const FSRef* ref, Boolean update)
+{
+	if (!ref)
+		return paramErr;
+	UInt8 path[PATH_MAX];
+	OSStatus status = FSRefMakePath(ref, path, sizeof(path));
+	if (status)
+		return status;
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, path, strlen((const char*) path), true);
+	if (!url)
+		return memFullErr;
+	status = LSRegisterURL(url, update);
+	CFRelease(url);
+	return status;
+}
+
 OSStatus LSRegisterURL(CFURLRef inURL, Boolean inUpdate)
 {
 	if (!inURL)

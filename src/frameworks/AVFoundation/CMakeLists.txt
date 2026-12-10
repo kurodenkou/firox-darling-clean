@@ -546,5 +546,22 @@ reexport(AVFoundation AVFAudio ${CMAKE_BINARY_DIR}/src/frameworks/AVFAudio/AVFAu
 if (BUILD_TARGET_ARM64)
     set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AVFoundation.framework/Versions/${FRAMEWORK_VERSION}/AVFoundation")
     add_darling_arm64_library(AVFoundation_arm64_firstpass ${AVFoundation_sources})
-    target_link_options(AVFoundation_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
+    target_link_libraries(AVFoundation_arm64_firstpass PRIVATE
+        system_arm64
+        objc_arm64_firstpass
+        CoreFoundation_arm64_firstpass
+        Foundation_arm64_firstpass
+        CFNetwork_arm64_firstpass)
+    if (COMPONENT_gui)
+        # QuartzCore's arm64 slice resolves its graphics imports in the flat namespace.
+        target_link_libraries(AVFoundation_arm64_firstpass PRIVATE
+            CoreGraphics_arm64_firstpass
+            Onyx2D_arm64_firstpass
+            QuartzCore_arm64_firstpass)
+        target_link_options(AVFoundation_arm64_firstpass PRIVATE
+            "-Wl,-dylib_file,/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit:$<TARGET_FILE:IOKit_arm64_firstpass>")
+    endif ()
+    target_link_options(AVFoundation_arm64_firstpass PRIVATE
+        -Wl,-flat_namespace -Wl,-undefined,suppress
+        "-Wl,-dylib_file,/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration:$<TARGET_FILE:SystemConfiguration_arm64_firstpass>")
 endif ()

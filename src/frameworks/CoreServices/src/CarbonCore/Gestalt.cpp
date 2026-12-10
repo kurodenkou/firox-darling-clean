@@ -23,6 +23,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <CoreFoundation/CFString.h>
 #include <algorithm>
 #include <cstdio>
+#include <sys/sysctl.h>
 
 OSStatus Gestalt(uint32_t type, int* value)
 {
@@ -31,6 +32,15 @@ OSStatus Gestalt(uint32_t type, int* value)
 
 	switch (type)
 	{
+	case 'ramm':
+	{
+		uint64_t bytes;
+		size_t size = sizeof(bytes);
+		if (sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) || size != sizeof(bytes))
+			return gestaltUnknownErr;
+		*value = bytes / (1024 * 1024);
+		break;
+	}
 	case gestaltSystemVersion:
 	case gestaltSystemVersionMajor:
 	case gestaltSystemVersionMinor:

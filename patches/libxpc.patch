@@ -3,20 +3,17 @@ Upstream: https://github.com/darlinghq/darling-libxpc.git @ 394e033333d3c253a12f
 Apply inside src/external/libxpc (tools/firox-patches apply does it for every patch).
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a604b7fc63f0020f92f982fabe841f39393113ed..2cf5f0be28c2f72a688dba833cf95d72a4fb760c 100644
+index a604b7f..0154d3f 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -2,7 +2,7 @@ project(xpc)
- 
+@@ -3,5 +3,5 @@ project(xpc)
  cmake_minimum_required(VERSION 3.12)
  
 -set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msse -msse2 -msse3 -nostdinc -fblocks -fvisibility=hidden")
 +set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -nostdinc -fblocks -fvisibility=hidden")
  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D__DARWIN_UNIX03 -fPIC")
  set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -nostdlib")
- 
-@@ -69,8 +69,30 @@ set(xpc_sources
- )
+@@ -70,6 +70,28 @@ set(xpc_sources
  
  add_darling_object_library(xpc_obj ${xpc_sources})
 +target_compile_options(xpc_obj PRIVATE -msse -msse2 -msse3)
@@ -45,7 +42,31 @@ index a604b7fc63f0020f92f982fabe841f39393113ed..2cf5f0be28c2f72a688dba833cf95d72
 +
  add_circular(xpc
  	FAT
- 	OBJECTS
+@@ -100,4 +122,24 @@ add_circular(xpc
+ install(TARGETS xpc DESTINATION libexec/darling/usr/lib/system)
+ 
++# The legacy Objective-C compiler emits absolute placeholders for class names
++# before the linker sees the class records. Alias the resolved class symbols.
++if (BUILD_TARGET_32BIT AND APPLE_ARCH_32BIT STREQUAL "i386")
++	set(xpc_i386_aliases ".objc_class_name_OS_xpc_object __xpc_type_base\n")
++	foreach(source IN LISTS xpc_sources)
++		file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${source}" declarations
++			REGEX "^XPC_(CLASS_SYMBOL_DECL|WRAPPER_CLASS_IMPL)\\([a-z_0-9]+[,)]")
++		foreach(declaration IN LISTS declarations)
++			string(REGEX REPLACE "^XPC_[A-Z_]+\\(([a-z_0-9]+)[,)].*$" "\\1" type "${declaration}")
++			string(APPEND xpc_i386_aliases ".objc_class_name_OS_xpc_${type} __xpc_type_${type}\n")
++		endforeach ()
++	endforeach ()
++	set(xpc_i386_alias_file "${CMAKE_CURRENT_BINARY_DIR}/xpc-i386.aliases")
++	file(GENERATE OUTPUT "${xpc_i386_alias_file}" CONTENT "${xpc_i386_aliases}")
++	foreach(target xpc xpc_firstpass)
++		set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${xpc_i386_alias_file}")
++		target_link_options(${target} PRIVATE "SHELL:-Xarch_i386 -Wl,-alias_list,${xpc_i386_alias_file}")
++	endforeach ()
++endif ()
++
+ # NOTE: on macOS, these exported symbols are actually in libxpc itself, and are instead reexported by liblaunch.
+ # this difference shouldn't matter in practice
 diff --git a/internal-include/xpc/objects/connection.h b/internal-include/xpc/objects/connection.h
 index 38877005bd202c763cf2b63979a34981d6b997a0..6de58d816ae32c118c7b30cb95332b422658332a 100644
 --- a/internal-include/xpc/objects/connection.h
@@ -197,3 +218,31 @@ index b01477ee1d3347d6003107da754b1c7dcb8b144c..73d20f493f79a164491020baf55cc44f
  };
  
  //
+diff --git a/internal-include/xpc/objects/base.h b/internal-include/xpc/objects/base.h
+index 14c866f..e4f38bc 100644
+--- a/internal-include/xpc/objects/base.h
++++ b/internal-include/xpc/objects/base.h
+@@ -148,7 +148,11 @@ XPC_IGNORE_DUPLICATE_PROTOCOL_POP;
+ 
+ #define XPC_CLASS_SYMBOL(name) _xpc_type_ ## name
++#if OS_OBJECT_HAVE_OBJC1
++#define XPC_CLASS_SYMBOL_DECL(name) XPC_EXPORT struct objc_class XPC_CLASS_SYMBOL(name)
++#else
+ #define XPC_CLASS_SYMBOL_DECL(name) \
+ 	XPC_EXPORT struct objc_class XPC_CLASS_SYMBOL(name); \
+ 	_CREATE_ALIAS(OS_OBJC_CLASS_RAW_SYMBOL_NAME(XPC_CLASS(name)), "_" OS_STRINGIFY(XPC_CLASS_SYMBOL(name)))
++#endif
+ 
+ #define XPC_OBJC_CLASS(name) ((Class)&XPC_CLASS_SYMBOL(name))
+diff --git a/src/base.m b/src/base.m
+index 8c25ffe..2c1c3a5 100644
+--- a/src/base.m
++++ b/src/base.m
+@@ -27,5 +27,7 @@
+ // the symbol alias for the base xpc_object class is named differently
+ XPC_EXPORT struct objc_class _xpc_type_base;
++#if !OS_OBJECT_HAVE_OBJC1
+ _CREATE_ALIAS(OS_OBJC_CLASS_RAW_SYMBOL_NAME(XPC_CLASS(object)), "__xpc_type_base");
++#endif
+ 
+ OS_OBJECT_NONLAZY_CLASS

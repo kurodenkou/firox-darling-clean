@@ -38,5 +38,14 @@ IMAGEIO_EXTERN const CFStringRef kCGImagePropertyTIFFYResolution;
 IMAGEIO_EXTERN const CFStringRef kCGImagePropertyTIFFOrientation;
 
 IMAGEIO_EXTERN const CFStringRef kCGImagePropertyHasAlpha;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyPNGXPixelsPerMeter;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyPNGYPixelsPerMeter;
+
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyJFIFDictionary;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyJFIFVersion;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyJFIFXDensity;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyJFIFYDensity;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyJFIFDensityUnit;
+IMAGEIO_EXTERN const CFStringRef kCGImagePropertyJFIFIsProgressive;
 
 #endif

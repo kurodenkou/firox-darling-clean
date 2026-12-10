@@ -25,4 +25,7 @@ FOUNDATION_EXPORT NSString * const kCIInputScaleKey;
 
 @interface CIFilter : NSObject <NSCoding>
 
++ (instancetype)filterWithName:(NSString *)name;
++ (instancetype)filterWithName:(NSString *)name keysAndValues:(NSString *)key, ... NS_REQUIRES_NIL_TERMINATION;
+
 @end

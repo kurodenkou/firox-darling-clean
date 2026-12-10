@@ -2,7 +2,7 @@ Firox changes to src/external/cocotron
 Based on upstream commit c8d38d16a9f613d300157bebbab2b9501bc0c274
 
 diff --git a/AppKit/CMakeLists.txt b/AppKit/CMakeLists.txt
-index 393a1eb36..de6356c89 100644
+index 393a1eb3621cda85af82e0e2fb41c5de669d5202..446631d58c12f9a90a2ae66a0c4c7fb774f4fe75 100644
 --- a/AppKit/CMakeLists.txt
 +++ b/AppKit/CMakeLists.txt
 @@ -95,6 +95,8 @@ set(AppKit_sources
@@ -52,7 +52,7 @@ index 393a1eb36..de6356c89 100644
  		FreeType
  		fontconfig
 -		jpeg png tiff
-+		jpeg png tiff lzfse
++		jpeg png tiff lzfse z
  		CoreServices
  )
  
@@ -106,7 +106,7 @@ index 393a1eb36..de6356c89 100644
 +		../lzfse/src)
 +	target_link_libraries(AppKit_arm64_firstpass PRIVATE
 +		CoreGraphics_arm64_firstpass Onyx2D_arm64_firstpass QuartzCore_arm64_firstpass
-+		CoreImage_arm64_firstpass ImageIO_arm64_firstpass CoreData_arm64_firstpass CoreText_arm64_firstpass lzfse)
++		CoreImage_arm64_firstpass ImageIO_arm64_firstpass CoreData_arm64_firstpass CoreText_arm64_firstpass lzfse z_arm64_firstpass)
 +
 +	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/AppKit.framework/Versions/${FRAMEWORK_VERSION}/Resources/Backends/X11.backend/Contents/MacOS/X11")
 +	add_darling_arm64_library(X11_backend_arm64_firstpass ${X11_backend_sources} X11.backend/arm64-display.S)
@@ -1264,7 +1264,7 @@ index 8e7508e205d7f7ad76de698fa6b68b89b4bb345d..249787423628bba879ba3a5508134f78
  
 diff --git a/AppKit/NSAssetCatalog.h b/AppKit/NSAssetCatalog.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b64e3ecdbfd5ef2c22d2113eb7beeb0caf0bf32e
+index 0000000000000000000000000000000000000000..a3371cc5428344611126c5cdcf027fa1404f4c65
 --- /dev/null
 +++ b/AppKit/NSAssetCatalog.h
 @@ -0,0 +1,16 @@
@@ -1279,17 +1279,17 @@ index 0000000000000000000000000000000000000000..b64e3ecdbfd5ef2c22d2113eb7beeb0c
 +    return CFSwapInt32LittleToHost(value);
 +}
 +
-+typedef id (^NSAssetCatalogDecoder)(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale);
++typedef id (^NSAssetCatalogDecoder)(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale, NSSize bitmapSize);
 +
 +__attribute__((visibility("hidden")))
 +id NSAssetCatalogFindRendition(NSBundle *bundle, NSString *name,
 +    NSAssetCatalogDecoder decode);
 diff --git a/AppKit/NSAssetCatalog.m b/AppKit/NSAssetCatalog.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..409fe663c877b9e210c71303aee4c68f21dd055b
+index 0000000000000000000000000000000000000000..b7c9c7115a9589cce3f549f042974c8a64fc2d74
 --- /dev/null
 +++ b/AppKit/NSAssetCatalog.m
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,274 @@
 +#import "NSAssetCatalog.h"
 +
 +static uint32_t ReadBig32(const uint8_t *bytes)
@@ -1443,8 +1443,13 @@ index 0000000000000000000000000000000000000000..409fe663c877b9e210c71303aee4c68f
 +    CGFloat scale = NSAssetCatalogReadLittle32(block.bytes + 20) / 100.0;
 +    if (scale <= 0)
 +        scale = 1;
-+    if (payload.length)
-+        return decode(payload.bytes, payload.length, NSZeroRect, scale);
++    if (payload.length) {
++        NSSize bitmapSize = NSZeroSize;
++        if (!memcmp(block.bytes + 24, "BGRA", 4))
++            bitmapSize = NSMakeSize(NSAssetCatalogReadLittle32(block.bytes + 12),
++                                    NSAssetCatalogReadLittle32(block.bytes + 16));
++        return decode(payload.bytes, payload.length, NSZeroRect, scale, bitmapSize);
++    }
 +
 +    // An internal link points to a rectangle in a packed atlas.
 +    for (NSUInteger offset = 0; metadata.length - offset >= 8;) {
@@ -1463,7 +1468,7 @@ index 0000000000000000000000000000000000000000..409fe663c877b9e210c71303aee4c68f
 +            if (NSIsEmptyRect(crop) || !tokenLength || tokenLength > size - 30 || tokenLength % 4)
 +                return nil;
 +            CatalogBlock atlas = FindLinkedAtlas(store, (CatalogBlock){link + 30, tokenLength});
-+            return atlas.length ? decode(atlas.bytes, atlas.length, crop, scale) : nil;
++            return atlas.length ? decode(atlas.bytes, atlas.length, crop, scale, NSZeroSize) : nil;
 +        }
 +        offset += size;
 +    }
@@ -1559,6 +1564,21 @@ index 0000000000000000000000000000000000000000..409fe663c877b9e210c71303aee4c68f
 +    }
 +    return nil;
 +}
+diff --git a/AppKit/NSBitmapImageRep.m b/AppKit/NSBitmapImageRep.m
+index 9a3f6a5d3b5879524638462077239012ac6d95e8..9e63b64401267655ffffd794e7eafb5f1ff84a2d 100644
+--- a/AppKit/NSBitmapImageRep.m
++++ b/AppKit/NSBitmapImageRep.m
+@@ -805,6 +805,10 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
+             else
+                 result |= kCGImageAlphaPremultipliedFirst;
+         } else {
++            // Four 8-bit components are stored in RGBA byte order.
++            // Core Graphics' host byte order reads alpha-last pixels as ABGR on little-endian hosts.
++            if (_bitsPerSample == 8 && _bitsPerPixel == 32)
++                result |= kCGBitmapByteOrder32Big;
+             if (_bitmapFormat & NSAlphaNonpremultipliedBitmapFormat)
+                 result |= kCGImageAlphaLast;
+             else
 diff --git a/AppKit/NSButton.m b/AppKit/NSButton.m
 index cd79e725bee6c654d52263e414fc0ee7cece2bd8..bb98e8509513f4b423b9a7bd7f1b50eb90a149c4 100644
 --- a/AppKit/NSButton.m
@@ -3083,7 +3103,7 @@ index c6641c540809c523b2a82948a5d574da609ee978..71428e9b54d337602099bc31b782aa10
  
  @end
 diff --git a/AppKit/NSColor.subproj/NSColor.m b/AppKit/NSColor.subproj/NSColor.m
-index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..29b400db2bd831b362757c4f9205bd851fb46268 100644
+index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..d599fb60564c595b1611ff1a09684e4eefef7d88 100644
 --- a/AppKit/NSColor.subproj/NSColor.m
 +++ b/AppKit/NSColor.subproj/NSColor.m
 @@ -17,8 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
@@ -3157,7 +3177,7 @@ index fb72c982bcbba2e87c6fc0250b8d6ccdb90c0e41..29b400db2bd831b362757c4f9205bd85
 +
 ++ (NSColor *) colorNamed: (NSColorName) name bundle: (NSBundle *) bundle {
 +    return NSAssetCatalogFindRendition(bundle ?: [NSBundle mainBundle], name,
-+        ^id(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale) {
++        ^id(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale, NSSize bitmapSize) {
 +            return NSIsEmptyRect(crop) ? CatalogColorRendition(payload, length) : nil;
 +        });
 +}
@@ -4358,10 +4378,10 @@ index 50961015d71b34482da11835dc1f5c653fd10cd5..e78200553255f7a4a3ea1d23b74ef949
      return _focusStack;
  }
 diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
-index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9def0dd509a 100644
+index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..8f38eb834fbf9804e399ef99df0e5c68101322f5 100644
 --- a/AppKit/NSImage.m
 +++ b/AppKit/NSImage.m
-@@ -23,12 +23,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -23,12 +23,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <AppKit/NSCustomImageRep.h>
  #import <AppKit/NSEPSImageRep.h>
  #import <AppKit/NSGraphicsContextFunctions.h>
@@ -4375,10 +4395,11 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
  #import <Foundation/NSKeyedArchiver.h>
 +#import "NSAssetCatalog.h"
 +#include <lzfse.h>
++#include <zlib.h>
  
  NSImageName const NSImageNameActionTemplate = @"NSActionTemplate";
  NSImageName const NSImageNameAddTemplate = @"NSAddTemplate";
-@@ -280,8 +284,577 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -280,8 +285,669 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  }
  @end
  
@@ -4527,7 +4548,10 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
 +    NSSystemSymbolCloud, NSSystemSymbolOverlappingWindows, NSSystemSymbolTextSize,
 +    NSSystemSymbolSpeaker, NSSystemSymbolSidebar, NSSystemSymbolDisclosureTriangle,
 +    NSSystemSymbolEllipsis, NSSystemSymbolStar, NSSystemSymbolBookmark, NSSystemSymbolBooks,
-+    NSSystemSymbolArrowRight, NSSystemSymbolHalfFilledShield, NSSystemSymbolTextAppend
++    NSSystemSymbolArrowRight, NSSystemSymbolHalfFilledShield, NSSystemSymbolTextAppend,
++    NSSystemSymbolAdd, NSSystemSymbolRemove, NSSystemSymbolStatus, NSSystemSymbolGear,
++    NSSystemSymbolGauge, NSSystemSymbolPaintbrush, NSSystemSymbolZippedDocument,
++    NSSystemSymbolPuzzlePiece, NSSystemSymbolHeart, NSSystemSymbolKey
 +};
 +
 +static void SymbolLine(CGContextRef context, CGFloat x, CGFloat y,
@@ -4570,6 +4594,14 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
 +        @"arrow.right.circle.fill": @(NSSystemSymbolArrowRight),
 +        @"chevron.left": @(NSSystemSymbolChevronLeft), @"chevron.right": @(NSSystemSymbolChevronRight),
 +        @"document.on.document": @(NSSystemSymbolOverlappingDocuments),
++        @"doc.on.doc": @(NSSystemSymbolOverlappingDocuments),
++        @"gearshape": @(NSSystemSymbolGear),
++        @"speedometer": @(NSSystemSymbolGauge),
++        @"paintbrush": @(NSSystemSymbolPaintbrush),
++        @"doc.zipper": @(NSSystemSymbolZippedDocument),
++        @"puzzlepiece.extension": @(NSSystemSymbolPuzzlePiece),
++        @"heart.fill": @(NSSystemSymbolHeart),
++        @"key": @(NSSystemSymbolKey),
 +        @"plus.circle.dashed": @(NSSystemSymbolDashedCirclePlus),
 +        @"xmark.circle.fill": @(NSSystemSymbolCircleClose),
 +        @"xmark.circle": @(NSSystemSymbolCircleClose),
@@ -4590,6 +4622,12 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
 +        @"sidebar.left": @(NSSystemSymbolSidebar),
 +        @"NSSidebarTemplate": @(NSSystemSymbolSidebar),
 +        @"NSDropDownIndicatorTemplate": @(NSSystemSymbolChevronDown),
++        NSImageNameRevealFreestandingTemplate: @(NSSystemSymbolSearch),
++        NSImageNameAddTemplate: @(NSSystemSymbolAdd),
++        NSImageNameRemoveTemplate: @(NSSystemSymbolRemove),
++        NSImageNameLockLockedTemplate: @(NSSystemSymbolLock),
++        NSImageNameLockUnlockedTemplate: @(NSSystemSymbolLock),
++        NSImageNameStatusPartiallyAvailable: @(NSSystemSymbolStatus),
 +        NSImageNameLeftFacingTriangleTemplate: @(NSSystemSymbolDisclosureTriangle),
 +        NSImageNameRightFacingTriangleTemplate: @(NSSystemSymbolDisclosureTriangle),
 +        @"ellipsis": @(NSSystemSymbolEllipsis),
@@ -4632,6 +4670,74 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
 +            CGContextStrokeEllipseInRect(context, CGRectMake(2, 2, 14, 14));
 +
 +        switch (symbol) {
++            case NSSystemSymbolAdd:
++                SymbolLine(context, 9, 4, 9, 14);
++                // Fall through to draw the horizontal stroke.
++            case NSSystemSymbolRemove:
++                SymbolLine(context, 4, 9, 14, 9);
++                break;
++            case NSSystemSymbolStatus:
++                CGContextSetRGBFillColor(context, 0.95, 0.68, 0.14, 1);
++                CGContextFillEllipseInRect(context, CGRectMake(3, 3, 12, 12));
++                break;
++            case NSSystemSymbolGear:
++                CGContextStrokeEllipseInRect(context, CGRectMake(4, 4, 10, 10));
++                CGContextStrokeEllipseInRect(context, CGRectMake(7, 7, 4, 4));
++                for (NSUInteger i = 0; i < 8; i++) {
++                    CGFloat angle = i * M_PI / 4;
++                    SymbolLine(context, 9 + 5 * cos(angle), 9 + 5 * sin(angle),
++                               9 + 7.5 * cos(angle), 9 + 7.5 * sin(angle));
++                }
++                break;
++            case NSSystemSymbolGauge:
++                CGContextAddArc(context, 9, 7, 7, 0, M_PI, 0);
++                CGContextMoveToPoint(context, 2, 7);
++                CGContextAddLineToPoint(context, 2, 4);
++                CGContextAddLineToPoint(context, 16, 4);
++                CGContextAddLineToPoint(context, 16, 7);
++                SymbolLine(context, 9, 7, 12, 11);
++                break;
++            case NSSystemSymbolPaintbrush:
++                CGContextMoveToPoint(context, 6, 7);
++                CGContextAddLineToPoint(context, 13, 15);
++                CGContextAddQuadCurveToPoint(context, 16, 17, 16, 14);
++                CGContextAddLineToPoint(context, 9, 6);
++                CGContextAddQuadCurveToPoint(context, 9, 2, 3, 2);
++                CGContextAddQuadCurveToPoint(context, 4, 8, 6, 7);
++                CGContextClosePath(context);
++                break;
++            case NSSystemSymbolZippedDocument:
++                CGContextAddRect(context, CGRectMake(4, 2, 10, 14));
++                for (NSUInteger i = 0; i < 4; i++) {
++                    CGFloat x = 8 + i % 2;
++                    SymbolLine(context, x, 14 - i * 2, x + 1, 14 - i * 2);
++                }
++                CGContextAddRect(context, CGRectMake(8, 4, 2, 2));
++                break;
++            case NSSystemSymbolPuzzlePiece:
++                CGContextMoveToPoint(context, 3, 3);
++                CGContextAddLineToPoint(context, 3, 13);
++                CGContextAddLineToPoint(context, 7, 13);
++                CGContextAddArc(context, 9, 13, 2, M_PI, 0, 1);
++                CGContextAddLineToPoint(context, 14, 13);
++                CGContextAddLineToPoint(context, 14, 10);
++                CGContextAddArc(context, 14, 8, 2, M_PI_2, -M_PI_2, 1);
++                CGContextAddLineToPoint(context, 14, 3);
++                CGContextClosePath(context);
++                break;
++            case NSSystemSymbolHeart:
++                CGContextMoveToPoint(context, 9, 2);
++                CGContextAddCurveToPoint(context, -5, 12, 4, 20, 9, 13);
++                CGContextAddCurveToPoint(context, 14, 20, 23, 12, 9, 2);
++                CGContextClosePath(context);
++                CGContextFillPath(context);
++                break;
++            case NSSystemSymbolKey:
++                CGContextStrokeEllipseInRect(context, CGRectMake(2, 8, 7, 7));
++                SymbolLine(context, 8, 9, 15, 2);
++                SymbolLine(context, 12, 5, 15, 7);
++                SymbolLine(context, 14, 3, 16, 5);
++                break;
 +            case NSSystemSymbolHalfFilledShield:
 +                CGContextMoveToPoint(context, 9, 2);
 +                CGContextAddQuadCurveToPoint(context, 3, 5, 3, 11);
@@ -4923,7 +5029,14 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
 +                BOOL slashed = [name hasPrefix: @"lock.slash"];
 +                if (slashed)
 +                    CGContextBeginTransparencyLayer(context, NULL);
-+                CGContextStrokeEllipseInRect(context, CGRectMake(6, 8, 6, 7));
++                if ([name isEqualToString: NSImageNameLockUnlockedTemplate]) {
++                    CGContextMoveToPoint(context, 6, 10);
++                    CGContextAddLineToPoint(context, 6, 13);
++                    CGContextAddQuadCurveToPoint(context, 9, 18, 13, 13);
++                    CGContextStrokePath(context);
++                } else {
++                    CGContextStrokeEllipseInRect(context, CGRectMake(6, 8, 6, 7));
++                }
 +                if ([name hasSuffix: @".fill"])
 +                    CGContextFillRect(context, CGRectMake(4, 3, 10, 7));
 +                else
@@ -4948,7 +5061,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
 +    }];
 +    image->_systemSymbolName = [name copy];
 +    image->_symbolConfiguration = [configuration copy];
-+    [image setTemplate: color == nil];
++    [image setTemplate: color == nil && symbol != NSSystemSymbolStatus];
 +    [image setAccessibilityDescription: description];
 +    return image;
 +}
@@ -4956,12 +5069,136 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
  + (NSArray *) imageFileTypes {
      return [self imageUnfilteredFileTypes];
  }
-@@ -342,6 +915,110 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -342,6 +1008,234 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      return result;
  }
  
 +static uint8_t CatalogChannel(int value) {
 +    return MIN(255, MAX(0, value));
++}
++
++// Version-zero MLEC stores premultiplied BGRA as runs within each scanline.
++static BOOL DecodeCatalogScanlines(const uint8_t *payload, NSUInteger length,
++                                   NSUInteger width, NSUInteger height, uint8_t *output) {
++    if (length < 28 || NSAssetCatalogReadLittle32(payload + 12) != length - 16 ||
++        NSAssetCatalogReadLittle32(payload + 16) != 4 ||
++        NSAssetCatalogReadLittle32(payload + 20) != width ||
++        NSAssetCatalogReadLittle32(payload + 24) != height ||
++        height > (length - 28) / 4)
++        return NO;
++
++    NSUInteger firstRow = 28 + height * 4;
++    for (NSUInteger y = 0; y < height; y++) {
++        // Identical scanlines can share an offset.
++        NSUInteger position = 16 + (NSUInteger)NSAssetCatalogReadLittle32(payload + 28 + y * 4);
++        if (position < firstRow || position > length)
++            return NO;
++        for (NSUInteger x = 0; x < width;) {
++            if (length - position < 4)
++                return NO;
++            uint32_t run = NSAssetCatalogReadLittle32(payload + position);
++            position += 4;
++            BOOL repeated = (run & 0x80000000U) != 0;
++            NSUInteger count = run & 0x7fffffffU;
++            NSUInteger bytes = (repeated ? 1 : count) * 4;
++            if (!count || count > width - x || bytes > length - position)
++                return NO;
++            if (repeated) {
++                for (NSUInteger i = 0; i < count; i++)
++                    memcpy(output + (x + i) * 4, payload + position, 4);
++            } else {
++                memcpy(output + x * 4, payload + position, bytes);
++            }
++            x += count;
++            position += bytes;
++        }
++        output += width * 4;
++    }
++    return YES;
++}
++
++static BOOL InflateCatalogBitmap(const uint8_t *input, NSUInteger inputSize,
++                                 uint8_t *output, NSUInteger outputSize) {
++    z_stream stream = {
++        .next_in = (Bytef *)input,
++        .avail_in = (uInt)inputSize,
++        .next_out = output,
++        .avail_out = (uInt)outputSize,
++    };
++    if (inflateInit2(&stream, 15 + 16) != Z_OK)
++        return NO;
++    int result = inflate(&stream, Z_FINISH);
++    inflateEnd(&stream);
++    return result == Z_STREAM_END && stream.total_out == outputSize && stream.avail_in == 0;
++}
++
++// Version-one MLEC can store consecutive rows in gzip-compressed chunks.
++static BOOL DecodeCatalogGzip(const uint8_t *payload, NSUInteger length,
++                              NSUInteger width, NSUInteger height, uint8_t *output) {
++    uint32_t chunks = NSAssetCatalogReadLittle32(payload + 12);
++    NSUInteger position = 16;
++    NSUInteger remainingRows = height;
++    if (!chunks || chunks > height)
++        return NO;
++
++    for (uint32_t i = 0; i < chunks; i++) {
++        if (length - position < 20 || memcmp(payload + position, "KCBC", 4))
++            return NO;
++        NSUInteger rows = NSAssetCatalogReadLittle32(payload + position + 12);
++        NSUInteger compressedSize = NSAssetCatalogReadLittle32(payload + position + 16);
++        position += 20;
++        if (!rows || rows > remainingRows || compressedSize > length - position)
++            return NO;
++
++        NSUInteger outputSize = rows * width * 4;
++        if (!InflateCatalogBitmap(payload + position, compressedSize, output, outputSize))
++            return NO;
++
++        output += outputSize;
++        remainingRows -= rows;
++        position += compressedSize;
++    }
++    return remainingRows == 0 && position == length;
++}
++
++static NSBitmapImageRep *DecodeCatalogBGRA(const uint8_t *payload, NSUInteger length,
++                                          NSSize size, CGFloat scale) {
++    if (length < 16 || memcmp(payload, "MLEC", 4) ||
++        size.width < 1 || size.height < 1 || size.width > 4096 || size.height > 4096)
++        return nil;
++    uint32_t version = NSAssetCatalogReadLittle32(payload + 4);
++    uint32_t encoding = NSAssetCatalogReadLittle32(payload + 8);
++    BOOL scanlines = version == 0 && encoding == 1;
++    if (!scanlines && !(version <= 1 && encoding == 2))
++        return nil;
++
++    NSUInteger width = size.width, height = size.height;
++    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
++        pixelsWide: width pixelsHigh: height bitsPerSample: 8 samplesPerPixel: 4
++        hasAlpha: YES isPlanar: NO colorSpaceName: NSCalibratedRGBColorSpace
++        bitmapFormat: 0 bytesPerRow: width * 4 bitsPerPixel: 32] autorelease];
++    uint8_t *output = [rep bitmapData];
++    if (!output)
++        return nil;
++    BOOL decoded;
++    if (scanlines)
++        decoded = DecodeCatalogScanlines(payload, length, width, height, output);
++    else if (version == 0)
++        decoded = NSAssetCatalogReadLittle32(payload + 12) == length - 16 &&
++                  InflateCatalogBitmap(payload + 16, length - 16, output, width * height * 4);
++    else
++        decoded = DecodeCatalogGzip(payload, length, width, height, output);
++    if (!decoded)
++        return nil;
++
++    // NSBitmapImageRep uses RGBA component order.
++    for (NSUInteger i = 0; i < width * height * 4; i += 4) {
++        uint8_t blue = output[i];
++        output[i] = output[i + 2];
++        output[i + 2] = blue;
++    }
++    [rep setSize: NSMakeSize(width / scale, height / scale)];
++    return rep;
 +}
 +
 +static NSBitmapImageRep *DecodeCatalogBitmap(const uint8_t *payload, NSUInteger length,
@@ -5067,15 +5304,17 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
  + imageNamed: (NSString *) name {
      if (name == nil)
          return nil;
-@@ -358,14 +1035,45 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -358,14 +1252,47 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
              if (path != nil) {
                  image = [[[NSImage alloc] initWithContentsOfFile: path]
                          autorelease];
 +            }
 +            if (!image) {
 +                NSAssetCatalogDecoder decodeImage =
-+                    ^id(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale) {
++                    ^id(const uint8_t *payload, NSUInteger length, NSRect crop, CGFloat scale, NSSize bitmapSize) {
 +                        NSBitmapImageRep *bitmap = DecodeCatalogBitmap(payload, length, crop, scale);
++                        if (!bitmap && NSIsEmptyRect(crop))
++                            bitmap = DecodeCatalogBGRA(payload, length, bitmapSize, scale);
 +                        if (bitmap) {
 +                            NSImage *result = [[[self alloc] initWithSize: [bitmap size]] autorelease];
 +                            [result addRepresentation: bitmap];
@@ -5116,7 +5355,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
      // Cocoa AppKit always returns the same shared cached image
      return image;
  }
-@@ -543,6 +1251,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -543,6 +1470,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
  
  - (void) dealloc {
      [_name release];
@@ -5126,7 +5365,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
      [_backgroundColor release];
      [_representations release];
      [super dealloc];
-@@ -552,6 +1263,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -552,6 +1482,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      NSImage *result = NSCopyObject(self, 0, zone);
  
      result->_name = [_name copy];
@@ -5136,7 +5375,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
      result->_backgroundColor = [_backgroundColor copy];
      result->_representations = [_representations mutableCopy];
  
-@@ -897,6 +1611,61 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -897,6 +1830,61 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
      return [_representations lastObject];
  }
  
@@ -5198,7 +5437,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
  - (void) recache {
      // This doesn't actually remove the cache, it just marks it as invalid
      // This is important because you can change the size of a drawn image
-@@ -1142,12 +1911,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -1142,12 +2130,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
            operation: (NSCompositingOperation) operation
             fraction: (CGFloat) fraction
  {
@@ -5221,7 +5460,7 @@ index d2ac8e057be6afafaf50f4bb3e047fcd8267c460..b84de80a5b954fb62c5115da522bf9de
              retain] autorelease];
      NSImageRep *cachedRep = nil;
      CGContextRef context;
-@@ -1251,12 +2029,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
+@@ -1251,12 +2248,36 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
       respectFlipped: (BOOL) respectFlipped
                   hints: (NSDictionary<NSString *, id> *) hints
  {
@@ -6726,6 +6965,32 @@ index 61e2d40bc42d26ed09e6dbcfcdca57f0bf946200..780d54c67367f69d8e0771427403cd45
          [self synchronizeTitleAndSelectedItem];
      } else {
          [super setTitle: title];
+diff --git a/AppKit/NSPopUpView.m b/AppKit/NSPopUpView.m
+index 1d6efdcdb4c372c5bb55b8e9b7af5d59173e57c3..25d678806e7b3a8cc14f68869bbf341125265992 100644
+--- a/AppKit/NSPopUpView.m
++++ b/AppKit/NSPopUpView.m
+@@ -515,9 +515,8 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
+         STATE_MOUSEUP,
+         STATE_EXIT
+     } state = STATE_FIRSTMOUSEDOWN;
+-    NSPoint firstLocation, point = [event locationInWindow];
++    NSPoint point = [event locationInWindow];
+     NSInteger initialSelectedIndex = _selectedIndex;
+-    firstLocation = point;
+
+     // Make sure we get mouse moved events, too, so we can respond apporpiately
+     // to click-click actions as well as of click-and-drag
+@@ -525,8 +524,8 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
+     [[self window] setAcceptsMouseMovedEvents: YES];
+
+     // point comes in on controls window
+-    point = [[event window] convertBaseToScreen: point];
+-    point = [[self window] convertScreenToBase: point];
++    NSPoint firstLocation = [[event window] convertBaseToScreen: point];
++    point = [[self window] convertScreenToBase: firstLocation];
+     point = [self convertPoint: point fromView: nil];
+
+     // Make sure we know if the user clicks away from the app in the middle of
 diff --git a/AppKit/NSPopover.m b/AppKit/NSPopover.m
 index 006335c3a1da12f9b578ec10b335ae51dbbf595a..33773b47c27f1dcd9a1fd60e033f7bea407823eb 100644
 --- a/AppKit/NSPopover.m
@@ -11352,7 +11617,7 @@ index 9c5fa496ad0fe15ed389f1ea66d0b34c1be6122c..cc811757c74b014f87f32466e226e9ab
  
  @end
 diff --git a/AppKit/NSToolbar.subproj/NSToolbar.m b/AppKit/NSToolbar.subproj/NSToolbar.m
-index f70a4c2d92538624fa6a94aec35dd3dd5b5ae09b..350fc5a1cc7d07c30fb23fc02075a28b8e2b51ff 100644
+index f70a4c2d92538624fa6a94aec35dd3dd5b5ae09b..17bfeaa40c18eb279935df9f2c034ac9668dd498 100644
 --- a/AppKit/NSToolbar.subproj/NSToolbar.m
 +++ b/AppKit/NSToolbar.subproj/NSToolbar.m
 @@ -125,6 +125,7 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
@@ -11374,6 +11639,15 @@ index f70a4c2d92538624fa6a94aec35dd3dd5b5ae09b..350fc5a1cc7d07c30fb23fc02075a28b
  - (CGFloat) visibleHeight {
      if (!_visible)
          return 0;
+@@ -166,7 +171,7 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
+ }
+
+ - (void) saveConfiguration {
+-    if (_isLoadingConfiguration == NO) {
++    if (!_isLoadingConfiguration && !_loadDefaultItems) {
+         [[NSUserDefaults standardUserDefaults]
+                 setObject: [self configurationDictionary]
+                    forKey: [self _configurationKey]];
 @@ -217,21 +222,32 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
      return _selectedItemIdentifier;
  }
@@ -11515,7 +11789,26 @@ index f70a4c2d92538624fa6a94aec35dd3dd5b5ae09b..350fc5a1cc7d07c30fb23fc02075a28b
  
      if (result == nil)
          result = _defaultItems;
-@@ -495,22 +514,28 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
+@@ -402,4 +421,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
+         for (NSToolbarItem *item in items)
+             [self _insertItem: item atIndex: [_items count]];
++
++        if ([self autosavesConfiguration])
++            [self saveConfiguration];
+     }
+ }
+@@ -459,6 +481,8 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
+     if (isNew) { // allow the new delegate to reset the layout
+         _loadDefaultItems = YES;
+-        [self loadDefaultItemsIfNeeded];
+-        [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
++        // An unattached toolbar loads its defaults on the first layout.
++        // The delegate may still be preparing the items it will provide.
++        if (_window)
++            [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
+     }
+ }
+@@ -495,22 +519,28 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
  }
  
  - (void) setConfigurationFromDictionary: (NSDictionary *) dictionary {
@@ -11560,7 +11853,7 @@ index f70a4c2d92538624fa6a94aec35dd3dd5b5ae09b..350fc5a1cc7d07c30fb23fc02075a28b
  }
  
  - (void) setAutosavesConfiguration: (BOOL) flag {
-@@ -581,13 +606,18 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
+@@ -581,13 +611,18 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
      _window = window;
  }
  
@@ -16476,7 +16769,7 @@ index 738ab45701e983fb80f930fa696fb2037fffba37..c1aca1c4dafbfef0095725403099e3e5
  
  @end
 diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
-index f4925b66eceb061eebc088b627f14c5b2500012c..5dd3897dc4301e2c37f0efc36e42937326ed53f7 100644
+index f4925b66eceb061eebc088b627f14c5b2500012c..1b3f0d861ca0548de2565532b23efd35a7291812 100644
 --- a/AppKit/X11.backend/X11Window.m
 +++ b/AppKit/X11.backend/X11Window.m
 @@ -23,6 +23,7 @@
@@ -16716,7 +17009,31 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..5dd3897dc4301e2c37f0efc36e429373
  }
  
  - (void) setHasShadow: (BOOL) value {
-@@ -617,6 +740,17 @@ static NSData *makeWindowIcon() {
+@@ -559,6 +682,23 @@ static NSData *makeWindowIcon() {
+     XRaiseWindow(_display, _window);
+ }
+
++- (void) flashWindow {
++    if (!_mapped)
++        return;
++
++    XEvent event = {0};
++    event.xclient.type = ClientMessage;
++    event.xclient.window = _window;
++    event.xclient.message_type = XInternAtom(_display, "_NET_WM_STATE", False);
++    event.xclient.format = 32;
++    event.xclient.data.l[0] = 1; // _NET_WM_STATE_ADD
++    event.xclient.data.l[1] = XInternAtom(_display, "_NET_WM_STATE_DEMANDS_ATTENTION", False);
++    event.xclient.data.l[3] = 1; // Application request
++    XSendEvent(_display, DefaultRootWindow(_display), False,
++               SubstructureNotifyMask | SubstructureRedirectMask, &event);
++    XFlush(_display);
++}
++
+ - (BOOL) isMiniaturized {
+     Atom wmState = XInternAtom(_display, "_NET_WM_STATE", FALSE);
+     Atom hiddenState = XInternAtom(_display, "_NET_WM_STATE_HIDDEN", FALSE);
+@@ -617,6 +757,17 @@ static NSData *makeWindowIcon() {
  - (void) openGLFlushBuffer {
      CGLError error;
  
@@ -16734,7 +17051,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..5dd3897dc4301e2c37f0efc36e429373
      CGLContextObj prevContext = CGLGetCurrentContext();
  
      [self createCGLContextObjIfNeeded];
-@@ -655,6 +789,7 @@ static NSData *makeWindowIcon() {
+@@ -655,6 +806,7 @@ static NSData *makeWindowIcon() {
      return [self transformFrame: _frame];
  }
  
@@ -16742,7 +17059,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..5dd3897dc4301e2c37f0efc36e429373
  static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
      if (errorEvent->error_code == BadWindow)
          return 0;
-@@ -665,9 +800,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -665,9 +817,13 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
      return 0;
  }
  
@@ -16756,7 +17073,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..5dd3897dc4301e2c37f0efc36e429373
          Window root, parent;
          Window window = _window;
          int x, y;
-@@ -677,11 +816,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -677,11 +833,15 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
          // recursively get geometry to get absolute position
          BOOL success = YES;
          while (window && success) {
@@ -16773,7 +17090,7 @@ index f4925b66eceb061eebc088b627f14c5b2500012c..5dd3897dc4301e2c37f0efc36e429373
  
              // first iteration: save our own w, h
              if (window == _window)
-@@ -693,9 +836,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
+@@ -693,9 +853,11 @@ static int ignoreBadWindow(Display *display, XErrorEvent *errorEvent) {
  
          [self invalidateContextWithNewSize: rect.size];
          _frame = rect;
@@ -20830,10 +21147,26 @@ index c536d816c9924cdb0aa8049f8a2ef296495748f0..8668d37b7d899f66f0132457e46c4f25
 +	target_link_options(CoreData_arm64_firstpass PRIVATE -Wl,-flat_namespace -Wl,-undefined,suppress)
 +endif ()
 diff --git a/CoreGraphics/CGAffineTransform.m b/CoreGraphics/CGAffineTransform.m
-index aaeca76249aa6277cb7c6a5750e54c1d5d00b98e..e5df21619f6702972d5bba9ce4955448d80adfa1 100644
+index aaeca76249aa6277cb7c6a5750e54c1d5d00b98e..be55096942d83238a18accc94b8987b914d7021d 100644
 --- a/CoreGraphics/CGAffineTransform.m
 +++ b/CoreGraphics/CGAffineTransform.m
-@@ -100,6 +100,26 @@ CGAffineTransform CGAffineTransformTranslate(CGAffineTransform xform,
+@@ -28,6 +28,15 @@ bool CGAffineTransformIsIdentity(CGAffineTransform xform) {
+            xform.tx == 0 && xform.ty == 0;
+ }
+ 
++// Compares the six components with ==, so a transform containing NaN is not
++// equal to itself and 0 equals -0.
++bool CGAffineTransformEqualToTransform(CGAffineTransform t1,
++                                       CGAffineTransform t2)
++{
++    return t1.a == t2.a && t1.b == t2.b && t1.c == t2.c && t1.d == t2.d &&
++           t1.tx == t2.tx && t1.ty == t2.ty;
++}
++
+ CGAffineTransform CGAffineTransformMakeRotation(CGFloat radians) {
+     CGAffineTransform xform = {
+             cos(radians), sin(radians), -sin(radians), cos(radians), 0, 0};
+@@ -100,6 +109,26 @@ CGAffineTransform CGAffineTransformTranslate(CGAffineTransform xform,
  }
  
  CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) {
@@ -20979,18 +21312,41 @@ index a09c912c80cf3c2d2020dc7ade3def9e8c4ad586..12af7857f79a04c49f77146ae04ebd25
  {
  	CGEvent* e = (CGEvent*) event;
 diff --git a/CoreGraphics/CGPath.m b/CoreGraphics/CGPath.m
-index 64809c376afbe86562bc48e5a0240f162e818545..39e3547e9bf3b7644d880b31addfab4c63bf9ae3 100644
+index 64809c376afbe86562bc48e5a0240f162e818545..7c9068aadf137adff99fa5106d54ce12bb9f0c21 100644
 --- a/CoreGraphics/CGPath.m
 +++ b/CoreGraphics/CGPath.m
-@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+@@ -18,12 +18,16 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
+ #import "CGConversions.h"
++#import "CGPathClipper.h"
+ #import <CoreGraphics/CGPath.h>
+ #import <Onyx2D/O2MutablePath.h>
+ #import <Onyx2D/O2Path.h>
  
  #import <CoreGraphics/CGGeometry.h>
++#include <stdint.h>
  #include <stdio.h>
++#include <stdlib.h>
 +#include <math.h>
  
  void CGPathRelease(CGPathRef self) {
      O2PathRelease((O2PathRef)self);
-@@ -149,6 +150,58 @@ void CGPathAddEllipseInRect(CGMutablePathRef self,
+@@ -135,6 +139,13 @@ void CGPathAddArc(CGMutablePathRef self, const CGAffineTransform *xform,
+                  startRadian, endRadian, clockwise);
+ }
+ 
++void CGPathAddRelativeArc(CGMutablePathRef self, const CGAffineTransform *xform,
++                          CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle,
++                          CGFloat delta)
++{
++    O2PathAddRelativeArc((O2MutablePathRef)self, O2AffineTransformPtrFromCG(xform), x, y, radius, startAngle, delta);
++}
++
+ void CGPathAddArcToPoint(CGMutablePathRef self, const CGAffineTransform *xform,
+                          CGFloat tx1, CGFloat ty1, CGFloat tx2, CGFloat ty2,
+                          CGFloat radius)
+@@ -149,6 +160,58 @@ void CGPathAddEllipseInRect(CGMutablePathRef self,
      O2PathAddEllipseInRect((O2MutablePathRef)self, O2AffineTransformPtrFromCG(xform), rect);
  }
  
@@ -21049,11 +21405,323 @@ index 64809c376afbe86562bc48e5a0240f162e818545..39e3547e9bf3b7644d880b31addfab4c
  void CGPathAddPath(CGMutablePathRef self, const CGAffineTransform *xform,
                     CGPathRef other)
  {
+@@ -179,3 +242,301 @@ CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path,
+     O2PathApplyTransform(copy, *(O2AffineTransform *) transform);
+     return (CGPathRef)copy;
+ }
++
++// Boolean operations, flattening and the intersection test work on polylines: every curve is replaced by line
++// segments first, so unlike macOS the results contain no curves where the inputs had them. The segments stay
++// within kFlatness of the curve (0.01 user space units), or within a thousandth of the size of the larger input if
++// that is smaller, and a curve is cut into at most kMaxCurveSegments segments (a curve that needs more is
++// flattened more coarsely). The geometry is in CGPathClipper.c.
++static const double kFlatness = 0.01;
++static const double kRelativeFlatness = 1e-3;
++static const int kMaxCurveSegments = 4096;
++
++typedef struct {
++    CGClipShape shape;
++    size_t lineCapacity, pointCapacity; // of `shape.lines` and of the points of its last line
++    CGPoint start, current;
++    bool inLine, hasCurrentPoint, failed;
++    double tolerance;
++} Flattener;
++
++static void flattenerAddPoint(Flattener *f, CGPoint p) {
++    // coordinates beyond 1e30 would overflow the clipper's products
++    if (f->failed || !(fabs(p.x) < 1e30) || !(fabs(p.y) < 1e30)) {
++        f->failed = true;
++        return;
++    }
++    CGClipPolyline *line = &f->shape.lines[f->shape.count - 1];
++    if (line->count == f->pointCapacity) {
++        size_t capacity = f->pointCapacity ? f->pointCapacity * 2 : 16;
++        CGClipPoint *grown = realloc(line->points, capacity * sizeof(CGClipPoint));
++        if (grown == NULL) {
++            f->failed = true;
++            return;
++        }
++        line->points = grown;
++        f->pointCapacity = capacity;
++    }
++    line->points[line->count++] = (CGClipPoint){ p.x, p.y };
++    f->current = p;
++}
++
++static void flattenerBeginLine(Flattener *f, CGPoint p) {
++    if (f->shape.count == f->lineCapacity) {
++        size_t capacity = f->lineCapacity ? f->lineCapacity * 2 : 8;
++        CGClipPolyline *grown = realloc(f->shape.lines, capacity * sizeof(CGClipPolyline));
++        if (grown == NULL) {
++            f->failed = true;
++            return;
++        }
++        f->shape.lines = grown;
++        f->lineCapacity = capacity;
++    }
++    f->shape.lines[f->shape.count++] = (CGClipPolyline){ NULL, 0, false };
++    f->pointCapacity = 0;
++    f->start = p;
++    f->inLine = f->hasCurrentPoint = true;
++    flattenerAddPoint(f, p);
++}
++
++// Cubic Bezier curve in n equal steps of the parameter: the distance from the curve is at most 1/8 n^2 times the
++// largest second derivative, which is 6 times the larger second difference of the control points.
++static void flattenerAddCubic(Flattener *f, CGPoint p0, CGPoint p1, CGPoint p2, CGPoint p3) {
++    double d1 = hypot(p0.x - 2 * p1.x + p2.x, p0.y - 2 * p1.y + p2.y);
++    double d2 = hypot(p1.x - 2 * p2.x + p3.x, p1.y - 2 * p2.y + p3.y);
++    double wanted = ceil(sqrt(0.75 * fmax(d1, d2) / f->tolerance));
++    int n = isfinite(wanted) ? (int)fmin(fmax(wanted, 1), kMaxCurveSegments) : kMaxCurveSegments;
++    for (int i = 1; i < n; i++) {
++        double t = (double)i / n, u = 1 - t;
++        double a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
++        flattenerAddPoint(f, CGPointMake(a * p0.x + b * p1.x + c * p2.x + d * p3.x,
++                                         a * p0.y + b * p1.y + c * p2.y + d * p3.y));
++    }
++    flattenerAddPoint(f, p3);
++}
++
++static void flattenerApply(void *info, const CGPathElement *element) {
++    Flattener *f = info;
++    const CGPoint *p = element->points;
++    if (element->type == kCGPathElementMoveToPoint) {
++        flattenerBeginLine(f, p[0]);
++        return;
++    }
++    if (element->type == kCGPathElementCloseSubpath) {
++        if (f->inLine)
++            f->shape.lines[f->shape.count - 1].closed = true;
++        f->inLine = false;
++        f->current = f->start;
++        return;
++    }
++    if (!f->inLine && !f->hasCurrentPoint) { // drawing with no current point starts at the end point
++        flattenerBeginLine(f, p[element->type == kCGPathElementAddCurveToPoint ? 2 :
++                                element->type == kCGPathElementAddQuadCurveToPoint ? 1 : 0]);
++        return;
++    }
++    if (!f->inLine) // drawing on after a close continues from the start of the closed subpath
++        flattenerBeginLine(f, f->current);
++    if (f->failed)
++        return;
++    CGPoint from = f->current;
++    switch (element->type) {
++    case kCGPathElementAddLineToPoint:
++        flattenerAddPoint(f, p[0]);
++        break;
++    case kCGPathElementAddQuadCurveToPoint:
++        flattenerAddCubic(f, from, CGPointMake(from.x + 2 * (p[0].x - from.x) / 3, from.y + 2 * (p[0].y - from.y) / 3),
++                          CGPointMake(p[1].x + 2 * (p[0].x - p[1].x) / 3, p[1].y + 2 * (p[0].y - p[1].y) / 3), p[1]);
++        break;
++    case kCGPathElementAddCurveToPoint:
++        flattenerAddCubic(f, from, p[0], p[1], p[2]);
++        break;
++    default:
++        break;
++    }
++}
++
++// false when a coordinate is not finite or memory runs out; `shape` is then empty
++static bool flattenPath(CGPathRef path, double tolerance, CGClipShape *shape) {
++    Flattener f = { .tolerance = tolerance };
++    CGPathApply(path, &f, flattenerApply);
++    if (f.failed) {
++        CGClipShapeFree(&f.shape);
++        return false;
++    }
++    *shape = f.shape;
++    return true;
++}
++
++static CGPathRef pathFromShape(const CGClipShape *shape) {
++    CGMutablePathRef path = CGPathCreateMutable();
++    for (size_t i = 0; i < shape->count; i++) {
++        const CGClipPolyline *line = &shape->lines[i];
++        for (size_t j = 0; j < line->count; j++) {
++            if (j == 0)
++                CGPathMoveToPoint(path, NULL, line->points[j].x, line->points[j].y);
++            else
++                CGPathAddLineToPoint(path, NULL, line->points[j].x, line->points[j].y);
++        }
++        if (line->closed)
++            CGPathCloseSubpath(path);
++    }
++    return path;
++}
++
++static double flatnessFor(CGPathRef path, CGPathRef other) {
++    CGRect box = CGPathGetBoundingBox(path), otherBox = other ? CGPathGetBoundingBox(other) : CGRectZero;
++    double extent = fmax(fmax(box.size.width, box.size.height), fmax(otherBox.size.width, otherBox.size.height));
++    return extent > 0 ? fmin(kFlatness, extent * kRelativeFlatness) : kFlatness;
++}
++
++// `other` may be NULL, an empty region. NULL for a NULL `path` or an input that cannot be flattened.
++static CGPathRef filledPathByOperation(CGPathRef path, CGPathRef other, CGClipOperation op, bool evenOdd) {
++    if (path == NULL)
++        return NULL;
++    double tolerance = flatnessFor(path, other);
++    CGClipShape a = { NULL, 0 }, b = { NULL, 0 }, result = { NULL, 0 };
++    CGPathRef out = NULL;
++    if (flattenPath(path, tolerance, &a) && (other == NULL || flattenPath(other, tolerance, &b)) &&
++        CGClipFill(&a, other ? &b : NULL, op, evenOdd, &result))
++        out = pathFromShape(&result);
++    CGClipShapeFree(&a);
++    CGClipShapeFree(&b);
++    CGClipShapeFree(&result);
++    return out;
++}
++
++CGPathRef CGPathCreateCopyByUnioningPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
++    return maskPath ? filledPathByOperation(path, maskPath, kCGClipUnion, evenOddFillRule) : NULL;
++}
++
++CGPathRef CGPathCreateCopyByIntersectingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
++    return maskPath ? filledPathByOperation(path, maskPath, kCGClipIntersection, evenOddFillRule) : NULL;
++}
++
++CGPathRef CGPathCreateCopyBySubtractingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
++    return maskPath ? filledPathByOperation(path, maskPath, kCGClipDifference, evenOddFillRule) : NULL;
++}
++
++CGPathRef CGPathCreateCopyBySymmetricDifferenceOfPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
++    return maskPath ? filledPathByOperation(path, maskPath, kCGClipSymmetricDifference, evenOddFillRule) : NULL;
++}
++
++CGPathRef CGPathCreateCopyByNormalizing(CGPathRef path, bool evenOddFillRule) {
++    return filledPathByOperation(path, NULL, kCGClipUnion, evenOddFillRule);
++}
++
++static CGPathRef lineByClipping(CGPathRef path, CGPathRef maskPath, bool evenOdd, bool keepInside) {
++    if (path == NULL || maskPath == NULL)
++        return NULL;
++    double tolerance = flatnessFor(path, maskPath);
++    CGClipShape lines = { NULL, 0 }, mask = { NULL, 0 }, result = { NULL, 0 };
++    CGPathRef out = NULL;
++    if (flattenPath(path, tolerance, &lines) && flattenPath(maskPath, tolerance, &mask) &&
++        CGClipLines(&lines, &mask, evenOdd, keepInside, &result))
++        out = pathFromShape(&result);
++    CGClipShapeFree(&lines);
++    CGClipShapeFree(&mask);
++    CGClipShapeFree(&result);
++    return out;
++}
++
++CGPathRef CGPathCreateCopyOfLineBySubtractingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
++    return lineByClipping(path, maskPath, evenOddFillRule, false);
++}
++
++CGPathRef CGPathCreateCopyOfLineByIntersectingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
++    return lineByClipping(path, maskPath, evenOddFillRule, true);
++}
++
++CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThreshold) {
++    CGClipShape shape = { NULL, 0 };
++    CGPathRef out = NULL;
++    if (path != NULL && flatteningThreshold > 0 && isfinite(flatteningThreshold) &&
++        flattenPath(path, flatteningThreshold, &shape))
++        out = pathFromShape(&shape);
++    CGClipShapeFree(&shape);
++    return out;
++}
++
++// Touching is not intersecting: two filled regions that share only a point or an edge have an intersection
++// without area, which is empty. (macOS's answer for that case is not documented.)
++// A path the clipper cannot process (out of memory) does not intersect anything here.
++bool CGPathIntersectsPath(CGPathRef path1, CGPathRef path2, bool evenOddFillRule) {
++    if (path1 == NULL || path2 == NULL || CGPathIsEmpty(path1) || CGPathIsEmpty(path2))
++        return false;
++    CGRect box1 = CGPathGetBoundingBox(path1), box2 = CGPathGetBoundingBox(path2);
++    if (box1.origin.x > CGRectGetMaxX(box2) || box2.origin.x > CGRectGetMaxX(box1) ||
++        box1.origin.y > CGRectGetMaxY(box2) || box2.origin.y > CGRectGetMaxY(box1))
++        return false;
++    CGPathRef both = filledPathByOperation(path1, path2, kCGClipIntersection, evenOddFillRule);
++    bool intersects = both != NULL && !CGPathIsEmpty(both);
++    CGPathRelease(both);
++    return intersects;
++}
++
++static double ringArea(const CGClipPolyline *ring) {
++    double area = 0;
++    for (size_t i = 0; i < ring->count; i++) {
++        CGClipPoint a = ring->points[i], b = ring->points[(i + 1) % ring->count];
++        area += (a.x * b.y - b.x * a.y) / 2;
++    }
++    return area;
++}
++
++// The normalized path splits into counterclockwise outer rings and clockwise holes. A hole belongs to the smallest
++// outer ring that contains it. (What macOS counts as a component when regions touch at a point is not documented;
++// here every outer ring is one.)
++CFArrayRef CGPathCreateSeparateComponents(CGPathRef path, bool evenOddFillRule) {
++    CGPathRef normalized = CGPathCreateCopyByNormalizing(path, evenOddFillRule);
++    if (normalized == NULL)
++        return NULL;
++    CGClipShape rings = { NULL, 0 };
++    CGMutablePathRef *components = NULL;
++    CGPathRef *outlines = NULL;
++    double *areas = NULL;
++    CFMutableArrayRef result = NULL;
++    if (flattenPath(normalized, kFlatness, &rings)) {
++        components = calloc(rings.count + 1, sizeof(*components));
++        outlines = calloc(rings.count + 1, sizeof(*outlines));
++        areas = calloc(rings.count + 1, sizeof(*areas));
++    }
++    if (components != NULL && outlines != NULL && areas != NULL) {
++        for (size_t i = 0; i < rings.count; i++) {
++            areas[i] = ringArea(&rings.lines[i]);
++            if (areas[i] > 0) {
++                CGClipShape one = { &rings.lines[i], 1 };
++                components[i] = (CGMutablePathRef)pathFromShape(&one);
++                outlines[i] = components[i];
++            }
++        }
++        for (size_t h = 0; h < rings.count; h++) {
++            if (areas[h] > 0)
++                continue;
++            CGClipPoint a = rings.lines[h].points[0], b = rings.lines[h].points[1];
++            CGPoint inside = CGPointMake((a.x + b.x) / 2, (a.y + b.y) / 2);
++            size_t parent = SIZE_MAX;
++            for (size_t o = 0; o < rings.count; o++)
++                if (outlines[o] != NULL && (parent == SIZE_MAX || areas[o] < areas[parent]) &&
++                    CGPathContainsPoint(outlines[o], NULL, inside, false))
++                    parent = o;
++            if (parent != SIZE_MAX) {
++                CGClipShape hole = { &rings.lines[h], 1 };
++                CGPathRef holePath = pathFromShape(&hole);
++                CGPathAddPath(components[parent], NULL, holePath);
++                CGPathRelease(holePath);
++            }
++        }
++        result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
++        for (size_t i = 0; result != NULL && i < rings.count; i++)
++            if (components[i] != NULL)
++                CFArrayAppendValue(result, components[i]);
++    }
++    for (size_t i = 0; components != NULL && i < rings.count; i++)
++        CGPathRelease(components[i]);
++    free(components);
++    free(outlines);
++    free(areas);
++    CGClipShapeFree(&rings);
++    CGPathRelease(normalized);
++    return result;
++}
 diff --git a/CoreGraphics/CMakeLists.txt b/CoreGraphics/CMakeLists.txt
-index e702dfb37..c7f73eb61 100644
+index e702dfb37df39956ea80e289901812d751a78d6f..08073469d40731192202edf53f4f6b7e48d00f14 100644
 --- a/CoreGraphics/CMakeLists.txt
 +++ b/CoreGraphics/CMakeLists.txt
-@@ -38,6 +38,7 @@ set_property(SOURCE
+@@ -12,6 +12,9 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
+ 	-mmacosx-version-min=10.10"
+ )
+ 
++# Preserve exact zero in the clipper's cross products.
++set_source_files_properties(CGPathClipper.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
++
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(PC_CAIRO cairo)
+ 
+@@ -38,6 +41,7 @@ set_property(SOURCE
  	CGPath.m
  	CGPattern.m
  	CGPDFContext.m
@@ -21061,26 +21729,29 @@ index e702dfb37..c7f73eb61 100644
  	CGPDFDocument.m
  	CGPDFPage.m
  	CGPSConverter.m
-@@ -89,6 +90,7 @@ set(CoreGraphics_sources
+@@ -87,8 +91,10 @@ set(CoreGraphics_sources
+ 	CGLayer.m
+ 	CGLPixelSurface.m
  	CGPath.m
++	CGPathClipper.c
  	CGPattern.m
  	CGPDFContext.m
 +	CGPDFDictionary.m
  	CGPDFDocument.m
  	CGPDFPage.m
  	CGShading.m
-@@ -140,7 +142,7 @@ add_framework(CoreGraphics
-
+@@ -140,7 +146,7 @@ add_framework(CoreGraphics
+ 
  function(add_backend name)
  	cmake_parse_arguments(BACKEND "" "INFO_PLIST" "SOURCES;DEPENDENCIES;RESOURCES" ${ARGN})
 -	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/C/Resources/Backends/${name}.backend/Contents")
 +	set(path "/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources/Backends/${name}.backend/Contents")
  	set(DYLIB_INSTALL_NAME "${path}/MacOS/${name}")
-
+ 
  	add_darling_library(${name}_cgbackend SHARED ${BACKEND_SOURCES})
-@@ -169,3 +171,12 @@ function(add_backend name)
+@@ -169,3 +175,12 @@ function(add_backend name)
  endfunction(add_backend)
-
+ 
  add_subdirectory(X11.backend)
 +InstallSymlink("Versions/Current/Resources"
 +    "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
@@ -21143,10 +21814,29 @@ index dd3f54791e15682a27e026268e0ac746a8414fdd..4e3e2d9ad30ccd3c8372c37b546178ef
  COREGRAPHICS_EXPORT CGError
  CGGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *onlineDisplays,
 diff --git a/CoreGraphics/include/CoreGraphics/CGPath.h b/CoreGraphics/include/CoreGraphics/CGPath.h
-index 3c979fc3236f89c4eab1823ae11e06ae03382971..6d5eba111a0807d2bf4be06198d3d6c34e41793f 100644
+index 3c979fc3236f89c4eab1823ae11e06ae03382971..c8e2d21878bb9d55c5862e66a0ac3ac45b29982e 100644
 --- a/CoreGraphics/include/CoreGraphics/CGPath.h
 +++ b/CoreGraphics/include/CoreGraphics/CGPath.h
-@@ -100,6 +100,11 @@ COREGRAPHICS_EXPORT void CGPathAddEllipseInRect(CGMutablePathRef self,
+@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ 
++#include <CoreFoundation/CFArray.h>
+ #import <CoreGraphics/CGAffineTransform.h>
+ #import <CoreGraphics/CGGeometry.h>
+ #import <CoreGraphics/CoreGraphicsExport.h>
+@@ -90,6 +91,10 @@ COREGRAPHICS_EXPORT void CGPathAddArc(CGMutablePathRef self,
+                                       CGFloat y, CGFloat radius,
+                                       CGFloat startRadian, CGFloat endRadian,
+                                       bool clockwise);
++COREGRAPHICS_EXPORT void CGPathAddRelativeArc(CGMutablePathRef self,
++                                              const CGAffineTransform * _Nullable xform, CGFloat x,
++                                              CGFloat y, CGFloat radius,
++                                              CGFloat startAngle, CGFloat delta);
+ COREGRAPHICS_EXPORT void CGPathAddArcToPoint(CGMutablePathRef self,
+                                              const CGAffineTransform *xform,
+                                              CGFloat tx1, CGFloat ty1,
+@@ -100,6 +105,11 @@ COREGRAPHICS_EXPORT void CGPathAddEllipseInRect(CGMutablePathRef self,
                                                  const CGAffineTransform *xform,
                                                  CGRect rect);
  
@@ -21158,7 +21848,7 @@ index 3c979fc3236f89c4eab1823ae11e06ae03382971..6d5eba111a0807d2bf4be06198d3d6c3
  COREGRAPHICS_EXPORT void CGPathAddPath(CGMutablePathRef self,
                                         const CGAffineTransform *xform,
                                         CGPathRef other);
-@@ -110,6 +115,10 @@ CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform *transform);
+@@ -110,9 +120,47 @@ CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform *transform);
  COREGRAPHICS_EXPORT CGPathRef
  CGPathCreateWithRect(CGRect rect, const CGAffineTransform *transform);
  
@@ -21169,6 +21859,43 @@ index 3c979fc3236f89c4eab1823ae11e06ae03382971..6d5eba111a0807d2bf4be06198d3d6c3
  COREGRAPHICS_EXPORT CGRect CGPathGetPathBoundingBox(CGPathRef path);
  
  COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByTransformingPath(
+         CGPathRef path, CGAffineTransform *transform);
+ 
++// Boolean operations (macOS 10.15 and later). Each takes the fill rule that decides what is inside of both paths
++// (`evenOddFillRule`: even-odd, otherwise nonzero winding) and returns a new path, which the caller releases, or
++// NULL if an argument is NULL, has a coordinate that is not finite (or beyond 1e30), or cannot be processed (out of
++// memory, or geometry too degenerate for the clipper to resolve). DARLING: the result consists of line segments:
++// curves are flattened first (see CGPath.m for the tolerance), where macOS keeps them.
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByUnioningPath(
++        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByIntersectingPath(
++        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyBySubtractingPath(
++        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyBySymmetricDifferenceOfPath(
++        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
++// The lines of `path` (its subpaths, filled or not) that lie outside / inside of the region of `maskPath`.
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyOfLineBySubtractingPath(
++        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyOfLineByIntersectingPath(
++        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
++// The same region without self-intersections or overlapping subpaths: boundaries that run counterclockwise (in a
++// y-up space), holes clockwise.
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByNormalizing(
++        CGPathRef _Nullable path, bool evenOddFillRule);
++// An array of paths, one for each outer boundary of the normalized path with the holes inside it.
++COREGRAPHICS_EXPORT CFArrayRef _Nullable CGPathCreateSeparateComponents(
++        CGPathRef _Nullable path, bool evenOddFillRule);
++// Whether the filled regions of the two paths overlap.
++COREGRAPHICS_EXPORT bool CGPathIntersectsPath(
++        CGPathRef _Nullable path1, CGPathRef _Nullable path2, bool evenOddFillRule);
++// The path with every curve replaced by line segments that stay within `flatteningThreshold` of it (using at most
++// 4096 segments per curve; NULL if the threshold is not a positive number).
++COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByFlattening(
++        CGPathRef _Nullable path, CGFloat flatteningThreshold);
++
++
+ CF_IMPLICIT_BRIDGING_DISABLED
 diff --git a/CoreText/CMakeLists.txt b/CoreText/CMakeLists.txt
 index 1ec116205..7e7012297 100644
 --- a/CoreText/CMakeLists.txt
@@ -35121,18 +35848,27 @@ index fab347297..b9c7f0701 100644
 +
 +#endif
 diff --git a/CoreGraphics/include/CoreGraphics/CGAffineTransform.h b/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
-index 22400c3a6..863e7c495 100644
+index 22400c3a68ad47ea65796a173e28f6812d42112d..a1f61ace4c2ac7e48d823c3bc4fab53c9f9c0dc0 100644
 --- a/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
 +++ b/CoreGraphics/include/CoreGraphics/CGAffineTransform.h
 @@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  #import <CoreGraphics/CGGeometry.h>
  #import <CoreGraphics/CoreGraphicsExport.h>
-
+ 
 -typedef struct {
 +typedef struct CGAffineTransform {
      CGFloat a;
      CGFloat b;
      CGFloat c;
+@@ -32,6 +32,8 @@ typedef struct {
+ COREGRAPHICS_EXPORT const CGAffineTransform CGAffineTransformIdentity;
+ 
+ COREGRAPHICS_EXPORT bool CGAffineTransformIsIdentity(CGAffineTransform xform);
++COREGRAPHICS_EXPORT bool CGAffineTransformEqualToTransform(CGAffineTransform t1,
++                                                           CGAffineTransform t2);
+ 
+ static CGAffineTransform __CGAffineTransformMake(CGFloat a, CGFloat b, CGFloat c,
+                                         CGFloat d, CGFloat tx, CGFloat ty)
 diff --git a/AppKit/NSAttributedString.m b/AppKit/NSAttributedString.m
 index c36d0d9c3..d226a60ca 100644
 --- a/AppKit/NSAttributedString.m
@@ -35782,5 +36518,836 @@ index 000000000..53ad6eb38
 +    kUpperCaseSmallCapsSelector = 1,
 +    kUpperCasePetiteCapsSelector = 2,
 +};
++
++#endif
+diff --git a/CoreGraphics/CGGeometry.m b/CoreGraphics/CGGeometry.m
+index bfd90c106b4cbfa998f76693d686dc0fed6c78b8..662d547492fffe036dea137088485cc20a524796 100644
+--- a/CoreGraphics/CGGeometry.m
++++ b/CoreGraphics/CGGeometry.m
+@@ -314,3 +314,62 @@ bool CGRectContainsRect(CGRect a, CGRect b) {
+             CGRectGetMinY(b) >= CGRectGetMinY(a) &&
+             CGRectGetMaxY(b) <= CGRectGetMaxY(a));
+ }
++
++// The rectangle is standardized first and the amount is clamped to the
++// rectangle's extent along the edge's axis, so the slice never reaches past
++// the rectangle and the remainder is never negative. A null rectangle divides
++// into two null rectangles.
++void CGRectDivide(CGRect rect, CGRect *slice, CGRect *remainder,
++                  CGFloat amount, CGRectEdge edge)
++{
++    if (CGRectIsNull(rect)) {
++        *slice = CGRectNull;
++        *remainder = CGRectNull;
++        return;
++    }
++
++    if (rect.size.width < 0) {
++        rect.origin.x += rect.size.width;
++        rect.size.width = -rect.size.width;
++    }
++    if (rect.size.height < 0) {
++        rect.origin.y += rect.size.height;
++        rect.size.height = -rect.size.height;
++    }
++
++    CGFloat extent = (edge == CGRectMinXEdge || edge == CGRectMaxXEdge)
++                             ? rect.size.width
++                             : rect.size.height;
++    // Written as comparisons rather than MIN/MAX so that a NaN amount
++    // propagates into the results instead of being replaced.
++    if (amount < 0)
++        amount = 0;
++    if (amount > extent)
++        amount = extent;
++
++    *slice = rect;
++    *remainder = rect;
++
++    switch (edge) {
++    case CGRectMinXEdge:
++        slice->size.width = amount;
++        remainder->origin.x += amount;
++        remainder->size.width -= amount;
++        break;
++    case CGRectMaxXEdge:
++        slice->origin.x += rect.size.width - amount;
++        slice->size.width = amount;
++        remainder->size.width -= amount;
++        break;
++    case CGRectMinYEdge:
++        slice->size.height = amount;
++        remainder->origin.y += amount;
++        remainder->size.height -= amount;
++        break;
++    case CGRectMaxYEdge:
++        slice->origin.y += rect.size.height - amount;
++        slice->size.height = amount;
++        remainder->size.height -= amount;
++        break;
++    }
++}
+diff --git a/CoreGraphics/include/CoreGraphics/CGGeometry.h b/CoreGraphics/include/CoreGraphics/CGGeometry.h
+index 2d02f9869a072f8b98678becff6e2ac9aaeb8829..6ecf145e0cb991566a423d06344142d964df5df3 100644
+--- a/CoreGraphics/include/CoreGraphics/CGGeometry.h
++++ b/CoreGraphics/include/CoreGraphics/CGGeometry.h
+@@ -122,6 +122,10 @@ COREGRAPHICS_EXPORT CGRect CGRectIntegral(CGRect rect);
+ 
+ COREGRAPHICS_EXPORT bool CGRectContainsRect(CGRect a, CGRect b);
+ 
++COREGRAPHICS_EXPORT void CGRectDivide(CGRect rect, CGRect *slice,
++                                      CGRect *remainder, CGFloat amount,
++                                      CGRectEdge edge);
++
+ CFDictionaryRef CGPointCreateDictionaryRepresentation(CGPoint point);
+ bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict,
+                                              CGPoint *point);
+diff --git a/CoreGraphics/include/CoreGraphics/CoreGraphics.apinotes b/CoreGraphics/include/CoreGraphics/CoreGraphics.apinotes
+new file mode 100644
+index 000000000..cfaf80b8a
+--- /dev/null
++++ b/CoreGraphics/include/CoreGraphics/CoreGraphics.apinotes
+@@ -0,0 +1,7 @@
++---
++# Swift names for Darling's CoreGraphics where the SDK's differ from what the importer would infer.
++Name: CoreGraphics
++Functions:
++# iOS 13 and macOS spell the generic-RGB constructor CGColor(red:green:blue:alpha:).
++- Name: CGColorCreateGenericRGB
++  SwiftName: 'CGColor.init(red:green:blue:alpha:)'
+diff --git a/Onyx2D/O2MutablePath.m b/Onyx2D/O2MutablePath.m
+index cb87b609f65e84ce270aaea46e7e3b65f01e06fa..41fe0a925b709eccf430b04950a8d3690f193fc5 100644
+--- a/Onyx2D/O2MutablePath.m
++++ b/Onyx2D/O2MutablePath.m
+@@ -338,6 +338,38 @@ void O2PathAddArc(O2MutablePathRef self, const O2AffineTransform *matrix,
+     }
+ }
+ 
++void O2PathAddRelativeArc(O2MutablePathRef self, const O2AffineTransform *matrix,
++                          O2Float x, O2Float y, O2Float radius, O2Float startAngle,
++                          O2Float delta)
++{
++    if (!isfinite(x) || !isfinite(y) || !isfinite(radius) || !isfinite(startAngle) || !isfinite(delta))
++        return;
++
++    // Each piece is a cubic approximating a sweep of at most a quarter turn.
++    double quarter = M_PI / 2;
++    double pieces = ceil(fabs(delta) / quarter - 1e-9);
++    size_t count = pieces > 0 ? (size_t) pieces : 0;
++    O2Float angle = startAngle;
++    O2Point start = O2PointMake(x + radius * cos(angle), y + radius * sin(angle));
++
++    if (O2PathIsEmpty(self))
++        O2PathMoveToPoint(self, matrix, start.x, start.y);
++    else
++        O2PathAddLineToPoint(self, matrix, start.x, start.y);
++
++    double sweep = count ? delta / count : 0;
++    double handle = 4.0 / 3.0 * tan(sweep / 4);
++    for (size_t i = 0; i < count; i++) {
++        double a0 = startAngle + sweep * i;
++        double a1 = i + 1 == count ? startAngle + delta : startAngle + sweep * (i + 1);
++        double c0 = cos(a0), s0 = sin(a0), c1 = cos(a1), s1 = sin(a1);
++        O2PathAddCurveToPoint(self, matrix,
++                              x + radius * (c0 - handle * s0), y + radius * (s0 + handle * c0),
++                              x + radius * (c1 + handle * s1), y + radius * (s1 - handle * c1),
++                              x + radius * c1, y + radius * s1);
++    }
++}
++
+ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
+                          O2Float tx1, O2Float ty1, O2Float tx2, O2Float ty2,
+                          O2Float radius)
+diff --git a/Onyx2D/include/Onyx2D/O2MutablePath.h b/Onyx2D/include/Onyx2D/O2MutablePath.h
+index a6a71c49f24f653a4062fddbd28886e8bc8e7b88..69f8b84c3456ced9c796e1d80f46a5d23fb23649 100644
+--- a/Onyx2D/include/Onyx2D/O2MutablePath.h
++++ b/Onyx2D/include/Onyx2D/O2MutablePath.h
+@@ -54,6 +54,9 @@ void O2PathAddRects(O2MutablePathRef self, const O2AffineTransform *matrix,
+ void O2PathAddArc(O2MutablePathRef self, const O2AffineTransform *matrix,
+                   O2Float x, O2Float y, O2Float radius, O2Float startRadian,
+                   O2Float endRadian, BOOL clockwise);
++void O2PathAddRelativeArc(O2MutablePathRef self, const O2AffineTransform *matrix,
++                          O2Float x, O2Float y, O2Float radius, O2Float startAngle,
++                          O2Float delta);
+ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
+                          O2Float tx1, O2Float ty1, O2Float tx2, O2Float ty2,
+                          O2Float radius);
+diff --git a/CoreGraphics/CGPathClipper.c b/CoreGraphics/CGPathClipper.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c49c142c2b47c5ef597f0e4deb8922ee61a9447
+--- /dev/null
++++ b/CoreGraphics/CGPathClipper.c
+@@ -0,0 +1,616 @@
++/*
++ Copyright (C) 2026 Darling Developers
++
++ Licensed under the MIT license, the same as the rest of this project.
++*/
++// Boolean operations on polygons, in four steps:
++//  1. Node: cut every edge of both inputs at every point where it meets another edge, so that edges only touch at
++//     their end points. Crossings, T junctions and overlapping collinear edges all come out the same way.
++//  2. Merge: snap end points that lie within rounding error of each other together (the cut points of two
++//     edges are computed twice and differ in the last bits) and fold edges that coincide into one. An edge keeps,
++//     per input, its net count of directed copies along it, which is how much the winding number of that input
++//     changes across it.
++//  3. Classify: the winding numbers on both sides of an edge come from a ray cast downward from its midpoint over
++//     the other edges; the fill rule and the operation turn them into "inside or outside the result" for each
++//     side, and an edge with different answers on its two sides is part of the result's border.
++//  4. Trace: link the border edges into rings, turning at each vertex into the first border edge clockwise
++//     from where we came, which keeps every ring simple and the interior on its left.
++// Nothing here relies on how the inputs are laid out, so touching, identical and self-intersecting inputs need no
++// special cases. The cost is quadratic in the number of edges (every step compares edges pairwise).
++// Rounding: points closer than 1e-10 of the largest coordinate count as one point. Geometry thinner than that
++// (slivers the size of rounding error) may come out wrong; geometry a few ulp wider than that is fine.
++#include "CGPathClipper.h"
++// A fused multiply-add rounds once where a multiply and a subtract round twice, so orient() would no longer be
++// exactly zero for edges that are collinear to the last bit, which the noding relies on (the build also passes
++// -ffp-contract=off for compilers that ignore the pragma).
++#pragma STDC FP_CONTRACT OFF
++#include <math.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef CGClipPoint Pt;
++
++typedef struct {
++    char *data;
++    size_t count, cap, size;
++} Vec;
++
++#define VEC(T) ((Vec){ .size = sizeof(T) })
++#define AT(vec, T, i) (((T *)(vec)->data)[i])
++
++static bool vecPush(Vec *v, const void *item) {
++    if (v->count == v->cap) {
++        size_t cap = v->cap ? v->cap * 2 : 16;
++        void *grown = realloc(v->data, cap * v->size);
++        if (grown == NULL)
++            return false;
++        v->data = grown;
++        v->cap = cap;
++    }
++    memcpy(v->data + v->count++ * v->size, item, v->size);
++    return true;
++}
++
++static void vecFree(Vec *v) {
++    free(v->data);
++    *v = (Vec){ .size = v->size };
++}
++
++typedef struct {
++    Pt a, b;
++    int src; // 0 for the first input, 1 for the second
++} Seg;
++
++typedef struct {
++    size_t seg;
++    double t;
++    Pt p;
++} Split;
++
++typedef struct {
++    size_t u, v; // vertex ids, u < v, so the edge points to larger (x, then y)
++    int na, nb;  // net count of directed copies of input a / b along u -> v
++} Rec;
++
++typedef struct {
++    size_t from, to;
++} Dir;
++
++static double orient(Pt o, Pt a, Pt b) {
++    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
++}
++
++static int lexCompare(Pt a, Pt b) {
++    if (a.x != b.x)
++        return a.x < b.x ? -1 : 1;
++    if (a.y != b.y)
++        return a.y < b.y ? -1 : 1;
++    return 0;
++}
++
++static double along(Seg s, Pt p) {
++    double dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
++    return ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / (dx * dx + dy * dy);
++}
++
++static bool boxesOverlap(Seg s, Seg u) {
++    return fmin(s.a.x, s.b.x) <= fmax(u.a.x, u.b.x) && fmin(u.a.x, u.b.x) <= fmax(s.a.x, s.b.x) &&
++           fmin(s.a.y, s.b.y) <= fmax(u.a.y, u.b.y) && fmin(u.a.y, u.b.y) <= fmax(s.a.y, s.b.y);
++}
++
++// The end points of u that lie inside s: a T junction, or an overlap of collinear edges.
++static size_t endpointsOn(Seg s, Seg u, Pt out[2]) {
++    size_t n = 0;
++    double t;
++    if (orient(s.a, s.b, u.a) == 0 && (t = along(s, u.a)) > 0 && t < 1)
++        out[n++] = u.a;
++    if (orient(s.a, s.b, u.b) == 0 && (t = along(s, u.b)) > 0 && t < 1)
++        out[n++] = u.b;
++    return n;
++}
++
++// Where u crosses s, when the insides of both edges cross. This is computed once for the pair and the point
++// is used for both edges: computing it from each side would give two points that differ, for edges that cross at
++// a shallow angle, by far more than rounding error.
++static bool crossing(Seg s, Seg u, Pt *out) {
++    double o1 = orient(s.a, s.b, u.a), o2 = orient(s.a, s.b, u.b);
++    double o3 = orient(u.a, u.b, s.a), o4 = orient(u.a, u.b, s.b);
++    if (!(((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))))
++        return false;
++    double t = o3 / (o3 - o4);
++    *out = (Pt){ s.a.x + t * (s.b.x - s.a.x), s.a.y + t * (s.b.y - s.a.y) };
++    // a point on a vertical or horizontal edge keeps that coordinate exactly, so such edges stay straight
++    if (s.a.x == s.b.x || u.a.x == u.b.x)
++        out->x = s.a.x == s.b.x ? s.a.x : u.a.x;
++    if (s.a.y == s.b.y || u.a.y == u.b.y)
++        out->y = s.a.y == s.b.y ? s.a.y : u.a.y;
++    return true;
++}
++
++static int splitCompare(const void *x, const void *y) {
++    const Split *a = x, *b = y;
++    if (a->seg != b->seg)
++        return a->seg < b->seg ? -1 : 1;
++    return a->t < b->t ? -1 : a->t > b->t;
++}
++
++// A reproducible displacement of at most `amount` in each coordinate, different for every point of every input.
++static Pt jittered(Pt p, double amount, int src, size_t ring, size_t index, unsigned attempt) {
++    uint64_t h = (src * 1000003ULL + ring) * 1000003ULL + index + attempt * 0x9E3779B97F4A7C15ULL;
++    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
++    h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
++    h ^= h >> 31;
++    return (Pt){ p.x + amount * ((double)(h & 0xFFFFFFFF) / 2147483648.0 - 1),
++                 p.y + amount * ((double)(h >> 32) / 2147483648.0 - 1) };
++}
++
++static bool addSegments(Vec *segs, const CGClipShape *shape, int src, double amount, unsigned attempt) {
++    for (size_t i = 0; shape != NULL && i < shape->count; i++) {
++        const CGClipPolyline *line = &shape->lines[i];
++        for (size_t j = 0; line->count >= 2 && j < line->count; j++) {
++            size_t k = (j + 1) % line->count;
++            Seg s = { jittered(line->points[j], amount, src, i, j, attempt),
++                      jittered(line->points[k], amount, src, i, k, attempt), src };
++            if (lexCompare(s.a, s.b) != 0 && !vecPush(segs, &s))
++                return false;
++        }
++    }
++    return true;
++}
++
++// Step 1: the same segments, cut at every meeting point; edges come out as segments in the same direction.
++static bool nodeSegments(const Vec *segs, Vec *edges) {
++    Vec splits = VEC(Split);
++    bool ok = false;
++    for (size_t i = 0; i < segs->count; i++) {
++        for (size_t j = i + 1; j < segs->count; j++) {
++            Seg s = AT(segs, Seg, i), u = AT(segs, Seg, j);
++            Pt onS[2], onU[2], cross;
++            if (!boxesOverlap(s, u))
++                continue;
++            size_t nS = endpointsOn(s, u, onS), nU = endpointsOn(u, s, onU);
++            bool crosses = crossing(s, u, &cross);
++            for (size_t k = 0; k < nS + nU + 2 * crosses; k++) {
++                Split split;
++                if (k < nS)
++                    split = (Split){ i, along(s, onS[k]), onS[k] };
++                else if (k < nS + nU)
++                    split = (Split){ j, along(u, onU[k - nS]), onU[k - nS] };
++                else if (k == nS + nU)
++                    split = (Split){ i, along(s, cross), cross };
++                else
++                    split = (Split){ j, along(u, cross), cross };
++                if (!vecPush(&splits, &split))
++                    goto done;
++            }
++        }
++    }
++    if (splits.count > 0)
++        qsort(splits.data, splits.count, sizeof(Split), splitCompare);
++    size_t k = 0;
++    for (size_t i = 0; i < segs->count; i++) {
++        Seg s = AT(segs, Seg, i);
++        Pt previous = s.a;
++        for (; k < splits.count && AT(&splits, Split, k).seg == i; k++) {
++            Seg edge = { previous, AT(&splits, Split, k).p, s.src };
++            if (!vecPush(edges, &edge))
++                goto done;
++            previous = edge.b;
++        }
++        Seg last = { previous, s.b, s.src };
++        if (!vecPush(edges, &last))
++            goto done;
++    }
++    ok = true;
++done:
++    vecFree(&splits);
++    return ok;
++}
++
++typedef struct {
++    Pt p;
++    size_t slot;
++} Entry;
++
++static int entryCompare(const void *x, const void *y) {
++    const Entry *a = x, *b = y;
++    int c = lexCompare(a->p, b->p);
++    return c != 0 ? c : (a->slot > b->slot) - (a->slot < b->slot);
++}
++
++static int recCompare(const void *x, const void *y) {
++    const Rec *a = x, *b = y;
++    if (a->u != b->u)
++        return a->u < b->u ? -1 : 1;
++    return (a->v > b->v) - (a->v < b->v);
++}
++
++// Step 2: `verts` gets the distinct points in ascending (x, y) order, `recs` the distinct edges that change the
++// winding number of either input.
++static bool mergeEdges(const Vec *edges, double eps, Vec *verts, Vec *recs) {
++    Vec entries = VEC(Entry);
++    size_t *ids = malloc((edges->count * 2 + 1) * sizeof(size_t));
++    bool ok = false;
++    if (ids == NULL)
++        goto done;
++    for (size_t i = 0; i < edges->count; i++) {
++        Seg e = AT(edges, Seg, i);
++        Entry first = { e.a, 2 * i }, second = { e.b, 2 * i + 1 };
++        if (!vecPush(&entries, &first) || !vecPush(&entries, &second))
++            goto done;
++    }
++    if (entries.count > 0)
++        qsort(entries.data, entries.count, sizeof(Entry), entryCompare);
++    for (size_t i = 0; i < entries.count; i++) {
++        Entry e = AT(&entries, Entry, i);
++        size_t id = verts->count;
++        for (size_t j = verts->count; j-- > 0 && AT(verts, Pt, j).x >= e.p.x - eps;) {
++            if (fabs(AT(verts, Pt, j).y - e.p.y) <= eps) {
++                id = j;
++                break;
++            }
++        }
++        if (id == verts->count && !vecPush(verts, &e.p))
++            goto done;
++        ids[e.slot] = id;
++    }
++    for (size_t i = 0; i < edges->count; i++) {
++        size_t u = ids[2 * i], v = ids[2 * i + 1];
++        int sign = 1;
++        if (u == v)
++            continue;
++        if (u > v) {
++            size_t t = u;
++            u = v;
++            v = t;
++            sign = -1;
++        }
++        int src = AT(edges, Seg, i).src;
++        Rec r = { u, v, src == 0 ? sign : 0, src == 1 ? sign : 0 };
++        if (!vecPush(recs, &r))
++            goto done;
++    }
++    if (recs->count > 0)
++        qsort(recs->data, recs->count, sizeof(Rec), recCompare);
++    size_t kept = 0;
++    for (size_t i = 0; i < recs->count; i++) {
++        Rec r = AT(recs, Rec, i);
++        if (kept > 0 && AT(recs, Rec, kept - 1).u == r.u && AT(recs, Rec, kept - 1).v == r.v) {
++            AT(recs, Rec, kept - 1).na += r.na;
++            AT(recs, Rec, kept - 1).nb += r.nb;
++        } else {
++            AT(recs, Rec, kept++) = r;
++        }
++    }
++    recs->count = kept;
++    kept = 0;
++    for (size_t i = 0; i < recs->count; i++) {
++        if (AT(recs, Rec, i).na != 0 || AT(recs, Rec, i).nb != 0)
++            AT(recs, Rec, kept++) = AT(recs, Rec, i);
++    }
++    recs->count = kept;
++    ok = true;
++done:
++    free(ids);
++    vecFree(&entries);
++    return ok;
++}
++
++static bool inside(int winding, bool evenOdd) {
++    return evenOdd ? (winding & 1) != 0 : winding != 0;
++}
++
++static bool combine(CGClipOperation op, bool a, bool b) {
++    switch (op) {
++    case kCGClipUnion:
++        return a || b;
++    case kCGClipIntersection:
++        return a && b;
++    case kCGClipDifference:
++        return a && !b;
++    case kCGClipSymmetricDifference:
++        return a != b;
++    }
++    return false;
++}
++
++static int dirCompare(const void *x, const void *y) {
++    const Dir *a = x, *b = y;
++    if (a->from != b->from)
++        return a->from < b->from ? -1 : 1;
++    return (a->to > b->to) - (a->to < b->to);
++}
++
++// Step 3: the border edges of the result, each pointing so that the result lies on its left.
++static bool borderEdges(const Vec *verts, const Vec *recs, CGClipOperation op, bool evenOdd, Vec *dirs) {
++    for (size_t i = 0; i < recs->count; i++) {
++        Rec e = AT(recs, Rec, i);
++        Pt p = AT(verts, Pt, e.u), q = AT(verts, Pt, e.v);
++        Pt m = { (p.x + q.x) / 2, (p.y + q.y) / 2 };
++        int wa = 0, wb = 0;
++        // Edges point toward larger (x, y), so that, as seen from the sheared plane x + epsilon * y that makes
++        // vertical edges slant, every edge runs left to right: the left side of e is "above" it.
++        for (size_t j = 0; j < recs->count; j++) {
++            Rec f = AT(recs, Rec, j);
++            Pt fp = AT(verts, Pt, f.u), fq = AT(verts, Pt, f.v);
++            // half open in (x, y): a ray through a vertex counts exactly one of its two edges
++            if (j != i && lexCompare(fp, m) <= 0 && lexCompare(m, fq) < 0 && orient(fp, fq, m) > 0) {
++                wa += f.na;
++                wb += f.nb;
++            }
++        }
++        bool belowIn = combine(op, inside(wa, evenOdd), inside(wb, evenOdd));
++        bool aboveIn = combine(op, inside(wa + e.na, evenOdd), inside(wb + e.nb, evenOdd));
++        if (belowIn == aboveIn)
++            continue;
++        Dir d = aboveIn ? (Dir){ e.u, e.v } : (Dir){ e.v, e.u };
++        if (!vecPush(dirs, &d))
++            return false;
++    }
++    if (dirs->count > 0)
++        qsort(dirs->data, dirs->count, sizeof(Dir), dirCompare);
++    return true;
++}
++
++static bool collinear(Pt a, Pt b, Pt c) {
++    double ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
++    return fabs(ux * vy - uy * vx) <= 1e-12 * hypot(ux, uy) * hypot(vx, vy);
++}
++
++static size_t dropCollinear(Pt *p, size_t n) {
++    for (bool changed = true; changed && n >= 3;) {
++        changed = false;
++        for (size_t i = 0; i < n && n >= 3; i++) {
++            if (collinear(p[(i + n - 1) % n], p[i], p[(i + 1) % n])) {
++                memmove(p + i, p + i + 1, (n - i - 1) * sizeof(Pt));
++                n--;
++                i--;
++                changed = true;
++            }
++        }
++    }
++    return n;
++}
++
++static bool addLine(Vec *lines, const Pt *points, size_t n, bool closed) {
++    CGClipPolyline line = { malloc(n * sizeof(Pt)), n, closed };
++    if (line.points == NULL)
++        return false;
++    memcpy(line.points, points, n * sizeof(Pt));
++    if (!vecPush(lines, &line)) {
++        free(line.points);
++        return false;
++    }
++    return true;
++}
++
++// The border edge that follows `cur`: the first one clockwise from the way back, or -1 at a dead end.
++static size_t nextEdge(const Vec *verts, const Vec *dirs, const size_t *start, size_t cur) {
++    Dir c = AT(dirs, Dir, cur);
++    Pt at = AT(verts, Pt, c.to), back = AT(verts, Pt, c.from);
++    double backAngle = atan2(back.y - at.y, back.x - at.x), best = 8;
++    size_t chosen = SIZE_MAX;
++    for (size_t i = start[c.to]; i < start[c.to + 1]; i++) {
++        Pt far = AT(verts, Pt, AT(dirs, Dir, i).to);
++        double turn = backAngle - atan2(far.y - at.y, far.x - at.x);
++        while (turn <= 0)
++            turn += 2 * M_PI;
++        if (turn < best) {
++            best = turn;
++            chosen = i;
++        }
++    }
++    return chosen;
++}
++
++// Step 4
++static bool traceRings(const Vec *verts, const Vec *dirs, CGClipShape *result) {
++    Vec lines = VEC(CGClipPolyline), ring = VEC(Pt);
++    size_t *start = calloc(verts->count + 2, sizeof(size_t));
++    bool *used = calloc(dirs->count + 1, sizeof(bool));
++    bool ok = false;
++    if (start == NULL || used == NULL)
++        goto done;
++    for (size_t i = 0; i < dirs->count; i++)
++        start[AT(dirs, Dir, i).from + 1]++;
++    for (size_t v = 0; v <= verts->count; v++)
++        start[v + 1] += start[v];
++    for (size_t first = 0; first < dirs->count; first++) {
++        if (used[first])
++            continue;
++        ring.count = 0;
++        size_t cur = first;
++        do {
++            if (used[cur])
++                goto done; // the border does not close up: the input was too degenerate
++            used[cur] = true;
++            if (!vecPush(&ring, &AT(verts, Pt, AT(dirs, Dir, cur).from)))
++                goto done;
++            cur = nextEdge(verts, dirs, start, cur);
++            if (cur == SIZE_MAX)
++                goto done;
++        } while (cur != first);
++        size_t n = dropCollinear((Pt *)ring.data, ring.count);
++        if (n >= 3 && !addLine(&lines, (Pt *)ring.data, n, true))
++            goto done;
++    }
++    result->lines = (CGClipPolyline *)lines.data;
++    result->count = lines.count;
++    lines = VEC(CGClipPolyline);
++    ok = true;
++done:
++    if (lines.data != NULL) {
++        CGClipShape partial = { (CGClipPolyline *)lines.data, lines.count };
++        CGClipShapeFree(&partial);
++    }
++    vecFree(&ring);
++    free(start);
++    free(used);
++    return ok;
++}
++
++static double largestCoordinate(const CGClipShape *shape) {
++    double m = 0;
++    for (size_t i = 0; shape != NULL && i < shape->count; i++)
++        for (size_t j = 0; j < shape->lines[i].count; j++)
++            m = fmax(m, fmax(fabs(shape->lines[i].points[j].x), fabs(shape->lines[i].points[j].y)));
++    return m;
++}
++
++static bool fillOnce(const CGClipShape *a, const CGClipShape *b, CGClipOperation op, bool evenOdd, double jitter,
++                     unsigned attempt, CGClipShape *result) {
++    Vec segs = VEC(Seg), edges = VEC(Seg), verts = VEC(Pt), recs = VEC(Rec), dirs = VEC(Dir);
++    bool ok = false;
++    *result = (CGClipShape){ NULL, 0 };
++    double eps = 1e-10 * fmax(largestCoordinate(a), largestCoordinate(b));
++    if (addSegments(&segs, a, 0, jitter, attempt) && addSegments(&segs, b, 1, jitter, attempt) &&
++        nodeSegments(&segs, &edges) &&
++        mergeEdges(&edges, eps, &verts, &recs) && borderEdges(&verts, &recs, op, evenOdd, &dirs))
++        ok = traceRings(&verts, &dirs, result);
++    vecFree(&segs);
++    vecFree(&edges);
++    vecFree(&verts);
++    vecFree(&recs);
++    vecFree(&dirs);
++    return ok;
++}
++
++// Edges that nearly coincide, without doing so exactly (the same square after a rotation), can make the border of
++// the result fail to close: whether a point is left or right of an edge is then decided by rounding error. The
++// retries displace every point of the inputs by a different amount of up to 1e-9 of the largest coordinate, which
++// makes the geometry general enough for the decisions to be right, at the price of that much accuracy.
++bool CGClipFill(const CGClipShape *a, const CGClipShape *b, CGClipOperation op, bool evenOdd, CGClipShape *result) {
++    double largest = fmax(largestCoordinate(a), largestCoordinate(b));
++    for (unsigned attempt = 0; attempt < 4; attempt++) {
++        if (fillOnce(a, b, op, evenOdd, attempt ? 1e-9 * largest : 0, attempt, result))
++            return true;
++    }
++    return false;
++}
++
++static int windingNumber(const CGClipShape *shape, Pt p) {
++    int w = 0;
++    for (size_t i = 0; i < shape->count; i++) {
++        const CGClipPolyline *line = &shape->lines[i];
++        for (size_t j = 0; line->count >= 2 && j < line->count; j++) {
++            Pt a = line->points[j], b = line->points[(j + 1) % line->count];
++            if (a.y <= p.y) {
++                if (b.y > p.y && orient(a, b, p) > 0)
++                    w++;
++            } else if (b.y <= p.y && orient(a, b, p) < 0) {
++                w--;
++            }
++        }
++    }
++    return w;
++}
++
++typedef struct {
++    Pt a, b;
++    bool keep;
++} Piece;
++
++static bool flush(Vec *run, Vec *out) {
++    bool ok = run->count < 2 || addLine(out, (Pt *)run->data, run->count, false);
++    run->count = 0;
++    return ok;
++}
++
++// One polyline cut at the mask's edges, the kept pieces joined up again.
++static bool clipLine(const CGClipPolyline *line, const CGClipShape *mask, bool evenOdd, bool keepInside, Vec *out) {
++    Vec pieces = VEC(Piece), splits = VEC(Split), run = VEC(Pt);
++    bool ok = false;
++    size_t count = line->closed ? line->count : line->count - 1;
++    for (size_t i = 0; i < count; i++) {
++        Seg s = { line->points[i], line->points[(i + 1) % line->count], 0 };
++        if (lexCompare(s.a, s.b) == 0)
++            continue;
++        splits.count = 0;
++        for (size_t m = 0; m < mask->count; m++) {
++            for (size_t k = 0; mask->lines[m].count >= 2 && k < mask->lines[m].count; k++) {
++                Seg u = { mask->lines[m].points[k], mask->lines[m].points[(k + 1) % mask->lines[m].count], 1 };
++                Pt found[3];
++                size_t n = 0;
++                if (boxesOverlap(s, u)) {
++                    n = endpointsOn(s, u, found);
++                    n += crossing(s, u, &found[n]);
++                }
++                for (size_t f = 0; f < n; f++) {
++                    Split split = { 0, along(s, found[f]), found[f] };
++                    if (!vecPush(&splits, &split))
++                        goto done;
++                }
++            }
++        }
++        if (splits.count > 0)
++            qsort(splits.data, splits.count, sizeof(Split), splitCompare);
++        Pt previous = s.a;
++        for (size_t f = 0; f <= splits.count; f++) {
++            Pt next = f < splits.count ? AT(&splits, Split, f).p : s.b;
++            Pt mid = { (previous.x + next.x) / 2, (previous.y + next.y) / 2 };
++            Piece piece = { previous, next, inside(windingNumber(mask, mid), evenOdd) == keepInside };
++            if (lexCompare(previous, next) != 0 && !vecPush(&pieces, &piece))
++                goto done;
++            previous = next;
++        }
++    }
++    // A closed line starts after a dropped piece, so that a kept run is never split at the start point.
++    size_t first = 0;
++    bool wholeLoop = line->closed;
++    for (size_t i = 0; line->closed && i < pieces.count; i++) {
++        if (!AT(&pieces, Piece, i).keep) {
++            first = i + 1;
++            wholeLoop = false;
++            break;
++        }
++    }
++    if (wholeLoop && pieces.count > 0) {
++        for (size_t i = 0; i < pieces.count; i++)
++            if (!vecPush(&run, &AT(&pieces, Piece, i).a))
++                goto done;
++        if (!addLine(out, (Pt *)run.data, run.count, true))
++            goto done;
++        run.count = 0;
++    }
++    for (size_t n = 0; !wholeLoop && n < pieces.count; n++) {
++        Piece piece = AT(&pieces, Piece, (first + n) % pieces.count);
++        if (!piece.keep) {
++            if (!flush(&run, out))
++                goto done;
++            continue;
++        }
++        if ((run.count == 0 && !vecPush(&run, &piece.a)) || !vecPush(&run, &piece.b))
++            goto done;
++    }
++    ok = flush(&run, out);
++done:
++    vecFree(&pieces);
++    vecFree(&splits);
++    vecFree(&run);
++    return ok;
++}
++
++bool CGClipLines(const CGClipShape *lines, const CGClipShape *mask, bool evenOdd, bool keepInside,
++                 CGClipShape *result) {
++    Vec out = VEC(CGClipPolyline);
++    bool ok = true;
++    *result = (CGClipShape){ NULL, 0 };
++    for (size_t i = 0; ok && i < lines->count; i++)
++        ok = lines->lines[i].count < 2 || clipLine(&lines->lines[i], mask, evenOdd, keepInside, &out);
++    if (ok) {
++        result->lines = (CGClipPolyline *)out.data;
++        result->count = out.count;
++    } else if (out.data != NULL) {
++        CGClipShape partial = { (CGClipPolyline *)out.data, out.count };
++        CGClipShapeFree(&partial);
++    }
++    return ok;
++}
++
++void CGClipShapeFree(CGClipShape *shape) {
++    for (size_t i = 0; i < shape->count; i++)
++        free(shape->lines[i].points);
++    free(shape->lines);
++    *shape = (CGClipShape){ NULL, 0 };
++}
+diff --git a/CoreGraphics/CGPathClipper.h b/CoreGraphics/CGPathClipper.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8c2acb456b6d264d90e95e2beb6da0ccf3755f4
+--- /dev/null
++++ b/CoreGraphics/CGPathClipper.h
+@@ -0,0 +1,51 @@
++/*
++ Copyright (C) 2026 Darling Developers
++
++ Licensed under the MIT license, the same as the rest of this project.
++*/
++// Boolean operations on polygons and polylines, the geometry under CGPathCreateCopyByUnioningPath() and its
++// relatives. Plain C on plain double points so that it can be tested on the host without CoreGraphics.
++#ifndef CGPATHCLIPPER_H
++#define CGPATHCLIPPER_H
++
++#include <stdbool.h>
++#include <stddef.h>
++
++typedef struct {
++    double x, y;
++} CGClipPoint;
++
++// One run of points. For fills every run is a polygon that closes itself, whatever `closed` says.
++typedef struct {
++    CGClipPoint *points;
++    size_t count;
++    bool closed;
++} CGClipPolyline;
++
++typedef struct {
++    CGClipPolyline *lines;
++    size_t count;
++} CGClipShape;
++
++typedef enum {
++    kCGClipUnion,
++    kCGClipIntersection,
++    kCGClipDifference,
++    kCGClipSymmetricDifference,
++} CGClipOperation;
++
++// The region where `op` of the regions a and b holds, as non-overlapping polygons: outer boundaries run
++// counterclockwise and holes clockwise, so the nonzero and even-odd rules fill the result alike. Each input is
++// resolved to a region with `evenOdd` first. `b` may be NULL for an empty region (with kCGClipUnion this
++// normalizes `a`). Returns false when memory runs out or the geometry is too degenerate to trace; `result` is
++// then empty. Free `result` with CGClipShapeFree().
++bool CGClipFill(const CGClipShape *a, const CGClipShape *b, CGClipOperation op, bool evenOdd, CGClipShape *result);
++
++// The parts of the polylines in `lines` that lie inside (keepInside) or outside the region of `mask`, as open
++// polylines, plus the closed ones that are kept whole. Parts on the border of the mask are not specified.
++bool CGClipLines(const CGClipShape *lines, const CGClipShape *mask, bool evenOdd, bool keepInside,
++                 CGClipShape *result);
++
++void CGClipShapeFree(CGClipShape *shape);
 +
 +#endif

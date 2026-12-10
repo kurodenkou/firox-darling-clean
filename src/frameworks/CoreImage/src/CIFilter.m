@@ -20,6 +20,7 @@
 #import <CoreImage/CIFilter.h>
 
 #import <Foundation/NSString.h>
+#include <stdarg.h>
 
 NSString * const kCIInputAngleKey = @"inputAngle";
 NSString * const kCIInputAspectRatioKey = @"inputAspectRatio";
@@ -60,6 +61,32 @@ NSString * const kCICategoryReduction = @"kCICategoryReduction";
 NSString * const kCICategoryTransition = @"kCICategoryTransition";
 
 @implementation CIFilter
+
++ (instancetype)filterWithName:(NSString *)name
+{
+    Class filterClass = NSClassFromString(name);
+    if (!filterClass || filterClass == [CIFilter class] ||
+        ![filterClass isSubclassOfClass:[CIFilter class]])
+        return nil;
+    return [[[filterClass alloc] init] autorelease];
+}
+
++ (instancetype)filterWithName:(NSString *)name keysAndValues:(NSString *)key, ...
+{
+    CIFilter *filter = [self filterWithName:name];
+    if (!filter)
+        return nil;
+
+    va_list arguments;
+    va_start(arguments, key);
+    @try {
+        for (; key; key = va_arg(arguments, NSString *))
+            [filter setValue:va_arg(arguments, id) forKey:key];
+    } @finally {
+        va_end(arguments);
+    }
+    return filter;
+}
 
 - (instancetype)initWithCoder:(NSCoder *)coder
 {

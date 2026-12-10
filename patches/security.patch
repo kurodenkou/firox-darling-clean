@@ -505,3 +505,25 @@ index c5a3a66daa31cef37b18f141099cfd0cb98c1f71..5f1778f511f3be238a9c81fbfb6d97a4
      xpc_dictionary_set_string(message, AUTH_XPC_RIGHT_NAME, rightName);
      
      // Reply
+diff --git a/darling/src/libDER/libDER/DERItem.h b/darling/src/libDER/libDER/DERItem.h
+index 7d0048553b7646d0a3dccffdd9cac30e7b413e35..098cfc04ccbe3d3522cb4b7bdf694dd0ae1197ba 100644
+--- a/darling/src/libDER/libDER/DERItem.h
++++ b/darling/src/libDER/libDER/DERItem.h
+@@ -32,16 +32,7 @@ __BEGIN_DECLS
+ #define DER_counted_by(x)
+ #endif
+ 
+-/*
+- * Primary representation of a block of memory.
+- */
+-#ifndef DARLING
+-// DERItem is already defined in libDER/oids.h
+-typedef struct {
+-    DERByte        *DER_counted_by(length) data;
+-    DERSize        length;
+-} DERItem;
+-#endif
++/* libDER_config.h includes libDER/oids.h, which defines DERItem. */
+ 
+ __END_DECLS
+ 

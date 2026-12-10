@@ -17,8 +17,21 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <CoreImage/CIFilter.h>
 
-@interface CIColorControls : NSObject
+@class CIImage;
+
+@interface CIColorControls : CIFilter {
+@private
+    CIImage *_inputImage;
+    NSNumber *_inputBrightness;
+    NSNumber *_inputContrast;
+    NSNumber *_inputSaturation;
+}
+
+@property (nonatomic, retain) CIImage *inputImage;
+@property (nonatomic, retain) NSNumber *inputBrightness;
+@property (nonatomic, retain) NSNumber *inputContrast;
+@property (nonatomic, retain) NSNumber *inputSaturation;
 
 @end

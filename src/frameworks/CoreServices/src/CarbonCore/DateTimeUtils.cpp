@@ -18,6 +18,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <CarbonCore/DateTimeUtils.h>
+#include <CoreFoundation/CFTimeZone.h>
 #include <climits>
 #include <ctime>
 
@@ -97,6 +98,30 @@ OSErr UCConvertCFAbsoluteTimeToLongDateTime(CFAbsoluteTime in, int64_t* out)
 		return paramErr;
 	}
 }
+
+#if !defined(__LP64__)
+OSStatus ConvertLocalTimeToUTC(uint32_t localSeconds, uint32_t* utcSeconds)
+{
+	if (!utcSeconds)
+		return paramErr;
+
+	// Decode the local wall clock before applying the time zone's rules.
+	CFGregorianDate localDate = CFAbsoluteTimeGetGregorianDate(
+		int64_t(localSeconds) - CF_OFFSET, nullptr);
+	CFTimeZoneRef timeZone = CFTimeZoneCopyDefault();
+	CFAbsoluteTime converted = CFGregorianDateGetAbsoluteTime(localDate, timeZone) + CF_OFFSET;
+	if (timeZone)
+		CFRelease(timeZone);
+
+	if (converted < 0)
+		return kUTCUnderflowErr;
+	if (converted > UINT32_MAX)
+		return kUTCOverflowErr;
+
+	*utcSeconds = static_cast<uint32_t>(converted);
+	return noErr;
+}
+#endif
 
 void GetDateTime(unsigned long* secs)
 {

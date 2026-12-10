@@ -8,6 +8,7 @@
 __BEGIN_DECLS
 
 typedef struct CV_BRIDGED_TYPE(id) __CVBuffer* CVBufferRef;
+extern const CFStringRef kCVBufferPropagatedAttachmentsKey;
 
 typedef uint32_t CVAttachmentMode;
 enum {

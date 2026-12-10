@@ -12,18 +12,32 @@ generate_sdk_framework(VideoToolbox
     HEADER "include/VideoToolbox"
 )
 
+set(VideoToolbox_sources
+    src/VideoToolbox.m
+    src/VTCompressionProperties.c
+    src/FigMetalTransferHelper.m
+)
+
 add_framework(VideoToolbox
     FAT
     CURRENT_VERSION
     VERSION ${FRAMEWORK_VERSION}
-
-    SOURCES
-        src/VideoToolbox.m
-        src/VTCompressionProperties.c
-        src/FigMetalTransferHelper.m
+    SOURCES ${VideoToolbox_sources}
 
     DEPENDENCIES
         system
         objc
         Foundation
 )
+
+if (BUILD_TARGET_ARM64)
+    set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/VideoToolbox.framework/Versions/${FRAMEWORK_VERSION}/VideoToolbox")
+    add_darling_arm64_library(VideoToolbox_arm64 ${VideoToolbox_sources})
+    target_link_libraries(VideoToolbox_arm64 PRIVATE
+        system_arm64
+        objc_arm64_firstpass
+        CoreFoundation_arm64_firstpass
+        Foundation_arm64_firstpass
+        CFNetwork_arm64_firstpass)
+    target_link_options(VideoToolbox_arm64 PRIVATE -Wl,-no_implicit_dylibs)
+endif ()

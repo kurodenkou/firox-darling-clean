@@ -87,3 +87,116 @@ index 336c657e37a9620ff33ea8583ae446c5e74d878a..3f94b57f90d031fc6985ebb036b92eed
  			dcic->dcic_tq = dch->do_targetq;
  			return false;
  		}
+diff --git a/dispatch/queue.h b/dispatch/queue.h
+index dc5aae79ad03998e99d6a7409581b82086e6f65d..297ecbd4bcd91fdd706bc65ff3648b2571e8df02 100644
+--- a/dispatch/queue.h
++++ b/dispatch/queue.h
+@@ -104,6 +104,20 @@ typedef struct dispatch_queue_global_s *dispatch_queue_global_t;
+ DISPATCH_DECL_SUBCLASS(dispatch_queue_global, dispatch_queue);
+ #endif
+
++/*!
++ * @typedef dispatch_queue_serial_executor_t
++ *
++ * @abstract
++ * The common superclass of the queues that run their workitems one at a time:
++ * serial queues and workloops. Swift uses it as the type that adopts the
++ * SerialExecutor protocol, so that these queues can be used as task executors.
++ */
++#if defined(__DISPATCH_BUILDING_DISPATCH__) && !defined(__OBJC__)
++typedef struct dispatch_lane_s *dispatch_queue_serial_executor_t;
++#else
++DISPATCH_DECL_SUBCLASS(dispatch_queue_serial_executor, dispatch_queue);
++#endif
++
+ /*!
+  * @typedef dispatch_queue_serial_t
+  *
+@@ -131,7 +145,7 @@ DISPATCH_DECL_SUBCLASS(dispatch_queue_global, dispatch_queue);
+ #if defined(__DISPATCH_BUILDING_DISPATCH__) && !defined(__OBJC__)
+ typedef struct dispatch_lane_s *dispatch_queue_serial_t;
+ #else
+-DISPATCH_DECL_SUBCLASS(dispatch_queue_serial, dispatch_queue);
++DISPATCH_DECL_SUBCLASS(dispatch_queue_serial, dispatch_queue_serial_executor);
+ #endif
+
+ /*!
+diff --git a/dispatch/workloop.h b/dispatch/workloop.h
+index 98c4f8a4102232433eff3e498c2ade72b67627bc..a4042202062a2a4d841f23dbfc0d254ad5698d2c 100644
+--- a/dispatch/workloop.h
++++ b/dispatch/workloop.h
+@@ -60,7 +60,7 @@ __BEGIN_DECLS
+ #if defined(__DISPATCH_BUILDING_DISPATCH__) && !defined(__OBJC__)
+ typedef struct dispatch_workloop_s *dispatch_workloop_t;
+ #else
+-DISPATCH_DECL_SUBCLASS(dispatch_workloop, dispatch_queue);
++DISPATCH_DECL_SUBCLASS(dispatch_workloop, dispatch_queue_serial_executor);
+ #endif
+
+ /*!
+diff --git a/src/object.m b/src/object.m
+index 5e689a05f448c79bf9e3c1b0c90df2a20001ea05..8bfe05533cec28dd29a226cd2a6574f6cd811d39 100644
+--- a/src/object.m
++++ b/src/object.m
+@@ -401,6 +401,7 @@ DISPATCH_CLASS_IMPL(data)
+ DISPATCH_CLASS_IMPL(semaphore)
+ DISPATCH_CLASS_IMPL(group)
+ DISPATCH_CLASS_IMPL(workloop)
++DISPATCH_CLASS_IMPL(queue_serial_executor)
+ DISPATCH_CLASS_IMPL(queue_serial)
+ DISPATCH_CLASS_IMPL(queue_concurrent)
+ DISPATCH_CLASS_IMPL(queue_main)
+diff --git a/src/queue_internal.h b/src/queue_internal.h
+index f31abfe431fc330844b0489510da383b8826cacd..5ed76d79f15bf03fd2618eacc277a247a07fc434 100644
+--- a/src/queue_internal.h
++++ b/src/queue_internal.h
+@@ -748,7 +748,8 @@ dispatch_assert_valid_lane_type(dispatch_queue_pthread_root_s);
+ DISPATCH_CLASS_DECL(queue, QUEUE);
+ DISPATCH_CLASS_DECL_BARE(lane, QUEUE);
+ DISPATCH_CLASS_DECL(workloop, QUEUE);
+-DISPATCH_SUBCLASS_DECL(queue_serial, queue, lane);
++DISPATCH_SUBCLASS_DECL(queue_serial_executor, queue, lane);
++DISPATCH_SUBCLASS_DECL(queue_serial, queue_serial_executor, lane);
+ DISPATCH_SUBCLASS_DECL(queue_main, queue_serial, lane);
+ DISPATCH_SUBCLASS_DECL(queue_concurrent, queue, lane);
+ DISPATCH_SUBCLASS_DECL(queue_global, queue, lane);
+diff --git a/xcodeconfig/libdispatch.dirty b/xcodeconfig/libdispatch.dirty
+index 20dc7d438a4b1faaee9637db51d96d54a4bff753..3dd1fa7d90acb148dabdcf06458001b1a03ff373 100644
+--- a/xcodeconfig/libdispatch.dirty
++++ b/xcodeconfig/libdispatch.dirty
+@@ -30,6 +30,7 @@ _OBJC_CLASS_$_OS_dispatch_queue
+ __OS_dispatch_queue_vtable
+ _OBJC_CLASS_$_OS_dispatch_workloop
+ __OS_dispatch_workloop_vtable
++_OBJC_CLASS_$_OS_dispatch_queue_serial_executor
+ _OBJC_CLASS_$_OS_dispatch_queue_serial
+ __OS_dispatch_queue_serial_vtable
+ _OBJC_CLASS_$_OS_dispatch_queue_concurrent
+@@ -77,6 +78,7 @@ _OBJC_METACLASS_$_OS_dispatch_semaphore
+ _OBJC_METACLASS_$_OS_dispatch_group
+ _OBJC_METACLASS_$_OS_dispatch_queue
+ _OBJC_METACLASS_$_OS_dispatch_workloop
++_OBJC_METACLASS_$_OS_dispatch_queue_serial_executor
+ _OBJC_METACLASS_$_OS_dispatch_queue_serial
+ _OBJC_METACLASS_$_OS_dispatch_queue_concurrent
+ _OBJC_METACLASS_$_OS_dispatch_queue_global
+diff --git a/xcodeconfig/libdispatch.order b/xcodeconfig/libdispatch.order
+index c603f0d3c4984317af90aca996527c953ce0f4f4..f15f006487080cab2ee110d1f4207150a373ebde 100644
+--- a/xcodeconfig/libdispatch.order
++++ b/xcodeconfig/libdispatch.order
+@@ -30,6 +30,7 @@ _OBJC_CLASS_$_OS_dispatch_queue
+ __OS_dispatch_queue_vtable
+ _OBJC_CLASS_$_OS_dispatch_workloop
+ __OS_dispatch_workloop_vtable
++_OBJC_CLASS_$_OS_dispatch_queue_serial_executor
+ _OBJC_CLASS_$_OS_dispatch_queue_serial
+ __OS_dispatch_queue_serial_vtable
+ _OBJC_CLASS_$_OS_dispatch_queue_concurrent
+@@ -77,6 +78,7 @@ _OBJC_METACLASS_$_OS_dispatch_semaphore
+ _OBJC_METACLASS_$_OS_dispatch_group
+ _OBJC_METACLASS_$_OS_dispatch_queue
+ _OBJC_METACLASS_$_OS_dispatch_workloop
++_OBJC_METACLASS_$_OS_dispatch_queue_serial_executor
+ _OBJC_METACLASS_$_OS_dispatch_queue_serial
+ _OBJC_METACLASS_$_OS_dispatch_queue_concurrent
+ _OBJC_METACLASS_$_OS_dispatch_queue_global

@@ -188,6 +188,38 @@ static NSString* roleSQLArray(LSRolesMask inRoleMask)
 	return str;
 }
 
+static NSString* applicationDocumentQuery(OSType inType, OSType inCreator, CFStringRef inExtension,
+	LSRolesMask inRoleMask)
+{
+	NSString* query = @"select path, AD.rank from bundle INNER JOIN app_doc AD on AD.bundle=bundle.id where bundle.package_type='APPL'";
+
+	if (inExtension != NULL)
+	{
+		NSString* escaped = escape((NSString*) inExtension);
+		query = [query stringByAppendingFormat:@" and (EXISTS (SELECT * FROM app_doc_extension AE WHERE AE.doc=AD.class AND AE.extension = '%@')"
+						@" OR "
+				@"EXISTS (SELECT * FROM app_doc_uti AU JOIN uti ON uti.type_identifier = AU.uti JOIN uti_tag UT ON UT.uti=uti.id WHERE AU.doc=AD.id AND UT.tag = 'public.filename-extension' AND UT.value='%@'))",
+				escaped, escaped];
+	}
+	
+	if (inType != kLSUnknownType)
+		query = [query stringByAppendingFormat:@" and signature='%@'", fourcc(inType)];
+	if (inCreator != kLSUnknownCreator)
+		query = [query stringByAppendingFormat:@" and creator='%@'", fourcc(inCreator)];
+	if (inRoleMask != kLSRolesAll)
+	{
+		query = [query stringByAppendingFormat:@" and AD.role IN (%@)", roleSQLArray(inRoleMask)];
+	}
+
+	query = [query stringByAppendingString:@" order by case "
+		@"when AD.rank='Owner' then 1 "
+		@"when AD.rank='Default' then 2 "
+		@"when AD.rank='Alternate' then 3 "
+		@"else 5 "
+		@"end asc"];
+	return query;
+}
+
 OSStatus
 LSGetApplicationForInfo(
   OSType inType,
@@ -212,32 +244,7 @@ LSGetApplicationForInfo(
 		return fnfErr;
 
 	[dq inDatabase:^(FMDatabase* db) {
-		NSString* query = @"select path, AD.rank from bundle INNER JOIN app_doc AD on AD.bundle=bundle.id where bundle.package_type='APPL'";
-
-		if (inExtension != NULL)
-		{
-			NSString* escaped = escape((NSString*) inExtension);
-			query = [query stringByAppendingFormat:@" and (EXISTS (SELECT * FROM app_doc_extension AE WHERE AE.doc=AD.class AND AE.extension = '%@')"
-							@" OR "
-					@"EXISTS (SELECT * FROM app_doc_uti AU JOIN uti ON uti.type_identifier = AU.uti JOIN uti_tag UT ON UT.uti=uti.id WHERE AU.doc=AD.id AND UT.tag = 'public.filename-extension' AND UT.value='%@'))",
-					escaped, escaped];
-		}
-		
-		if (inType != kLSUnknownType)
-			query = [query stringByAppendingFormat:@" and signature='%@'", fourcc(inType)];
-		if (inCreator != kLSUnknownCreator)
-			query = [query stringByAppendingFormat:@" and creator='%@'", fourcc(inCreator)];
-		if (inRoleMask != kLSRolesAll)
-		{
-			query = [query stringByAppendingFormat:@" and id IN (SELECT A.bundle FROM app_doc WHERE role IN (%@))", roleSQLArray(inRoleMask)];
-		}
-
-		query = [query stringByAppendingString:@" order by case "
-			@"when AD.rank='Owner' then 1 "
-			@"when AD.rank='Default' then 2 "
-			@"when AD.rank='Alternate' then 3 "
-			@"else 5 "
-			@"end asc"];
+		NSString* query = applicationDocumentQuery(inType, inCreator, inExtension, inRoleMask);
 
 		FMResultSet* rs = [db executeQuery:query];
 		if ([rs next])
@@ -342,6 +349,53 @@ OSStatus LSGetApplicationForURL(CFURLRef inURL, LSRolesMask inRoleMask, FSRef *o
 
 	NSString* extension = [url pathExtension];
 	return LSGetApplicationForInfo(kLSUnknownType, kLSUnknownCreator, (CFStringRef) extension, inRoleMask, outAppRef, outAppURL);
+}
+
+CFArrayRef LSCopyApplicationURLsForURL(CFURLRef inURL, LSRolesMask inRoleMask)
+{
+	NSURL* url = (NSURL*) inURL;
+	if (!url || !inRoleMask)
+		return NULL;
+	FMDatabaseQueue* queue = getDatabaseQueue();
+	if (!queue)
+		return NULL;
+
+	NSMutableOrderedSet* matches = [[NSMutableOrderedSet alloc] init];
+	[queue inDatabase:^(FMDatabase* db) {
+		FMResultSet* rows;
+		if ([url isFileURL])
+		{
+			NSString* extension = [url pathExtension];
+			if (![extension length])
+				return;
+			rows = [db executeQuery:applicationDocumentQuery(kLSUnknownType, kLSUnknownCreator,
+				(CFStringRef) extension, inRoleMask)];
+		}
+		else
+		{
+			NSString* scheme = [[url scheme] lowercaseString];
+			if (![scheme length])
+				return;
+			NSString* query = @"SELECT DISTINCT b.path FROM bundle b "
+				"JOIN bundle_url_type t ON t.bundle=b.id "
+				"JOIN bundle_url_type_scheme s ON s.type=t.id "
+				"WHERE b.package_type='APPL' AND s.scheme=?";
+			if (inRoleMask != kLSRolesAll)
+				query = [query stringByAppendingFormat:@" AND t.role IN (%@)", roleSQLArray(inRoleMask)];
+			rows = [db executeQuery:query, scheme];
+		}
+
+		while ([rows next])
+		{
+			NSString* path = [rows stringForColumn:@"path"];
+			if (path)
+				[matches addObject:[NSURL fileURLWithPath:path isDirectory:YES]];
+		}
+		[rows close];
+	}];
+	CFArrayRef result = [matches count] ? (CFArrayRef) [[matches array] copy] : NULL;
+	[matches release];
+	return result;
 }
 
 CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme)

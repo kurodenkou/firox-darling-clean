@@ -26,3 +26,12 @@ add_framework(ServiceManagement
 		Security
 		CoreServices
 )
+
+if (BUILD_TARGET_ARM64)
+	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/ServiceManagement.framework/Versions/${FRAMEWORK_VERSION}/ServiceManagement")
+	add_darling_arm64_library(ServiceManagement_arm64 ServiceManagement.c)
+	target_link_libraries(ServiceManagement_arm64 PRIVATE
+		system_arm64
+		CoreFoundation_arm64_firstpass
+		launch_arm64_firstpass)
+endif ()

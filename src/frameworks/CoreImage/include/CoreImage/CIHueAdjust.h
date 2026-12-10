@@ -17,8 +17,17 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#import <CoreImage/CIFilter.h>
 
-@interface CIHueAdjust : NSObject
+@class CIImage;
+
+@interface CIHueAdjust : CIFilter {
+@private
+    CIImage *_inputImage;
+    NSNumber *_inputAngle;
+}
+
+@property (nonatomic, retain) CIImage *inputImage;
+@property (nonatomic, retain) NSNumber *inputAngle;
 
 @end

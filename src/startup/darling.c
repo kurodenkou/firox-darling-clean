@@ -717,21 +717,23 @@ static size_t escapeQuotes(char *dest, const char *src)
 
 int connectToShellspawn(void)
 {
-	struct sockaddr_un addr;
-	int sockfd;
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	// Use a directory descriptor so the prefix path can exceed sun_path.
+	int prefixfd = open(prefix, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (prefixfd == -1)
+	{
+		fprintf(stderr, "Cannot open the prefix %s: %s\n", prefix, strerror(errno));
+		exit(1);
+	}
+	int length = snprintf(addr.sun_path, sizeof(addr.sun_path),
+		"/proc/self/fd/%d" SHELLSPAWN_SOCKPATH, prefixfd);
+	if (length < 0 || (size_t)length >= sizeof(addr.sun_path))
+	{
+		fprintf(stderr, "Cannot build the shellspawn socket path\n");
+		exit(1);
+	}
 
-	// Connect to the shellspawn daemon in the container
-	addr.sun_family = AF_UNIX;
-#if USE_LINUX_4_11_HACK
-	addr.sun_path[0] = '\0';
-	
-	strcpy(addr.sun_path, prefix);
-	strcat(addr.sun_path, SHELLSPAWN_SOCKPATH);
-#else
-	snprintf(addr.sun_path, sizeof(addr.sun_path), "%s"  SHELLSPAWN_SOCKPATH, prefix);
-#endif
-
-	sockfd = socket(AF_UNIX, SOCK_STREAM, 0);
+	int sockfd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (sockfd == -1)
 	{
 		fprintf(stderr, "Error creating a unix domain socket: %s\n", strerror(errno));
@@ -740,9 +742,10 @@ int connectToShellspawn(void)
 
 	if (connect(sockfd, (struct sockaddr*) &addr, sizeof(addr)) == -1)
 	{
-		fprintf(stderr, "Error connecting to shellspawn in the container (%s): %s\n", addr.sun_path, strerror(errno));
+		fprintf(stderr, "Error connecting to shellspawn in the container (%s" SHELLSPAWN_SOCKPATH "): %s\n", prefix, strerror(errno));
 		exit(1);
 	}
+	close(prefixfd);
 
 	return sockfd;
 }

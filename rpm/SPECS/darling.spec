@@ -245,6 +245,7 @@ pushd build
 	%{__cmake} -DCMAKE_INSTALL_PREFIX=%{_prefix} \
 	           -DMLDR_ARM64=ON \
 	           -DTARGET_arm64=ON \
+	           -DDARLING_SWIFT_ARM64_RUNTIME="${DARLING_SWIFT_ARM64_RUNTIME:-}" \
 	           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
 	           -DOpenGL_GL_PREFERENCE=GLVND \
 	           -DDEBIAN_PACKAGING=ON \

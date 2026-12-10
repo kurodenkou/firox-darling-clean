@@ -31,3 +31,9 @@ add_framework(DiskArbitration
 		system
 		CoreFoundation
 )
+
+if (BUILD_TARGET_ARM64)
+	set(DYLIB_INSTALL_NAME "/System/Library/Frameworks/DiskArbitration.framework/Versions/${FRAMEWORK_VERSION}/DiskArbitration")
+	add_darling_arm64_library(DiskArbitration_arm64 ${da_SRCS})
+	target_link_libraries(DiskArbitration_arm64 PRIVATE system_arm64 CoreFoundation_arm64_firstpass)
+endif ()

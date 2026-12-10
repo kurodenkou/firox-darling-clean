@@ -54,6 +54,10 @@ OSErr UCConvertCFAbsoluteTimeToUTCDateTime(CFAbsoluteTime in, UTCDateTimePtr out
 OSErr UCConvertCFAbsoluteTimeToSeconds(CFAbsoluteTime in, uint32_t* out);
 OSErr UCConvertCFAbsoluteTimeToLongDateTime(CFAbsoluteTime in, int64_t* out);
 
+#if !defined(__LP64__)
+OSStatus ConvertLocalTimeToUTC(uint32_t localSeconds, uint32_t* utcSeconds);
+#endif
+
 // Seconds since 1.1.1904
 void GetDateTime(unsigned long* secs);
 

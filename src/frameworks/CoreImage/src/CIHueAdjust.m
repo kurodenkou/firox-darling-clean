@@ -21,12 +21,22 @@
 
 @implementation CIHueAdjust
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+@synthesize inputImage = _inputImage;
+@synthesize inputAngle = _inputAngle;
+
+- (instancetype)init
+{
+    if ((self = [super init])) {
+        _inputAngle = [@(0) retain];
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void)dealloc
+{
+    [_inputImage release];
+    [_inputAngle release];
+    [super dealloc];
 }
 
 @end
