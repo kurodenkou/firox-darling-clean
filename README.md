@@ -1,5 +1,7 @@
 # Darling
 
+> **Project discontinued.** Firox Linux has discontinued Darling integration, and this fork is no longer maintained. The source and releases remain available for reference. [Read the announcement](https://firoxlinux.com/news.html#2026-12-12).
+
 ## About this fork
 
 This is Firox's Darling: upstream [Darling](https://github.com/darlinghq/darling)
